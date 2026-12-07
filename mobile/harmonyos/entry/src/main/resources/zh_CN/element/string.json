@@ -302,7 +302,7 @@
     },
     {
       "name": "synced_new_item",
-      "value": "有新内容 →"
+      "value": "有新内容"
     },
     {
       "name": "synced_this_device",
@@ -381,10 +381,6 @@
       "value": "数据"
     },
     {
-      "name": "me_device_id_label",
-      "value": "设备 ID"
-    },
-    {
       "name": "me_generating_identity",
       "value": "正在生成身份…"
     },
@@ -395,10 +391,6 @@
     {
       "name": "me_not_set",
       "value": "未设置"
-    },
-    {
-      "name": "me_copy_device_id",
-      "value": "复制设备 ID"
     },
     {
       "name": "me_auto_copy_title",
@@ -623,10 +615,6 @@
     {
       "name": "synced_preview_none_title",
       "value": "没有可预览的内容"
-    },
-    {
-      "name": "devices_detail_none_title",
-      "value": "还没有设备"
     },
     {
       "name": "file_preview_failed",

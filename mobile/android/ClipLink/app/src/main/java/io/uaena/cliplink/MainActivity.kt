@@ -246,9 +246,6 @@ class MainActivity : ComponentActivity() {
                                     engine.deviceSettings.dynamicColor = enabled
                                 },
                                 onClearHistory = engine::clearHistory,
-                                onCopyDeviceId = {
-                                    copyPlainText(ownDeviceId)
-                                },
                             ),
                             onTrust = { engine.trustDevice(it.deviceId) },
                             onUntrust = { engine.untrustDevice(it.deviceId) },

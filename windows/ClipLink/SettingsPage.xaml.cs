@@ -12,7 +12,7 @@ using Windows.System;
 
 namespace ClipLink;
 
-// This PC (name, device ID and fingerprint), Pairing (the passcode),
+// This PC (name and fingerprint), Pairing (the passcode),
 // Network (the Tailscale IP), General (sign-in, File Explorer, notifications), Data (clearing
 // the synced history), About (with the updater) - and Quit, the only way to
 // end ClipLink.
@@ -62,10 +62,7 @@ public sealed partial class SettingsPage : Page
     private void Refresh()
     {
         DeviceNameBox.Text = host.Engine.DeviceName;
-        string id = host.Engine.DeviceId;
-        DeviceIdCard.Description = id.Length > 40 ? id[..40] + "…" : id;
-        ToolTipService.SetToolTip(DeviceIdCard, new TextBlock { Text = id, TextWrapping = TextWrapping.Wrap, MaxWidth = 360 });
-        FingerprintText.Text = DeviceLabel.Fingerprint(id);
+        FingerprintText.Text = DeviceLabel.Fingerprint(host.Engine.DeviceId);
         UpdateTailscale(host.Engine.TailscaleAddress);
         _ = RefreshTailscaleAsync();
         UpdatePasscode();
@@ -128,9 +125,6 @@ public sealed partial class SettingsPage : Page
         // The box shows the name that was saved (it may have been tidied).
         DeviceNameBox.Text = host.Engine.SetDeviceName(DeviceNameBox.Text);
     }
-
-    private void CopyId_Click(object sender, RoutedEventArgs e) =>
-        CopyText(host.Engine.DeviceId);
 
     private void CopyTailscale_Click(object sender, RoutedEventArgs e)
     {

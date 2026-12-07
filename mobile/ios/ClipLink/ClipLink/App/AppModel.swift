@@ -215,8 +215,6 @@ final class AppModel: ObservableObject {
         devices.update(from: snapshot)
     }
 
-    var ownDeviceId: String { snapshot.ownDeviceId }
-
     func name(for deviceId: String) -> String { snapshot.name(for: deviceId) }
 
     /// The OS default device name - read here, on the main actor (it's
@@ -1023,12 +1021,6 @@ final class AppModel: ObservableObject {
         default:
             break
         }
-    }
-
-    func copyDeviceID() {
-        clipboard.copyText(ownDeviceId)
-        noteUserClipboardChange()
-        showToast("Device ID copied.")
     }
 
     func copyPairingInfo() {

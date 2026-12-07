@@ -94,9 +94,9 @@ export class DeviceSettings {
     return this.setBool(context, PASTEBOARD_ASKED_KEY, value);
   }
 
-  // A notification for an item that arrives while ClipLink is out of view.
+  // A notification for an item that arrives while ClipLink is out of view. Off by default.
   getNotifyReceived(context: common.UIAbilityContext): Promise<boolean> {
-    return this.getBool(context, NOTIFY_RECEIVED_KEY, true);
+    return this.getBool(context, NOTIFY_RECEIVED_KEY, false);
   }
 
   setNotifyReceived(context: common.UIAbilityContext, value: boolean): Promise<void> {

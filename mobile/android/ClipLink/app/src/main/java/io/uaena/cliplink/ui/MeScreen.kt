@@ -12,8 +12,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -23,7 +21,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -32,7 +29,6 @@ import androidx.compose.ui.unit.dp
 import io.uaena.cliplink.engine.LogLine
 import io.uaena.cliplink.engine.fingerprintOf
 import io.uaena.cliplink.ui.icons.Icons
-import io.uaena.cliplink.ui.icons.outlined.ContentCopy
 import io.uaena.cliplink.ui.icons.outlined.DeleteOutline
 
 data class MeState(
@@ -62,7 +58,6 @@ data class MeActions(
     val onAutoCaptureChange: (Boolean) -> Unit,
     val onDynamicColorChange: (Boolean) -> Unit,
     val onClearHistory: () -> Unit,
-    val onCopyDeviceId: () -> Unit,
 )
 
 @Composable
@@ -88,7 +83,7 @@ fun MeScreen(
         modifier = modifier.fillMaxSize(),
     ) {
         item { ScreenTitle("Me", contentPadding.calculateTopPadding()) }
-        item { DeviceHero(state, actions.onCopyDeviceId) }
+        item { DeviceHero(state) }
 
         item { SectionHeader("Device") }
         item {
@@ -202,7 +197,7 @@ fun MeScreen(
 
 /** This device: its name, the fingerprint pairing prompts elsewhere show, and its addresses. */
 @Composable
-private fun DeviceHero(state: MeState, onCopyDeviceId: () -> Unit) {
+private fun DeviceHero(state: MeState) {
     val shownName = state.deviceNameOverride.ifBlank { state.defaultDeviceName }
     val onContainer = MaterialTheme.colorScheme.onPrimaryContainer
     Surface(
@@ -210,7 +205,7 @@ private fun DeviceHero(state: MeState, onCopyDeviceId: () -> Unit) {
         color = MaterialTheme.colorScheme.primaryContainer,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(Modifier.padding(start = 20.dp, top = 20.dp, end = 8.dp, bottom = 20.dp)) {
+        Column(Modifier.padding(20.dp)) {
             if (shownName.isNotEmpty()) {
                 Text(
                     shownName,
@@ -222,18 +217,12 @@ private fun DeviceHero(state: MeState, onCopyDeviceId: () -> Unit) {
             // The id's first characters are the same for every device, so the
             // fingerprint is what a pairing prompt shows for comparing.
             if (state.ownDeviceId.isNotEmpty()) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "Fingerprint: ${fingerprintOf(state.ownDeviceId)}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontFamily = FontFamily.Monospace,
-                        color = onContainer,
-                        modifier = Modifier.weight(1f),
-                    )
-                    IconButton(onClick = onCopyDeviceId) {
-                        Icon(Icons.Outlined.ContentCopy, contentDescription = "Copy device ID", tint = onContainer)
-                    }
-                }
+                Text(
+                    "Fingerprint: ${fingerprintOf(state.ownDeviceId)}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontFamily = FontFamily.Monospace,
+                    color = onContainer,
+                )
             }
             if (state.localAddresses.isNotEmpty()) {
                 Spacer(Modifier.height(4.dp))

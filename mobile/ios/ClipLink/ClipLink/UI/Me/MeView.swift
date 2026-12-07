@@ -70,9 +70,13 @@ struct MeView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("This iPhone")
                             .font(.title3.weight(.semibold))
-                        Text(ownId.isEmpty ? "Generating identity…" : DeviceLabel.short(ownId))
-                            .font(.subheadline)
-                            .foregroundColor(.secondary)
+                        if !me.value.localAddresses.isEmpty {
+                            Text(me.value.localAddresses.joined(separator: "  •  "))
+                                .font(.footnote.monospacedDigit())
+                                .foregroundColor(.secondary)
+                                .textSelection(.enabled)
+                                .accessibilityLabel("Local addresses: \(me.value.localAddresses.joined(separator: ", "))")
+                        }
                     }
                 }
                 .padding(.vertical, 6)
@@ -100,36 +104,6 @@ struct MeView: View {
                         .fixedSize()
                 }
                 .accessibilityElement(children: .combine)
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Device ID")
-                        .font(.subheadline)
-                        .foregroundColor(.secondary)
-                    Text(ownId.isEmpty ? "Generating identity…" : ownId)
-                        .font(.system(.caption, design: .monospaced))
-                        .lineLimit(4)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                        .accessibilityLabel("Device ID")
-                        .accessibilityValue(ownId.isEmpty ? "Generating identity" : ownId)
-                    if !me.value.localAddresses.isEmpty {
-                        Text(me.value.localAddresses.joined(separator: "  •  "))
-                            .font(.footnote.monospacedDigit())
-                            .foregroundColor(.secondary)
-                            .textSelection(.enabled)
-                            .padding(.top, 2)
-                            .accessibilityLabel("Local addresses: \(me.value.localAddresses.joined(separator: ", "))")
-                    }
-                }
-                .padding(.vertical, 4)
-
-                Button {
-                    model.copyDeviceID()
-                    Haptics.tap(settings.haptics)
-                } label: {
-                    Label("Copy device ID", systemImage: "doc.on.doc")
-                }
-                .disabled(ownId.isEmpty)
             }
             .meRow(transparency: transparency)
         }

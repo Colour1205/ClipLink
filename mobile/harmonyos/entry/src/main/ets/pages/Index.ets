@@ -848,7 +848,7 @@ struct Index {
   @State autoApply: boolean = true;
   // "Notify about new items" (see notifyReceivedItem), and how many arrived
   // since the app was last in view - what the notification counts.
-  @State notifyReceived: boolean = true;
+  @State notifyReceived: boolean = false;
   private unseenReceived: number = 0;
   // "Send my clipboard when I open ClipLink". autoCaptureWanted is the stored
   // choice; autoCapture is what is true now - wanted AND the system has
@@ -3040,17 +3040,6 @@ struct Index {
     const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, payload);
     await pasteboard.getSystemPasteboard().setData(data);
     this.noteOwnClipboardWrite([textPrint(payload)]);
-  }
-
-  async copyDeviceId(): Promise<void> {
-    if (this.ownDeviceId.length === 0) return;
-    try {
-      const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, this.ownDeviceId);
-      await pasteboard.getSystemPasteboard().setData(data);
-      this.noteOwnClipboardWrite([textPrint(this.ownDeviceId)]);
-    } catch (e) {
-      promptAction.showToast({ message: $r('app.string.toast_copy_failed') });
-    }
   }
 
   // After this app writes to the clipboard, the clipboard holds OUR data -
@@ -6796,7 +6785,9 @@ struct Index {
   // when someone would reach for it.
   @Builder
   pasteDock() {
-    Row({ space: 10 }) {
+    // The hint sits ABOVE the Paste pill, not beside it, so Paste stays centred
+    // in its pane whether or not the hint shows.
+    Column({ space: 8 }) {
       // The "Point out new copies" hint lives on the capsule, never on
       // PasteButton itself: a security component's look must not change at
       // runtime or its tap can come back TEMPORARY_AUTHORIZATION_FAILED.
@@ -6806,15 +6797,21 @@ struct Index {
         // components only get material in title bars and the bottom tab
         // bar), so without a background this label sat bare over the cards.
         // Points at Paste, which is what sends it.
-        Text($r('app.string.synced_new_item'))
-          .fontSize(13)
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('sys.color.font_on_primary'))
-          .padding({ left: 14, right: 14, top: 8, bottom: 8 })
-          .borderRadius(18)
-          .backgroundColor(this.accent())
-          .shadow(ShadowStyle.OUTER_DEFAULT_SM)
+        Row({ space: 6 }) {
+          Text($r('app.string.synced_new_item'))
+            .fontSize(13)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('sys.color.font_on_primary'))
+          SymbolGlyph($r('sys.symbol.arrow_down'))
+            .fontSize(14)
+            .fontColor([$r('sys.color.font_on_primary')])
+        }
+        .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+        .borderRadius(18)
+        .backgroundColor(this.accent())
+        .shadow(ShadowStyle.OUTER_DEFAULT_SM)
       }
+      Row() {
       // Paste and the file picker in one pill: a solid capsule of their own, since the
       // dock Row's material does not render here (see above) and a bare pair of buttons
       // let the cards behind show through.
@@ -6842,23 +6839,25 @@ struct Index {
       .alignItems(VerticalAlign.Center)
       .backgroundColor($r('sys.color.comp_background_primary'))
       .shadow(ShadowStyle.OUTER_DEFAULT_SM)
+      }
+      .padding(14)
+      .borderRadius(34)
+      .alignItems(VerticalAlign.Center)
+      .systemMaterial(new uiMaterial.ImmersiveMaterial({
+        style: uiMaterial.ImmersiveStyle.REGULAR,
+        applyShadow: true,
+        colorInvert: true,
+        materialColor: $r('sys.color.comp_background_primary'),
+      }))
     }
-    .padding(14)
-    .borderRadius(34)
-    .alignItems(VerticalAlign.Center)
-    .systemMaterial(new uiMaterial.ImmersiveMaterial({
-      style: uiMaterial.ImmersiveStyle.REGULAR,
-      applyShadow: true,
-      colorInvert: true,
-      materialColor: $r('sys.color.comp_background_primary'),
-    }))
+    .alignItems(HorizontalAlign.Center)
     .margin({ bottom: this.bottomInsetVp + this.TAB_PILL_CLEARANCE + 10 })
   }
 
   // Empty states - a mark on a soft accent disc and a short headline,
   // centered, rather than a stray line of small gray text on a blank screen.
   @Builder
-  emptyState(headline: ResourceStr, art: Resource) {
+  emptyMark(headline: ResourceStr, art: Resource) {
     Column({ space: 16 }) {
       Stack() {
         Image(art)
@@ -6874,6 +6873,13 @@ struct Index {
         .fontWeight(FontWeight.Bold)
         .fontColor($r('sys.color.font_primary'))
         .textAlign(TextAlign.Center)
+    }
+  }
+
+  @Builder
+  emptyState(headline: ResourceStr, art: Resource) {
+    Column() {
+      this.emptyMark(headline, art)
     }
     // Fills its container and centers, rather than sizing to its own text:
     // as a bare-height child of a TopStart-aligned Stack it was landing at
@@ -7392,31 +7398,30 @@ struct Index {
       ListItem() {
         Row().width('100%').height(this.topInsetVp + this.TITLE_BAR_HEIGHT + 8 - 10)
       }
-      ListItem() {
-        // Summary line reads as a status, not a stat: the count is the
-        // part worth emphasizing, the rest is context.
-        Text(this.connectedCount === 0
-          ? $r('app.string.devices_none_connected')
-          : this.countStr($r('app.plural.devices_connected_count'), this.connectedCount))
-          .fontSize(13)
-          .fontColor(this.connectedCount > 0 ? $r('sys.color.confirm') : $r('sys.color.font_secondary'))
-          .fontWeight(FontWeight.Medium)
-          .width('100%')
-          .padding({ left: 4, bottom: 2 })
-      }
       if (this.deviceRows().length === 0) {
         ListItem() {
-          // Not this.emptyState here - that one fills and centers its
-          // container, which inside a ListItem would mean centering
-          // within a single row. Plain copy is right for a list that
-          // still has its summary line above it.
-          Text($r('app.string.devices_empty'))
-            .fontSize(13)
-            .fontColor($r('sys.color.font_secondary'))
-            .width('100%')
-            .padding({ left: 4, top: 8 })
+          // The mark alone, not this.emptyState - that one fills and centers
+          // its container, which inside a ListItem would mean a single row.
+          // The website card follows it.
+          Column() {
+            this.emptyMark($r('app.string.devices_empty'), $r('app.media.ic_empty_devices'))
+          }
+          .width('100%')
+          .padding({ top: 64, bottom: 40 })
         }
       } else {
+        ListItem() {
+          // Summary line reads as a status, not a stat: the count is the
+          // part worth emphasizing, the rest is context.
+          Text(this.connectedCount === 0
+            ? $r('app.string.devices_none_connected')
+            : this.countStr($r('app.plural.devices_connected_count'), this.connectedCount))
+            .fontSize(13)
+            .fontColor(this.connectedCount > 0 ? $r('sys.color.confirm') : $r('sys.color.font_secondary'))
+            .fontWeight(FontWeight.Medium)
+            .width('100%')
+            .padding({ left: 4, bottom: 2 })
+        }
         // Keyed by device id alone, and the card reads its row live
         // (liveRow), so a device connecting, dropping, being named or
         // changing address updates its card in place instead of destroying
@@ -7576,7 +7581,8 @@ struct Index {
   }
 
   // The device the split's detail shows: the selected one if it is still
-  // listed, else the first in the list; nothing while there are no devices.
+  // listed, else the first in the list; nothing while there are no devices
+  // (the list's own empty state says so, once).
   shownDeviceId(): string {
     const ids: string[] = this.deviceRowIds();
     if (this.openDeviceId.length > 0 && ids.includes(this.openDeviceId)) return this.openDeviceId;
@@ -7592,9 +7598,6 @@ struct Index {
       ForEach(this.shownDeviceId().length > 0 ? [this.shownDeviceId()] : [], (deviceId: string) => {
         this.deviceDetailView(deviceId)
       }, (deviceId: string) => deviceId)
-      if (this.shownDeviceId().length === 0) {
-        this.emptyState($r('app.string.devices_detail_none_title'), $r('app.media.ic_empty_synced'))
-      }
     }
     .width('100%')
     .height('100%')
@@ -7966,25 +7969,12 @@ struct Index {
       this.sectionHeader($r('app.string.me_section_device'))
       Column() {
         Column({ space: 4 }) {
-          Text($r('app.string.me_device_id_label')).fontSize(12).fontColor($r('sys.color.font_secondary'))
-          Text(this.ownDeviceId.length > 0 ? this.ownDeviceId : $r('app.string.me_generating_identity'))
-            .fontSize(11)
+          // What another device's pairing prompt shows for this one.
+          Text($r('app.string.device_fingerprint_label')).fontSize(12).fontColor($r('sys.color.font_secondary'))
+          Text(this.ownDeviceId.length > 0 ? deviceFingerprint(this.ownDeviceId) : $r('app.string.me_generating_identity'))
+            .fontSize(15)
+            .fontWeight(FontWeight.Medium)
             .fontColor($r('sys.color.font_primary'))
-            .copyOption(CopyOptions.LocalDevice)
-            .wordBreak(WordBreak.BREAK_ALL)
-          // What another device's pairing prompt shows for this one -
-          // the ID above starts the same for every device, so it's no
-          // use for comparing.
-          if (this.ownDeviceId.length > 0) {
-            Text($r('app.string.device_fingerprint_label'))
-              .fontSize(12)
-              .fontColor($r('sys.color.font_secondary'))
-              .margin({ top: 6 })
-            Text(deviceFingerprint(this.ownDeviceId))
-              .fontSize(15)
-              .fontWeight(FontWeight.Medium)
-              .fontColor($r('sys.color.font_primary'))
-          }
           if (this.localAddresses.length > 0) {
             Text(this.localAddresses.join('  •  '))
               .fontSize(12)
@@ -7998,8 +7988,6 @@ struct Index {
         Divider().color($r('sys.color.comp_divider'))
         // What other devices list this one as - see DeviceName.ets.
         this.settingsRow({ title: $r('app.string.me_device_name'), value: this.ownDeviceName() ?? $r('app.string.me_not_set'), navigates: true, icon: $r('app.media.ic_device_phone'), onTap: () => { this.deviceNameInput = this.deviceNameOverride; this.setMeScreen('devicename'); } })
-        Divider().color($r('sys.color.comp_divider'))
-        this.settingsRow({ title: $r('app.string.me_copy_device_id'), value: '', navigates: false, icon: $r('app.media.ic_menu_copy'), onTap: () => { void this.copyDeviceId(); } })
       }
       .width('100%')
       .borderRadius(SETTINGS_CARD_RADIUS_VP)
@@ -8614,7 +8602,9 @@ struct Index {
       .scrollable(false)
       .barOverlap(true)
       .barFloatingStyle({
-        adaptToHandedness: true,
+        // Off: on a wide window it slid the pill toward the hand last used,
+        // so beside the Synced or Devices split it sat off centre.
+        adaptToHandedness: false,
         // ULTRA_THIN with applyShadow off, matching the official
         // barFloatingStyle sample. THIN + applyShadow drew a hard white
         // rim highlight right around the pill, which against a light page

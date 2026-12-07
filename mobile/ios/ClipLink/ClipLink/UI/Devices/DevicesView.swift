@@ -65,15 +65,18 @@ struct DevicesView: View {
     private var paired: [DeviceRow] { store.value.devices.filter { $0.trusted && !$0.blocked } }
     private var nearby: [DeviceRow] { store.value.devices.filter { !$0.trusted && !$0.blocked } }
     private var blocked: [DeviceRow] { store.value.devices.filter(\.blocked) }
+    private var hasDevices: Bool { !store.value.devices.isEmpty }
 
     private var list: some View {
         List {
             Section {
-                DevicesStatusRow(connectedCount: store.value.connectedCount, sweeping: store.value.sweeping)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                    .cardBackground(transparency: settings.cardTransparency)
-                    .devicesCardRow()
+                if hasDevices {
+                    DevicesStatusRow(connectedCount: store.value.connectedCount, sweeping: store.value.sweeping)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                        .cardBackground(transparency: settings.cardTransparency)
+                        .devicesCardRow()
+                }
                 if store.value.network.localNetwork == .denied {
                     LocalNetworkOffNotice()
                         .padding(.vertical, 6)
@@ -85,7 +88,7 @@ struct DevicesView: View {
                 }
             }
 
-            if paired.isEmpty && nearby.isEmpty && blocked.isEmpty {
+            if !hasDevices {
                 Section {
                     VStack(spacing: 4) {
                         EmptyStateView(systemImage: "laptopcomputer.and.iphone", title: "No devices yet")

@@ -43,16 +43,6 @@
                             </Button>
                         </StackPanel>
                     </controls:SettingsCard>
-                    <controls:SettingsCard x:Name="DeviceIdCard" Header="Device ID">
-                        <controls:SettingsCard.HeaderIcon>
-                            <SymbolIcon Symbol="Permissions" />
-                        </controls:SettingsCard.HeaderIcon>
-                        <Button Style="{StaticResource IconButton}"
-                                ToolTipService.ToolTip="Copy device ID" AutomationProperties.Name="Copy device ID"
-                                Click="CopyId_Click">
-                            <SymbolIcon Symbol="Copy" />
-                        </Button>
-                    </controls:SettingsCard>
                     <controls:SettingsCard Header="Fingerprint">
                         <controls:SettingsCard.HeaderIcon>
                             <FontIcon Glyph="&#xE928;" />
