@@ -31,6 +31,34 @@
     {
       "name": "theme_violet",
       "value": "#7B55C7"
+    },
+    {
+      "name": "nav_selected",
+      "value": "#FF1C1C1E"
+    },
+    {
+      "name": "pill_selected_fill",
+      "value": "#FF1C1C1E"
+    },
+    {
+      "name": "pill_selected_text",
+      "value": "#FFFFFFFF"
+    },
+    {
+      "name": "glass_stroke",
+      "value": "#80FFFFFF"
+    },
+    {
+      "name": "divider",
+      "value": "#1A000000"
+    },
+    {
+      "name": "device_online",
+      "value": "#FF22A06B"
+    },
+    {
+      "name": "device_offline",
+      "value": "#FFA3AAB5"
     }
   ]
 }

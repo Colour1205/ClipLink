@@ -267,8 +267,11 @@ export function layerCount<T>(row: StackRow<T>): number {
 // left in the list (the rest deleted, cleared or cut by the cap) is not a
 // stack: its member is an ordinary card - unless a head has said more are on
 // their way (`expected`). When the front item goes, the next
-// newest member becomes the front.
-export function buildRows<T extends BatchMember>(items: T[]): StackRow<T>[] {
+// newest member becomes the front. `trustsExpected` says whose `expected` to
+// count: a group whose announced size includes items drawn elsewhere (the
+// Synced strip's pictures and files) stacks only from the members here.
+export function buildRows<T extends BatchMember>(items: T[],
+  trustsExpected: (groupId: string) => boolean = (groupId: string): boolean => true): StackRow<T>[] {
   const members: Map<string, string[]> = new Map<string, string[]>();
   const expected: Map<string, number> = new Map<string, number>();
   for (const item of items) {
@@ -279,7 +282,9 @@ export function buildRows<T extends BatchMember>(items: T[]): StackRow<T>[] {
     } else {
       list.push(item.id);
     }
-    if (item.expected > (expected.get(item.groupId) ?? 0)) expected.set(item.groupId, item.expected);
+    if (item.expected > (expected.get(item.groupId) ?? 0) && trustsExpected(item.groupId)) {
+      expected.set(item.groupId, item.expected);
+    }
   }
   const rows: StackRow<T>[] = [];
   const placed: Set<string> = new Set<string>();

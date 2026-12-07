@@ -20,6 +20,11 @@ import pictureNamesTest from './PictureNames.test';
 import chunkSplitTest from './ChunkSplit.test';
 import spentBuffersTest from './SpentBuffers.test';
 import lineOpenerTest from './LineOpener.test';
+import deviceSourcesTest from './DeviceSources.test';
+import shellLayoutTest from './ShellLayout.test';
+import filesMediaTest from './FilesMedia.test';
+import pairingModelTest from './PairingModel.test';
+import rootTabsTest from './RootTabs.test';
 
 export default function testsuite() {
   localUnitTest();
@@ -44,4 +49,9 @@ export default function testsuite() {
   chunkSplitTest();
   spentBuffersTest();
   lineOpenerTest();
+  deviceSourcesTest();
+  shellLayoutTest();
+  filesMediaTest();
+  pairingModelTest();
+  rootTabsTest();
 }

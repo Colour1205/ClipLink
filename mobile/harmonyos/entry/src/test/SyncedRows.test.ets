@@ -39,6 +39,14 @@ function rows(items: Item[]): string {
 
 export default function syncedRowsTest() {
   describe('SyncedRows', () => {
+    it('anAnnouncedSizeThatIsNotTrustedStacksOnlyFromMembersHere', 0, () => {
+      const front: Item[] = [new Item('t', 50, 'g', 5), new Item('p', 40)];
+      expect(rows(front)).assertEqual('t[+4] p');
+      const shown: string = buildRows<Item>(front, (groupId: string): boolean => groupId !== 'g')
+        .map((r: StackRow<Item>) => (r.groupId === '' ? r.front.id : `${r.front.id}[+${hiddenCount(r)}]`)).join(' ');
+      expect(shown).assertEqual('t p');
+    });
+
     it('aBatchOfTwoOrMoreMakesAGroupFewerDoNot', 0, () => {
       const groups: BatchGroupTracker = new BatchGroupTracker();
       expect(groups.next(0)).assertEqual('');

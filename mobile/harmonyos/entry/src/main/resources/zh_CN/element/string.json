@@ -337,10 +337,6 @@
       "value": "在附近发现"
     },
     {
-      "name": "devices_trust",
-      "value": "信任"
-    },
-    {
       "name": "devices_remove",
       "value": "移除"
     },
@@ -441,16 +437,8 @@
       "value": "版本 %1$s"
     },
     {
-      "name": "pairing_title",
-      "value": "配对"
-    },
-    {
       "name": "pairing_scan_button",
       "value": "扫描二维码"
-    },
-    {
-      "name": "pairing_by_address_title",
-      "value": "通过地址配对"
     },
     {
       "name": "pairing_address_placeholder",
@@ -683,6 +671,42 @@
     {
       "name": "me_section_network",
       "value": "网络"
+    },
+    {
+      "name": "synced_filter_all",
+      "value": "全部"
+    },
+    {
+      "name": "device_online",
+      "value": "在线"
+    },
+    {
+      "name": "device_offline",
+      "value": "离线"
+    },
+    {
+      "name": "synced_files_media",
+      "value": "文件和媒体"
+    },
+    {
+      "name": "synced_clips",
+      "value": "剪贴内容"
+    },
+    {
+      "name": "pairing_nearby",
+      "value": "附近"
+    },
+    {
+      "name": "pairing_pair",
+      "value": "配对"
+    },
+    {
+      "name": "pairing_enter_address",
+      "value": "输入地址"
+    },
+    {
+      "name": "pairing_share",
+      "value": "分享配对信息"
     }
   ]
 }

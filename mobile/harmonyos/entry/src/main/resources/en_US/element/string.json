@@ -337,10 +337,6 @@
       "value": "Discovered nearby"
     },
     {
-      "name": "devices_trust",
-      "value": "Trust"
-    },
-    {
       "name": "devices_remove",
       "value": "Remove"
     },
@@ -441,16 +437,8 @@
       "value": "Version %1$s"
     },
     {
-      "name": "pairing_title",
-      "value": "Pairing"
-    },
-    {
       "name": "pairing_scan_button",
       "value": "Scan QR code"
-    },
-    {
-      "name": "pairing_by_address_title",
-      "value": "Pair by address"
     },
     {
       "name": "pairing_address_placeholder",
@@ -683,6 +671,42 @@
     {
       "name": "me_section_network",
       "value": "Network"
+    },
+    {
+      "name": "synced_filter_all",
+      "value": "All"
+    },
+    {
+      "name": "device_online",
+      "value": "Online"
+    },
+    {
+      "name": "device_offline",
+      "value": "Offline"
+    },
+    {
+      "name": "synced_files_media",
+      "value": "Files & media"
+    },
+    {
+      "name": "synced_clips",
+      "value": "Clips"
+    },
+    {
+      "name": "pairing_nearby",
+      "value": "Nearby"
+    },
+    {
+      "name": "pairing_pair",
+      "value": "Pair"
+    },
+    {
+      "name": "pairing_enter_address",
+      "value": "Enter address"
+    },
+    {
+      "name": "pairing_share",
+      "value": "Share pairing info"
     }
   ]
 }
