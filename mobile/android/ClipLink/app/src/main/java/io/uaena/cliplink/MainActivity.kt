@@ -81,10 +81,7 @@ class MainActivity : ComponentActivity() {
         when (granted[Manifest.permission.ACCESS_LOCAL_NETWORK]) {
             false -> if (!uiPrefs.getBoolean(KEY_LOCAL_NETWORK_NOTICE, false)) {
                 uiPrefs.edit().putBoolean(KEY_LOCAL_NETWORK_NOTICE, true).apply()
-                engine.showToast(
-                    "Local network access is off, so ClipLink can't find your devices. " +
-                        "Turn it on in App info → Permissions → Nearby devices.",
-                )
+                engine.showToast("Allow Nearby devices in App info.")
             }
 
             true -> uiPrefs.edit().putBoolean(KEY_LOCAL_NETWORK_NOTICE, false).apply()

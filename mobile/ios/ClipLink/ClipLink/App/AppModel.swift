@@ -347,7 +347,7 @@ final class AppModel: ObservableObject {
         }
         Notifier.requestAuthorization { [weak self] granted in
             self?.settings.notifyBackgroundItems = granted
-            if !granted { self?.showToast("Notifications are off for ClipLink in Settings.") }
+            if !granted { self?.showToast("Allow notifications in Settings.") }
         }
     }
 
@@ -766,7 +766,7 @@ final class AppModel: ObservableObject {
             return
         }
         if item.kind == .file, let url, (ClipboardService.fileSize(at: url) ?? 0) > ClipboardService.maxPasteboardFileBytes {
-            showToast("That file is too big for the clipboard — use Share or Save instead.")
+            showToast("Too big to copy. Use Share or Save.")
             return
         }
         if item.kind == .image {
@@ -943,7 +943,7 @@ final class AppModel: ObservableObject {
         #endif
         engine?.trustDevice(request.deviceId, address: request.address)
         if !live {
-            showToast("Trusted \(request.name ?? name(for: request.deviceId)). It connects as soon as it's reachable.")
+            showToast("Trusted \(request.name ?? name(for: request.deviceId)).")
         }
         refreshPrompt()
     }
@@ -1086,7 +1086,7 @@ final class AppModel: ObservableObject {
             guard identity.publicKeyBase64 == engine.ownId else { return "Self-test failed: identity changed." }
             let entry = try EntrySigning.sign(content: "self-test", type: Wire.EntryType.text, identity: identity)
             guard EntrySigning.verified(entry) != nil else { return "Self-test failed: signature didn't verify." }
-            return "Self-test passed — identity, signing, and storage all working."
+            return "Self-test passed."
         } catch {
             return "Self-test failed: \(error)"
         }

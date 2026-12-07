@@ -69,8 +69,8 @@ public sealed class EngineHost : Observable
     // Synced page's line under its title.
     public string ConnectionSummary => IsFaulted ? "Not syncing"
         : ConnectedCount > 0 ? $"Syncing with {Format.Count(ConnectedCount, "device", "devices")}"
-        : PairedDevices.Count > 0 ? "None of your devices are connected right now"
-        : "No devices paired yet";
+        : PairedDevices.Count > 0 ? "No devices connected"
+        : "No devices paired";
 
     public bool HistoryIsEmpty => History.Count == 0;
     public bool HasPairedDevices => PairedDevices.Count > 0;

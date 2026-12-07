@@ -45,6 +45,34 @@
             </Style>
             <x:Double x:Key="BreadcrumbBarChevronFontSize">16</x:Double>
 
+            <!-- Empty state: a big icon on a soft disc, then a short title. -->
+            <Style x:Key="EmptyStateDisc" TargetType="Border">
+                <Setter Property="Width" Value="72" />
+                <Setter Property="Height" Value="72" />
+                <Setter Property="CornerRadius" Value="36" />
+                <Setter Property="HorizontalAlignment" Value="Center" />
+                <Setter Property="Background" Value="{ThemeResource SubtleFillColorSecondaryBrush}" />
+            </Style>
+            <Style x:Key="EmptyStateTitle" TargetType="TextBlock" BasedOn="{StaticResource SubtitleTextBlockStyle}">
+                <Setter Property="HorizontalAlignment" Value="Center" />
+                <Setter Property="TextAlignment" Value="Center" />
+                <Setter Property="Margin" Value="32,16,32,0" />
+            </Style>
+
+            <!-- The website, with the downloads for the other devices. -->
+            <DataTemplate x:Key="WebsiteLinkContent">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <SymbolIcon Symbol="World" />
+                    <TextBlock Text="{Binding}" />
+                </StackPanel>
+            </DataTemplate>
+            <Style x:Key="WebsiteLink" TargetType="HyperlinkButton">
+                <Setter Property="Content" Value="cliplink.uaena.io" />
+                <Setter Property="ContentTemplate" Value="{StaticResource WebsiteLinkContent}" />
+                <Setter Property="NavigateUri" Value="https://cliplink.uaena.io/" />
+                <Setter Property="AutomationProperties.Name" Value="Get ClipLink for your other devices" />
+            </Style>
+
             <!-- Square icon-only button (give it AutomationProperties.Name and a ToolTip). -->
             <Style x:Key="IconButton" TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
                 <Setter Property="Width" Value="32" />

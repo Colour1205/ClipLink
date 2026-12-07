@@ -24,14 +24,16 @@ struct SyncedZoomableImageView: View {
                     Image(systemName: "exclamationmark.triangle")
                         .font(.largeTitle)
                         .foregroundStyle(.secondary)
-                    Text("This image couldn't be decoded.")
+                    Text("Can't open image")
                         .font(.body)
                         .foregroundStyle(.secondary)
                 }
                 .accessibilityElement(children: .combine)
             } else {
-                ProgressView()
-                    .accessibilityLabel("Loading image")
+                DelayedReveal {
+                    ProgressView()
+                        .accessibilityLabel("Loading image")
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

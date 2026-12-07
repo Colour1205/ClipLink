@@ -21,9 +21,11 @@ struct PairingScannerView: View {
 
             switch state {
             case .checking:
-                ProgressView()
-                    .progressViewStyle(.circular)
-                    .tint(.white)
+                DelayedReveal {
+                    ProgressView()
+                        .progressViewStyle(.circular)
+                        .tint(.white)
+                }
             case .ready:
                 PairingCameraPreview(
                     onCode: onCode,
@@ -50,21 +52,21 @@ struct PairingScannerView: View {
                 message(
                     systemImage: "camera.fill",
                     title: "Camera access is off",
-                    detail: "Allow camera access for ClipLink in Settings to scan a pairing code, or pair by address instead.",
+                    detail: "Allow camera access in Settings.",
                     showSettings: true
                 )
             case .restricted:
                 message(
                     systemImage: "camera.fill",
                     title: "Camera access is restricted",
-                    detail: "This \(ThisDeviceNoun.current) doesn't allow camera access. Pair by address instead.",
+                    detail: "Pair by address instead.",
                     showSettings: false
                 )
             case .unavailable:
                 message(
                     systemImage: "video.slash.fill",
-                    title: "No camera available.",
-                    detail: "Pair by address instead: enter the other device's IP address or paste its pairing info.",
+                    title: "No camera available",
+                    detail: "Pair by address instead.",
                     showSettings: false
                 )
             }
@@ -82,24 +84,17 @@ struct PairingScannerView: View {
     private var chrome: some View {
         VStack {
             HStack {
-                Button("Cancel", action: onCancel)
-                    .font(.body.weight(.semibold))
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 9)
-                    .background(.ultraThinMaterial, in: Capsule())
+                Button(action: onCancel) {
+                    Image(systemName: "xmark")
+                        .font(.body.weight(.semibold))
+                        .foregroundColor(.white)
+                        .frame(width: 44, height: 44)
+                        .background(.ultraThinMaterial, in: Circle())
+                }
+                .accessibilityLabel("Cancel")
                 Spacer()
             }
             Spacer()
-            if state == .ready, interruption == nil {
-                Text("Point the camera at the pairing QR code on the other device.")
-                    .font(.subheadline)
-                    .foregroundColor(.white)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 12)
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            }
         }
         .padding(16)
     }
@@ -118,8 +113,10 @@ struct PairingScannerView: View {
                 .foregroundColor(.secondary)
                 .multilineTextAlignment(.center)
             if showSettings {
-                Button("Open Settings") {
+                Button {
                     if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                } label: {
+                    Label("Open Settings", systemImage: "gear")
                 }
                 .buttonStyle(.borderedProminent)
                 .padding(.top, 4)
@@ -412,13 +409,13 @@ final class PairingScannerSession: NSObject, AVCaptureMetadataOutputObjectsDeleg
         case .videoDeviceNotAvailableInBackground:
             return nil // Nothing on screen meanwhile; it resumes on return.
         case .videoDeviceNotAvailableWithMultipleForegroundApps:
-            return "The camera isn't available while ClipLink shares the screen with other apps. Make ClipLink full screen to scan, or pair by address instead."
+            return "Make ClipLink full screen to scan."
         case .videoDeviceInUseByAnotherClient:
-            return "Another app is using the camera. Scanning resumes when it's done, or pair by address instead."
+            return "Another app is using the camera."
         case .videoDeviceNotAvailableDueToSystemPressure:
-            return "The camera paused to let the device cool down. Scanning resumes in a moment, or pair by address instead."
+            return "The device is cooling down."
         default:
-            return "The camera is unavailable right now. Scanning resumes when it's free, or pair by address instead."
+            return "The camera is busy."
         }
     }
 

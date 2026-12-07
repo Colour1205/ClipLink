@@ -1,7 +1,6 @@
 package io.uaena.cliplink.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,7 +27,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -50,8 +48,10 @@ import androidx.compose.ui.unit.dp
 import io.uaena.cliplink.engine.DeviceRow
 import io.uaena.cliplink.ui.icons.Icons
 import io.uaena.cliplink.ui.icons.filled.Add
+import io.uaena.cliplink.ui.icons.filled.Check
 import io.uaena.cliplink.ui.icons.outlined.Block
 import io.uaena.cliplink.ui.icons.outlined.DevicesOther
+import io.uaena.cliplink.ui.icons.outlined.LinkOff
 import io.uaena.cliplink.ui.icons.outlined.LockOpen
 import io.uaena.cliplink.ui.icons.outlined.MoreVert
 
@@ -59,12 +59,12 @@ import io.uaena.cliplink.ui.icons.outlined.MoreVert
 internal fun deviceStatusLabel(device: DeviceRow): String = when {
     device.blocked -> "Blocked"
     // We trust it and dialled it; it has not accepted yet, so nothing is exchanged.
-    device.waiting -> "Trusted — waiting for it to accept"
+    device.waiting -> "Waiting for approval"
     device.connected -> "Connected"
     // On the network but the link is not up yet - it is dialling us, or we are dialling it.
-    device.trusted && device.online -> "Trusted — connecting…"
+    device.trusted && device.online -> "Connecting…"
     // Not connected and not heard from: gone, not "waiting".
-    device.trusted -> "Trusted — offline"
+    device.trusted -> "Offline"
     else -> "Discovered"
 }
 
@@ -98,8 +98,6 @@ fun DevicesScreen(
                 EmptyState(
                     icon = Icons.Outlined.DevicesOther,
                     title = "No devices yet",
-                    body = "Devices on the same network show up here automatically. Tap Pair to " +
-                        "add one by QR code, address, or a shared passcode.",
                 )
                 Box(Modifier.padding(horizontal = 16.dp)) { GetClipLinkRow() }
             }
@@ -176,13 +174,15 @@ fun BlockDeviceDialog(device: DeviceRow, onConfirm: () -> Unit, onDismiss: () ->
         title = { Text("Block ${device.title}?") },
         text = {
             Text(
-                (if (device.trusted) "It is removed from your trusted devices and stops syncing. " else "") +
-                    "It can't ask to pair with this phone again, and nothing from it is shown, " +
-                    "until you unblock it.",
+                if (device.trusted) {
+                    "It's removed and stays hidden until you unblock it."
+                } else {
+                    "It stays hidden and can't ask to pair until you unblock it."
+                },
             )
         },
-        confirmButton = { TextButton(onClick = onConfirm) { Text("Block") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        confirmButton = { DestructiveTextButton(Icons.Outlined.Block, "Block", onConfirm) },
+        dismissButton = { CancelTextButton(onDismiss) },
     )
 }
 
@@ -315,53 +315,11 @@ private fun DeviceCard(
                 Spacer(Modifier.height(10.dp))
                 Row(Modifier.padding(end = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (device.trusted) {
-                        OutlinedButton(onClick = onUntrust) { Text("Remove") }
+                        OutlinedButton(onClick = onUntrust) { IconLabel(Icons.Outlined.LinkOff, "Remove") }
                     } else {
-                        FilledTonalButton(onClick = onTrust) { Text("Trust") }
+                        FilledTonalButton(onClick = onTrust) { IconLabel(Icons.Filled.Check, "Trust") }
                     }
                 }
-            }
-        }
-    }
-}
-
-/** A tappable settings-style row, shared by the Me screen and pairing. */
-@Composable
-fun SettingRow(
-    title: String,
-    subtitle: String? = null,
-    trailing: @Composable (() -> Unit)? = null,
-    onClick: (() -> Unit)? = null,
-) {
-    Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            Modifier
-                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-                .padding(horizontal = 18.dp, vertical = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    title,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                if (subtitle != null) {
-                    Text(
-                        subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            if (trailing != null) {
-                Spacer(Modifier.width(12.dp))
-                trailing()
             }
         }
     }

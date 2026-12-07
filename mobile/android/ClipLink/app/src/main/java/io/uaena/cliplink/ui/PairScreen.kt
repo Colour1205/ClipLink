@@ -40,6 +40,8 @@ import androidx.compose.ui.unit.dp
 import io.uaena.cliplink.net.PairingLink
 import io.uaena.cliplink.ui.icons.Icons
 import io.uaena.cliplink.ui.icons.automirrored.filled.ArrowBack
+import io.uaena.cliplink.ui.icons.outlined.Link
+import io.uaena.cliplink.ui.icons.outlined.QrCodeScanner
 
 @Composable
 fun PairScreen(
@@ -53,6 +55,7 @@ fun PairScreen(
 ) {
     // Saved: a rotation, or a detour through the scanner, keeps what was typed.
     var typed by rememberSaveable { mutableStateOf("") }
+    val connecting = status == PairViewModel.CONNECTING
 
     Column(
         modifier
@@ -83,17 +86,7 @@ fun PairScreen(
             )
         }
 
-        Spacer(Modifier.height(8.dp))
-        Text(
-            // The mutual requirement is the whole security story of this
-            // screen, so it's stated up front rather than buried.
-            "Scan the other device's code, or let it scan yours. Neither one can trust " +
-                "the other on its own — each side confirms the pairing itself.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(16.dp))
         QrPanel(payload)
 
         Spacer(Modifier.height(16.dp))
@@ -101,27 +94,14 @@ fun PairScreen(
             onClick = onScan,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Text("Scan a Device's Code")
+            IconLabel(Icons.Outlined.QrCodeScanner, "Scan QR code")
         }
 
-        Spacer(Modifier.height(24.dp))
-        Text(
-            "Or pair by address",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        Spacer(Modifier.height(10.dp))
-        Text(
-            "Paste the other device's pairing code, or just its IP address if it's reachable.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(12.dp))
+        SectionHeader("Pair by address")
         OutlinedTextField(
             value = typed,
             onValueChange = { typed = it },
-            label = { Text("Pairing code or address") },
+            placeholder = { Text("Address or pairing info") },
             modifier = Modifier.fillMaxWidth(),
         )
         Spacer(Modifier.height(12.dp))
@@ -129,10 +109,11 @@ fun PairScreen(
             onClick = { onPair(typed) },
             enabled = typed.isNotBlank(),
         ) {
-            Text("Connect")
+            IconLabel(Icons.Outlined.Link, if (connecting) "Connecting…" else "Connect")
         }
 
-        if (status.isNotEmpty()) {
+        // While connecting, the button says so; the card is for the answer.
+        if (status.isNotEmpty() && !connecting) {
             Spacer(Modifier.height(16.dp))
             Surface(
                 shape = RoundedCornerShape(18.dp),
@@ -147,14 +128,6 @@ fun PairScreen(
                 )
             }
         }
-
-        Spacer(Modifier.height(24.dp))
-        Text(
-            "Devices on the same Wi-Fi are already in your Devices list — tap Trust there. " +
-                "The code is for devices that can't hear each other.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
 
         Spacer(Modifier.height(24.dp))
         GetClipLinkRow()
@@ -188,7 +161,7 @@ private fun QrPanel(payload: String) {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
-                "This device's code",
+                "This device's pairing info",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
@@ -200,23 +173,18 @@ private fun QrPanel(payload: String) {
                     .background(Color.White, RoundedCornerShape(20.dp)),
                 contentAlignment = Alignment.Center,
             ) {
+                // Nothing in the box while the identity is still being made: that is quick.
                 if (qr != null) {
                     Image(
                         bitmap = qr,
                         contentDescription = "Pairing QR code",
                         modifier = Modifier.size(216.dp),
                     )
-                } else {
-                    Text(
-                        "Generating…",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.Black,
-                    )
                 }
             }
             Spacer(Modifier.height(14.dp))
             Text(
-                payload.ifEmpty { "…" },
+                payload,
                 style = MaterialTheme.typography.labelSmall,
                 fontFamily = FontFamily.Monospace,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

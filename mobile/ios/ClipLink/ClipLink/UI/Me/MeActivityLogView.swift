@@ -10,7 +10,7 @@ struct MeActivityLogView: View {
 
     var body: some View {
         content
-            .navigationTitle("Activity Log")
+            .navigationTitle("Activity log")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
@@ -20,7 +20,7 @@ struct MeActivityLogView: View {
                             model.showToast("Activity log copied.")
                             Haptics.tap(settings.haptics)
                         } label: {
-                            Label("Copy All", systemImage: "doc.on.doc")
+                            Label("Copy all", systemImage: "doc.on.doc")
                         }
                         Button {
                             // From UIKit, like every other Share in the app: a
@@ -42,11 +42,7 @@ struct MeActivityLogView: View {
     private var content: some View {
         if lines.isEmpty {
             ScrollView {
-                EmptyStateView(
-                    systemImage: "list.bullet.rectangle",
-                    title: "Nothing logged yet.",
-                    message: "Connections, pairing and sync events will appear here."
-                )
+                EmptyStateView(systemImage: "list.bullet.rectangle", title: "Nothing logged yet")
                 .padding(.top, 40)
             }
             .background(PageBackground(glow: settings.bottomGlow, accent: settings.accentTheme.color).ignoresSafeArea())
@@ -57,8 +53,6 @@ struct MeActivityLogView: View {
                         MeLogRow(line: line, accent: settings.accentTheme.color)
                             .meRow(transparency: settings.cardTransparency)
                     }
-                } footer: {
-                    Text("Kept on this iPhone only. Older events drop off as new ones arrive.")
                 }
             }
             .mePage(glow: settings.bottomGlow, accent: settings.accentTheme.color)

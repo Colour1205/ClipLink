@@ -213,17 +213,18 @@ public sealed partial class MainWindow : Window
     }
 
     // "Delete this item?" and the like. True if confirmed.
-    public async Task<bool> ConfirmAsync(string title, string message, string confirmText)
+    // Cancel, the safe choice, comes first. No message: the title says it all.
+    public async Task<bool> ConfirmAsync(string title, string? message, string confirmText)
     {
         var dialog = new ContentDialog
         {
             Title = title,
-            Content = Paragraph(message),
-            PrimaryButtonText = confirmText,
-            CloseButtonText = "Cancel",
+            Content = message == null ? null : Paragraph(message),
+            PrimaryButtonText = "Cancel",
+            SecondaryButtonText = confirmText,
             DefaultButton = ContentDialogButton.Primary,
         };
-        return await ShowDialogAsync(dialog) == ContentDialogResult.Primary;
+        return await ShowDialogAsync(dialog) == ContentDialogResult.Secondary;
     }
 
     internal static TextBlock Paragraph(string text) => new()
@@ -293,13 +294,11 @@ public sealed partial class MainWindow : Window
         notifications.Remove();
 
         string name = DeviceLabel.Of(pending.DeviceId, pending.Name);
-        // Where it's asking from, as the phones say it.
-        string from = pending.Address != null ? $"{name} at {pending.Address}" : name;
         // The name is whatever that device chose; its fingerprint comes from
         // its id, and it shows the same one for itself (as this PC does in
         // Settings), so a copied name can't pass for a device you know.
-        var fingerprint = Paragraph(
-            $"ID {DeviceLabel.Fingerprint(pending.DeviceId)} - check that it matches the fingerprint that device shows for itself (in Settings on a PC, on the Me tab on a phone).");
+        var fingerprint = Paragraph($"Fingerprint: {DeviceLabel.Fingerprint(pending.DeviceId)}");
+        fingerprint.Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"];
         fingerprint.Margin = new Thickness(0, 12, 0, 0);
 
         var dialog = new ContentDialog
@@ -309,7 +308,7 @@ public sealed partial class MainWindow : Window
             {
                 Children =
                 {
-                    Paragraph($"{from} wants to pair with this PC. Only trust it if you're pairing it right now."),
+                    Paragraph("Only trust it if you're pairing it now."),
                     fingerprint,
                 },
             },
@@ -335,7 +334,7 @@ public sealed partial class MainWindow : Window
             // (It may have trusted this PC already, or not yet.) When it
             // works the new device simply shows up on the Devices page.
             if (!host.Engine.AcceptPairing())
-                ToastError("That pairing request has gone", "The other device may have cancelled it. Try again from both devices.");
+                ToastError("That pairing request has gone", "Try again from both devices.");
         }
         else
         {

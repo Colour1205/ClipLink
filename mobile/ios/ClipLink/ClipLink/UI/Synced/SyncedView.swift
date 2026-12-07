@@ -105,21 +105,20 @@ struct SyncedView: View {
                 // can be lost.
                 DispatchQueue.main.async { show(next) }
             }
-            .confirmationDialog(
+            .alert(
                 "Delete this item?",
                 isPresented: Binding(
                     get: { deleting != nil },
                     set: { if !$0 { deleting = nil } }
                 ),
-                titleVisibility: .visible,
                 presenting: deleting
             ) { item in
+                Button("Cancel", role: .cancel) {}
                 Button("Delete", role: .destructive) {
                     actions.delete(item)
                 }
-                Button("Cancel", role: .cancel) {}
             } message: { _ in
-                Text("It's removed here and on your paired devices, and won't come back. A device with an older ClipLink keeps its copy.")
+                Text(SyncedDeleteCopy.message)
             }
         }
         .navigationViewStyle(.stack)
@@ -129,11 +128,7 @@ struct SyncedView: View {
     private var content: some View {
         let _ = arrivals.note(store.value)
         if items.isEmpty {
-            EmptyStateView(
-                systemImage: "doc.on.clipboard",
-                title: "Nothing Synced Yet",
-                message: "Copy something on a paired device, or tap Paste below to send what's on this \(UIDevice.current.model)'s clipboard."
-            )
+            EmptyStateView(systemImage: "doc.on.clipboard", title: "Nothing synced yet")
             .padding(.top, 24)
             .transition(.opacity)
         } else {
@@ -558,7 +553,7 @@ struct SyncedDock: View {
 
     private var newItemLabel: some View {
         HStack(spacing: 5) {
-            Text("New Item")
+            Text("New item")
             Image(systemName: "arrow.right")
                 .offset(x: arrowNudged ? 4 : 0)
         }

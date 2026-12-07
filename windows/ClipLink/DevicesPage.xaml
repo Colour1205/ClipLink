@@ -54,14 +54,21 @@
                         </StackPanel>
                     </Button>
                     <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                        <Button Content="Remove" MinWidth="88"
+                        <Button Style="{StaticResource IconButton}"
                                 Visibility="{x:Bind Trusted, Mode=OneWay}"
-                                AutomationProperties.Name="{x:Bind RemoveLabel, Mode=OneWay}"
-                                Click="Remove_Click" />
-                        <Button Content="Trust" MinWidth="88" Style="{StaticResource AccentButtonStyle}"
+                                ToolTipService.ToolTip="Remove" AutomationProperties.Name="{x:Bind RemoveLabel, Mode=OneWay}"
+                                Click="Remove_Click">
+                            <SymbolIcon Symbol="Delete" />
+                        </Button>
+                        <Button Style="{StaticResource AccentButtonStyle}"
                                 Visibility="{x:Bind CanTrust, Mode=OneWay}"
                                 AutomationProperties.Name="{x:Bind TrustLabel, Mode=OneWay}"
-                                Click="Trust_Click" />
+                                Click="Trust_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <SymbolIcon Symbol="Accept" />
+                                <TextBlock Text="Trust" />
+                            </StackPanel>
+                        </Button>
                         <Button Style="{StaticResource IconButton}"
                                 ToolTipService.ToolTip="More options" AutomationProperties.Name="{x:Bind MoreLabel, Mode=OneWay}"
                                 Click="More_Click">
@@ -122,34 +129,27 @@
                     </StackPanel>
 
                     <StackPanel Visibility="{x:Bind host.HasNearbyDevices, Mode=OneWay}">
-                        <TextBlock Text="On this network" Style="{StaticResource SectionHeader}" Margin="1,20,0,2" />
-                        <TextBlock Style="{StaticResource CaptionSecondary}" TextWrapping="Wrap" Margin="1,0,0,8"
-                                   Text="Not paired with this PC. Trust one to sync with it once it trusts this PC too, or use Add device to pair with a code or an address." />
+                        <TextBlock Text="On this network" Style="{StaticResource SectionHeader}" Margin="1,20,0,8" />
                         <ItemsControl x:Name="NearbyList" ItemsSource="{x:Bind host.NearbyDevices}" ItemTemplate="{StaticResource DeviceTemplate}" IsTabStop="False" />
                     </StackPanel>
 
                     <StackPanel Visibility="{x:Bind host.HasBlockedDevices, Mode=OneWay}">
-                        <TextBlock Text="Blocked" Style="{StaticResource SectionHeader}" Margin="1,20,0,2" />
-                        <TextBlock Style="{StaticResource CaptionSecondary}" TextWrapping="Wrap" Margin="1,0,0,8"
-                                   Text="No pairing request from these devices is shown, and this PC never connects to them. Unblock one to hear from it again." />
+                        <TextBlock Text="Blocked" Style="{StaticResource SectionHeader}" Margin="1,20,0,8" />
                         <ItemsControl x:Name="BlockedList" ItemsSource="{x:Bind host.BlockedDevices}" ItemTemplate="{StaticResource DeviceTemplate}" IsTabStop="False" />
                     </StackPanel>
 
                     <!-- Nothing paired, nearby or blocked. -->
                     <StackPanel Visibility="{x:Bind host.HasNoDevices, Mode=OneWay}"
                                 HorizontalAlignment="Center" MaxWidth="380" Margin="0,56,0,0">
-                        <FontIcon Glyph="&#xE975;" FontSize="48" HorizontalAlignment="Center"
-                                  Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-                        <TextBlock Text="No devices yet" Style="{StaticResource SubtitleTextBlockStyle}"
-                                   HorizontalAlignment="Center" Margin="0,16,0,4" />
-                        <TextBlock Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap" TextAlignment="Center"
-                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                   Text="Devices running ClipLink on this network show up here. Select Add device to pair one." />
+                        <Border Style="{StaticResource EmptyStateDisc}">
+                            <FontIcon Glyph="&#xE975;" FontSize="34" />
+                        </Border>
+                        <TextBlock Text="No devices yet" Style="{StaticResource EmptyStateTitle}" />
                     </StackPanel>
 
                     <!-- Where the other devices get ClipLink: the website has the
                          downloads for Windows, Android, HarmonyOS and iOS. -->
-                    <TextBlock Style="{StaticResource CaptionSecondary}" TextWrapping="Wrap" Margin="1,28,0,0">Get ClipLink on your other devices: <Hyperlink NavigateUri="https://cliplink.uaena.io/">cliplink.uaena.io</Hyperlink></TextBlock>
+                    <HyperlinkButton Style="{StaticResource WebsiteLink}" Margin="0,28,0,0" />
                 </StackPanel>
             </Grid>
         </ScrollViewer>
@@ -169,9 +169,24 @@
                     </Grid.ColumnDefinitions>
                     <StackPanel>
                         <StackPanel Orientation="Horizontal" Spacing="8">
-                            <Button x:Name="DetailTrust" Style="{StaticResource AccentButtonStyle}" MinWidth="96" Content="Trust" Click="DetailTrust_Click" />
-                            <Button x:Name="DetailRemove" MinWidth="96" Content="Remove" Click="DetailRemove_Click" />
-                            <Button x:Name="DetailBlock" MinWidth="96" Content="Block" Click="DetailBlock_Click" />
+                            <Button x:Name="DetailTrust" Style="{StaticResource AccentButtonStyle}" MinWidth="96" Click="DetailTrust_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <SymbolIcon Symbol="Accept" />
+                                    <TextBlock Text="Trust" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="DetailRemove" MinWidth="96" Click="DetailRemove_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <SymbolIcon Symbol="Delete" />
+                                    <TextBlock Text="Remove" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="DetailBlock" MinWidth="96" Click="DetailBlock_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <FontIcon x:Name="DetailBlockIcon" Glyph="&#xE72E;" />
+                                    <TextBlock x:Name="DetailBlockText" Text="Block" />
+                                </StackPanel>
+                            </Button>
                             <Button x:Name="DetailCopyId" Click="DetailCopyId_Click">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <SymbolIcon Symbol="Copy" />
@@ -186,7 +201,7 @@
                                 <StackPanel x:Name="DetailAddresses" Spacing="6" />
                                 <TextBlock x:Name="DetailNoAddresses" Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap"
                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                           Text="No address is known yet. One appears here once this device is heard on your network." />
+                                           Text="No address yet" />
                             </StackPanel>
                         </Border>
 
@@ -208,11 +223,7 @@
                     <ColumnDefinition Width="*" MaxWidth="{StaticResource PageMaxWidth}" />
                 </Grid.ColumnDefinitions>
                 <StackPanel>
-                    <InfoBar IsOpen="True" IsClosable="False" Severity="Informational" Margin="0,12,0,0"
-                             Title="Nothing syncs until both devices trust each other."
-                             Message="Scan the code below, enter the other device's address, or go back and select Trust next to it in the Devices list." />
-
-                    <TextBlock Text="Scan with your phone" Style="{StaticResource SectionHeader}" />
+                    <TextBlock Text="Scan" Style="{StaticResource SectionHeader}" Margin="1,12,0,8" />
                     <Border x:Name="QrCard" Style="{StaticResource CardBorder}">
                         <Grid x:Name="QrLayout">
                             <Grid.ColumnDefinitions>
@@ -232,22 +243,18 @@
                                 <Grid>
                                     <Image x:Name="QrImage" Stretch="Uniform"
                                            AutomationProperties.Name="Pairing QR code" />
-                                    <ProgressRing x:Name="QrProgress" IsActive="True" Width="32" Height="32" />
+                                    <ProgressRing x:Name="QrProgress" IsActive="True" Width="32" Height="32"
+                                                  AutomationProperties.Name="Loading" />
                                 </Grid>
                             </Border>
                             <StackPanel x:Name="QrText" Grid.Column="1" Margin="24,4,0,0" VerticalAlignment="Top">
                                 <TextBlock x:Name="PairingName" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis" />
-                                <TextBlock Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap" Margin="0,4,0,0"
-                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                           Text="In ClipLink on your phone, open Pair and scan this code. It holds this PC's device ID, its name and its Tailscale address, if it has one." />
                                 <Button x:Name="CopyPairingButton" Margin="0,16,0,0" IsEnabled="False" Click="CopyPairingInfo_Click">
                                     <StackPanel Orientation="Horizontal" Spacing="8">
                                         <SymbolIcon Symbol="Copy" />
                                         <TextBlock Text="Copy pairing info" />
                                     </StackPanel>
                                 </Button>
-                                <TextBlock Style="{StaticResource CaptionSecondary}" TextWrapping="Wrap" Margin="0,8,0,0"
-                                           Text="For a device that can't scan: paste it there under Pair by address." />
                             </StackPanel>
                         </Grid>
                     </Border>
@@ -255,41 +262,37 @@
                     <TextBlock Text="Pair by address" Style="{StaticResource SectionHeader}" />
                     <Border Style="{StaticResource CardBorder}">
                         <StackPanel>
-                            <TextBlock Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap"
-                                       Text="If the two can't find each other - on another network, or over Tailscale - enter the other device's IP address or paste its pairing info." />
-                            <!-- What to type on the other device instead (the
-                                 phones show theirs on their Me screen). -->
-                            <TextBlock x:Name="OwnAddresses" Style="{StaticResource CaptionSecondary}" TextWrapping="Wrap"
-                                       Margin="0,4,0,0" Visibility="Collapsed" />
-                            <Grid Margin="0,12,0,0" ColumnSpacing="8">
+                            <Grid ColumnSpacing="8">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <TextBox x:Name="AddressBox"
-                                         PlaceholderText="For example 192.168.1.20 or 100.101.102.103"
+                                         PlaceholderText="Address or pairing info"
                                          AutomationProperties.Name="Address or pairing info"
                                          KeyDown="AddressBox_KeyDown" />
-                                <Button x:Name="ConnectButton" Grid.Column="1" Style="{StaticResource AccentButtonStyle}" Content="Connect"
-                                        MinWidth="96" VerticalAlignment="Stretch" Click="Connect_Click" />
+                                <Button x:Name="ConnectButton" Grid.Column="1" Style="{StaticResource AccentButtonStyle}"
+                                        MinWidth="96" VerticalAlignment="Stretch" Click="Connect_Click">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <FontIcon Glyph="&#xE71B;" />
+                                        <TextBlock Text="Connect" />
+                                    </StackPanel>
+                                </Button>
                             </Grid>
+                            <!-- What to type on the other device instead (the
+                                 phones show theirs on their Me screen). -->
+                            <TextBlock x:Name="OwnAddresses" Style="{StaticResource CaptionSecondary}" TextWrapping="Wrap"
+                                       Margin="0,8,0,0" IsTextSelectionEnabled="True" Visibility="Collapsed" />
                             <StackPanel x:Name="Connecting" Orientation="Horizontal" Spacing="8" Margin="0,12,0,0" Visibility="Collapsed">
                                 <ProgressRing IsActive="True" Width="16" Height="16" />
                                 <TextBlock Style="{StaticResource BodyTextBlockStyle}" VerticalAlignment="Center"
-                                           Text="Connecting... this can take up to 20 seconds." />
+                                           Text="Connecting…" />
                             </StackPanel>
                             <InfoBar x:Name="PairResult" IsOpen="False" IsClosable="True" Margin="0,12,0,0" />
                         </StackPanel>
                     </Border>
 
-                    <TextBlock Text="Get ClipLink on your other devices" Style="{StaticResource SectionHeader}" />
-                    <Border Style="{StaticResource CardBorder}">
-                        <StackPanel>
-                            <TextBlock Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap"
-                                       Text="ClipLink for Windows, Android, HarmonyOS and iOS is on the website." />
-                            <HyperlinkButton Content="cliplink.uaena.io" NavigateUri="https://cliplink.uaena.io/" Padding="0" Margin="0,4,0,0" />
-                        </StackPanel>
-                    </Border>
+                    <HyperlinkButton Style="{StaticResource WebsiteLink}" Margin="0,28,0,0" />
                 </StackPanel>
             </Grid>
         </ScrollViewer>

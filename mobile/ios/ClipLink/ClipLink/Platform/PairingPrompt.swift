@@ -62,19 +62,17 @@ final class PairingPromptPresenter {
         if alert.presentingViewController != nil { alert.dismiss(animated: true) }
     }
 
-    /// The name is whatever the other device chose, so its short code goes
-    /// beside it - a copied name can't pass for a device you know - and the
-    /// address when known. The code is the one in Me on that device.
+    /// The name is whatever the other device chose, so its fingerprint goes
+    /// with it - a copied name can't pass for a device you know. The
+    /// fingerprint is the one in Me on that device.
     static func text(for request: PairingRequest, name: String) -> (title: String, message: String) {
-        let code = DeviceLabel.short(request.deviceId)
-        let who = name == code ? code : "\(name) (\(code))"
-        let at = request.address.map { " at \($0)" } ?? ""
-        let noun = ThisDeviceNoun.current
-        if request.initiatedByUs {
-            return ("Pair with \(name)?",
-                    "You reached \(who)\(at). Trust it to sync clipboards with this \(noun). Only continue if it's the device you meant.")
-        }
-        return ("Pairing Request",
-                "\(who)\(at) wants to pair with this \(noun).\n\nOnly trust it if you recognize it — its code should match the one in Me on that device.")
+        ("Pair with \(name)?", PairingRequestCopy.body(deviceId: request.deviceId))
+    }
+}
+
+/// The pairing request's body, the same in the alert and the notification.
+enum PairingRequestCopy {
+    static func body(deviceId: String) -> String {
+        "Only trust it if you're pairing it now.\nFingerprint: \(DeviceLabel.fingerprint(deviceId))"
     }
 }

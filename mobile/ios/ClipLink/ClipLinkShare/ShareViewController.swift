@@ -99,7 +99,7 @@ final class ShareModel: ObservableObject {
 
     func start(providers: [NSItemProvider]) {
         guard SharedContainer.isAvailable else {
-            phase = .failed("ClipLink's shared storage isn't set up. Open ClipLink once, then try again.")
+            phase = .failed("Open ClipLink once, then try again.")
             return
         }
         let identity: KeychainIdentity
@@ -265,7 +265,7 @@ final class ShareModel: ObservableObject {
         if shared.folders > 0 { out.append("ClipLink syncs files, not folders.") }
         if shared.unreadable > 0 { out.append("Couldn't read \(shared.unreadable) item\(shared.unreadable == 1 ? "" : "s").") }
         if shared.skipped > 0 {
-            out.append("ClipLink keeps \(Wire.historyCap) items, so \(shared.skipped) more \(shared.skipped == 1 ? "was" : "were") left out.")
+            out.append("\(shared.skipped) more \(shared.skipped == 1 ? "was" : "were") left out.")
         }
         return out
     }
@@ -324,9 +324,9 @@ final class ShareModel: ObservableObject {
         if paired == 0 {
             message = "Saved\(what). Pair a device in ClipLink to sync \(them)."
         } else if connected == 0 {
-            message = "Saved\(what) — \(many ? "they sync" : "it syncs") the next time ClipLink reaches your devices."
+            message = "Saved\(what). \(many ? "They sync" : "It syncs") when a device connects."
         } else if connected < paired {
-            message = "Sent\(what) to \(connected) of \(paired) devices. The rest get \(them) next time."
+            message = "Sent\(what) to \(connected) of \(paired) devices."
         } else {
             message = "Sent\(what) to \(connected) device\(connected == 1 ? "" : "s")."
         }
@@ -380,8 +380,12 @@ private struct ShareView: View {
                     Label(model.title, systemImage: model.icon)
                         .font(.headline)
                     Spacer()
-                    Button(buttonTitle, action: done)
-                        .font(.body.weight(.semibold))
+                    Button(action: done) {
+                        Image(systemName: buttonSymbol)
+                            .font(.body.weight(.semibold))
+                            .frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel(buttonTitle)
                 }
                 if let thumbnail = model.thumbnail {
                     Image(uiImage: thumbnail)
@@ -413,17 +417,26 @@ private struct ShareView: View {
         model.phase == .preparing ? "Cancel" : "Done"
     }
 
+    private var buttonSymbol: String {
+        model.phase == .preparing ? "xmark" : "checkmark"
+    }
+
     @ViewBuilder private var status: some View {
         switch model.phase {
         case .preparing:
-            HStack(spacing: 8) { ProgressView(); Text("Preparing…").foregroundStyle(.secondary) }
+            // Usually quick: shown only if it takes a moment.
+            DelayedReveal {
+                HStack(spacing: 8) { ProgressView(); Text("Preparing…").foregroundStyle(.secondary) }
+            }
         case .sending:
-            HStack(spacing: 8) {
-                ProgressView()
-                Text(model.connected > 0
-                     ? "Sending — \(model.connected) device\(model.connected == 1 ? "" : "s") connected…"
-                     : "Looking for your devices…")
-                    .foregroundStyle(.secondary)
+            DelayedReveal {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text(model.connected > 0
+                         ? "Sending to \(model.connected) device\(model.connected == 1 ? "" : "s")…"
+                         : "Looking for your devices…")
+                        .foregroundStyle(.secondary)
+                }
             }
         case .sent(let message):
             Label(message, systemImage: "checkmark.circle.fill")

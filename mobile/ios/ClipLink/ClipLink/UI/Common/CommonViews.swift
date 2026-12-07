@@ -62,44 +62,34 @@ struct ToastOverlay: View {
     }
 }
 
-/// Centered illustration + title + body, for empty lists.
+/// Centered glyph on a soft disc and a short title, for empty lists. A
+/// one-line message only when the user has something to fix.
 struct EmptyStateView: View {
     let systemImage: String
     let title: String
-    let message: String
+    var message: String?
 
     var body: some View {
         VStack(spacing: 14) {
             Image(systemName: systemImage)
-                .font(.system(size: 46, weight: .regular))
+                .font(.system(size: 34, weight: .regular))
                 .foregroundStyle(.secondary)
-                .frame(width: 96, height: 96)
+                .frame(width: 72, height: 72)
                 .background(Circle().fill(Color(UIColor.tertiarySystemFill)))
             Text(title)
-                .font(.title3.weight(.semibold))
-            Text(message)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .font(.title3.weight(.bold))
                 .multilineTextAlignment(.center)
+            if let message {
+                Text(message)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
         }
-        .padding(.horizontal, 40)
+        .padding(.horizontal, 32)
         .padding(.vertical, 48)
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .combine)
-    }
-}
-
-/// Uppercased footnote header, like Settings' section headers.
-struct SectionLabel: View {
-    let text: String
-
-    var body: some View {
-        Text(text.uppercased())
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .padding(.leading, 4)
-            .padding(.bottom, 2)
-            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

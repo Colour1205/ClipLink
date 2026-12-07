@@ -21,11 +21,6 @@ struct MePasscodeView: View {
 
     var body: some View {
         List {
-            Section {
-                MePasscodeIntro(accent: settings.accentTheme.fill)
-                    .meRow(transparency: settings.cardTransparency)
-            }
-
             if showsStatus {
                 statusSection
             } else {
@@ -49,7 +44,7 @@ struct MePasscodeView: View {
         Section {
             Group {
                 Label {
-                    Text("Passcode is set on this iPhone.")
+                    Text("Passcode on")
                         .foregroundColor(Theme.connected)
                 } icon: {
                     Image(systemName: "checkmark.seal.fill")
@@ -61,7 +56,7 @@ struct MePasscodeView: View {
                     changing = true
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { fieldFocused = true }
                 } label: {
-                    Text("Change Passcode")
+                    Label("Change passcode", systemImage: "pencil")
                 }
                 // Both wait out a set that's still deriving (the user left
                 // and came back): it would land after a clear and undo it.
@@ -70,21 +65,17 @@ struct MePasscodeView: View {
                 Button(role: .destructive) {
                     confirmingClear = true
                 } label: {
-                    Text("Clear Passcode")
+                    Label("Clear passcode", systemImage: "trash")
                 }
                 .disabled(model.passcodeBusy)
-                .confirmationDialog("Clear passcode?", isPresented: $confirmingClear, titleVisibility: .visible) {
-                    Button("Clear Passcode", role: .destructive) {
+                .alert("Clear passcode?", isPresented: $confirmingClear) {
+                    Button("Cancel", role: .cancel) {}
+                    Button("Clear", role: .destructive) {
                         model.clearPassphrase()
                     }
-                    Button("Cancel", role: .cancel) {}
-                } message: {
-                    Text("New devices won't trust this iPhone automatically any more. Devices you've already paired stay paired.")
                 }
             }
             .meRow(transparency: settings.cardTransparency)
-        } footer: {
-            footer
         }
     }
 
@@ -93,7 +84,7 @@ struct MePasscodeView: View {
     private var entrySection: some View {
         Section {
             Group {
-                SecureField(isSet ? "Enter a new shared passcode" : "Enter a shared passcode", text: $passcode)
+                SecureField(isSet ? "New passcode" : "Shared passcode", text: $passcode)
                     .focused($fieldFocused)
                     .textInputAutocapitalization(.never)
                     .disableAutocorrection(true)
@@ -104,40 +95,28 @@ struct MePasscodeView: View {
 
                 Button(action: submit) {
                     HStack(spacing: 8) {
-                        if model.passcodeBusy {
-                            ProgressView()
-                            Text("Setting…")
-                        } else {
-                            Text("Set Passcode")
-                        }
+                        Label("Set passcode", systemImage: "checkmark")
+                        Spacer(minLength: 8)
+                        // Deriving the key can take a moment.
+                        if model.passcodeBusy { DelayedReveal() }
                     }
                 }
                 .disabled(!canSubmit)
                 .accessibilityHint(isEntered ? "" : "Enter a passcode first.")
 
                 if changing {
-                    Button("Cancel") {
+                    Button {
                         passcode = ""
                         fieldFocused = false
                         changing = false
+                    } label: {
+                        Label("Cancel", systemImage: "xmark")
                     }
                     .disabled(model.passcodeBusy)
                 }
             }
             .meRow(transparency: settings.cardTransparency)
-        } footer: {
-            VStack(alignment: .leading, spacing: 6) {
-                if model.passcodeBusy {
-                    Text("Deriving the key takes a moment.")
-                }
-                Text("Your devices announce a proof of the passcode on the network, so a longer passcode is harder for anyone nearby to guess.")
-                footer
-            }
         }
-    }
-
-    private var footer: some View {
-        Text("Use the same passcode on your Windows PC, Android and HarmonyOS devices.")
     }
 
     private func submit() {
@@ -149,26 +128,5 @@ struct MePasscodeView: View {
             changing = false
             Haptics.success(settings.haptics)
         }
-    }
-}
-
-/// Header card: glyph, title and the explanation.
-private struct MePasscodeIntro: View {
-    let accent: Color
-
-    var body: some View {
-        VStack(spacing: 10) {
-            MeIconTile(systemImage: "ellipsis.rectangle.fill", color: accent, baseSize: 54)
-            Text("Passcode Auto-Trust")
-                .font(.title3.weight(.semibold))
-            Text("Devices with the same passcode trust each other automatically — no QR code needed. The passcode never leaves this iPhone; only a proof derived from it is shared.")
-                .font(.subheadline)
-                .foregroundColor(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 12)
-        .accessibilityElement(children: .combine)
     }
 }

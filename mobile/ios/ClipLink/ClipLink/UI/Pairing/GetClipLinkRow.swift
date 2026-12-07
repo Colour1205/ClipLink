@@ -20,7 +20,7 @@ struct GetClipLinkRow: View {
                     .foregroundColor(settings.accentTheme.color)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Get ClipLink on your other devices")
+                    Text("Get ClipLink")
                         .font(.subheadline.weight(.semibold))
                         .foregroundColor(.primary)
                         .multilineTextAlignment(.leading)

@@ -12,7 +12,6 @@ struct PairingView: View {
     @State private var scanning = false
     @FocusState private var addressFocused: Bool
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.openURL) private var openURL
 
     private var accent: Color { settings.accentTheme.color }
     private var payload: String { model.snapshot.pairingPayload }
@@ -23,9 +22,8 @@ struct PairingView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(spacing: 16) {
-                        explainerCard
                         if model.snapshot.network.localNetwork == .denied {
-                            localNetworkCard
+                            card { LocalNetworkOffNotice() }
                         }
                         qrCard
                         scanButton
@@ -35,11 +33,6 @@ struct PairingView: View {
                                 .id(PairingAnchor.status)
                                 .transition(.opacity)
                         }
-                        Text("Devices on the same Wi-Fi also show up under Devices › Nearby: tap Trust there to send a request, and pull down on the list to refresh if one is missing. Codes are only needed when they can't find each other. Devices with the same passcode (Me › Passcode) pair with no prompts at all.")
-                            .font(.footnote)
-                            .foregroundColor(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 4)
                         card { GetClipLinkRow() }
                     }
                     .padding(.horizontal, Theme.pagePadding)
@@ -56,11 +49,14 @@ struct PairingView: View {
                 }
             }
             .pageBackground(glow: settings.bottomGlow, accent: accent)
-            .navigationTitle("Pair a Device")
+            .navigationTitle("Pair a device")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { model.pairingPresented = false }
+                    Button { model.pairingPresented = false } label: {
+                        Image(systemName: "xmark")
+                    }
+                    .accessibilityLabel("Close")
                 }
             }
         }
@@ -79,65 +75,16 @@ struct PairingView: View {
             .cardBackground(transparency: settings.cardTransparency)
     }
 
-    private var explainerCard: some View {
-        card {
-            HStack(alignment: .top, spacing: 12) {
-                Image(systemName: "lock.shield.fill")
-                    .font(.title2)
-                    .foregroundColor(accent)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Nothing is trusted until you accept it on both sides.")
-                        .font(.subheadline.weight(.semibold))
-                    Text("A request from another device can reach this \(ThisDeviceNoun.current) any time ClipLink is open, and you'll be asked before anything is trusted.")
-                        .font(.subheadline)
-                        .foregroundColor(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .accessibilityElement(children: .combine)
-        }
-    }
-
-    private var localNetworkCard: some View {
-        card {
-            VStack(alignment: .leading, spacing: 8) {
-                Label {
-                    Text("Local Network access is off")
-                        .font(.headline)
-                } icon: {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundColor(.orange)
-                }
-                // Same path as the engine's pairing error (Open Settings lands
-                // on Settings › ClipLink, which has the same switch).
-                Text("ClipLink needs it to find your devices. Turn it on in Settings › Privacy & Security › Local Network.")
-                    .font(.subheadline)
-                    .foregroundColor(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Button("Open Settings") {
-                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
-                }
-                .buttonStyle(.bordered)
-            }
-        }
-    }
-
     private var qrCard: some View {
         card {
             VStack(spacing: 14) {
-                Text("This \(ThisDeviceNoun.current)'s Code")
+                Text("This \(ThisDeviceNoun.current)'s code")
                     .font(.headline)
                 // A link to the website's /pair page with the pairing info in it:
                 // the system camera opens ClipLink, or the website when it is
                 // not installed (see PairingLink). The text below, and Copy,
                 // still give the bare info.
                 PairingQRCodeView(payload: payload.isEmpty ? "" : PairingLink.wrap(payload))
-                Text("Scan this on the other device.")
-                    .font(.subheadline)
-                    .foregroundColor(.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
                 ownAddresses
                 if !payload.isEmpty {
                     // Middle truncation keeps both ends readable, whichever
@@ -191,14 +138,15 @@ struct PairingView: View {
             Haptics.tap(settings.haptics)
             model.copyPairingInfo()
         } label: {
-            Label("Copy Pairing Info", systemImage: "doc.on.doc")
+            Label("Copy", systemImage: "doc.on.doc")
         }
+        .accessibilityLabel("Copy pairing info")
         let share = Button {
             PairingShare.present([payload])
         } label: {
             Label("Share", systemImage: "square.and.arrow.up")
         }
-        .accessibilityLabel("Share Pairing Info")
+        .accessibilityLabel("Share pairing info")
 
         if dynamicTypeSize.isAccessibilitySize {
             VStack(spacing: 10) {
@@ -221,7 +169,7 @@ struct PairingView: View {
             Haptics.tap(settings.haptics)
             scanning = true
         } label: {
-            Label("Scan a Device's QR Code", systemImage: "qrcode.viewfinder")
+            Label("Scan QR code", systemImage: "qrcode.viewfinder")
                 .frame(maxWidth: .infinity)
         }
         .buttonStyle(.borderedProminent)
@@ -232,14 +180,10 @@ struct PairingView: View {
     private var addressCard: some View {
         card {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Pair by Address")
+                Text("Pair by address")
                     .font(.headline)
-                Text("No camera on the other device (like Windows)? Enter its IP address or paste its pairing info.")
-                    .font(.subheadline)
-                    .foregroundColor(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 8) {
-                    TextField("192.168.1.20 or pairing info", text: $address)
+                    TextField("Address or pairing info", text: $address)
                         .keyboardType(.URL)
                         .textContentType(.URL)
                         .textInputAutocapitalization(.never)
@@ -260,12 +204,8 @@ struct PairingView: View {
                 }
                 Button(action: connect) {
                     HStack(spacing: 8) {
-                        if model.pairInProgress {
-                            ProgressView()
-                            Text("Connecting…")
-                        } else {
-                            Text("Connect")
-                        }
+                        Label(model.pairInProgress ? "Connecting…" : "Connect", systemImage: "link")
+                        if model.pairInProgress { DelayedReveal() }
                     }
                     .frame(maxWidth: .infinity)
                 }
@@ -310,7 +250,7 @@ struct PairingView: View {
         card {
             HStack(alignment: .top, spacing: 10) {
                 if model.pairInProgress {
-                    ProgressView()
+                    DelayedReveal()
                 } else {
                     Image(systemName: "info.circle.fill")
                         .foregroundColor(accent)

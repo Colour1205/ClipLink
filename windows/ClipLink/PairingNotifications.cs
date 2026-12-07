@@ -78,12 +78,12 @@ internal sealed class PairingNotifications
             string name = DeviceLabel.Of(pending.DeviceId, pending.Name);
             // The name is whatever that device chose to call itself; the
             // fingerprint comes from its id, so the two are shown together.
-            string detail = $"ID {DeviceLabel.Fingerprint(pending.DeviceId)}" + (pending.Address != null ? $" - {pending.Address}" : "");
+            string detail = $"Fingerprint: {DeviceLabel.Fingerprint(pending.DeviceId)}";
 
             new ToastContentBuilder()
                 .AddArgument("device", pending.DeviceId)
-                .AddText("Pairing request")
-                .AddText($"{name} wants to pair with this PC. Only trust it if you're pairing it right now.")
+                .AddText($"Pair with {name}?")
+                .AddText("Only trust it if you're pairing it now.")
                 .AddText(detail)
                 .AddButton(new ToastButton()
                     .SetContent("Trust")

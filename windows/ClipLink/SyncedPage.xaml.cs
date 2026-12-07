@@ -865,7 +865,7 @@ public sealed partial class SyncedPage : Page
             {
                 draggingOut = false;
                 args.Cancel = true;
-                App.MainAppWindow.ToastError("Drag it again", "The file had to be copied out of ClipLink first - it's ready now.");
+                App.MainAppWindow.ToastError("Drag it again", "It's ready now.");
                 return;
             }
             data.SetStorageItems(new[] { file }, true);
@@ -903,7 +903,7 @@ public sealed partial class SyncedPage : Page
             return;
         }
         e.AcceptedOperation = DataPackageOperation.Copy;
-        e.DragUIOverride.Caption = "Send to your devices";
+        e.DragUIOverride.Caption = "Send";
         ShowDropHint(true);
     }
 
@@ -1130,7 +1130,7 @@ public sealed partial class SyncedPage : Page
         if (host.IsFaulted)
         {
             // Its clipboard watcher (which does the copying) isn't running.
-            App.MainAppWindow.ToastError("Can't copy right now", "ClipLink isn't running - see the message at the top.");
+            App.MainAppWindow.ToastError("Can't copy right now", "ClipLink isn't running.");
             return;
         }
         // Through the engine, never straight from here: its clipboard
@@ -1143,7 +1143,7 @@ public sealed partial class SyncedPage : Page
     private async Task DeleteAsync(HistoryCard card)
     {
         bool confirmed = await App.MainAppWindow.ConfirmAsync("Delete this item?",
-            "It's deleted from this PC and from your other devices, and won't come back. A device with an older ClipLink keeps its own copy.",
+            "Removes it here and on your paired devices. This can't be undone.",
             "Delete");
         if (confirmed && !host.Engine.DeleteHistoryEntry(card.Key))
         {
@@ -1185,7 +1185,7 @@ public sealed partial class SyncedPage : Page
             {
                 Title = $"Open {Path.GetFileName(path)}?",
                 // (The source ends the clause, not the sentence: a short id ends in "…".)
-                Content = MainWindow.Paragraph($"It's a program or script from {(card.Item.FromThisDevice ? "this PC" : card.Source)} - opening it runs it on this PC. Only do that if you trust it."),
+                Content = MainWindow.Paragraph($"From {(card.Item.FromThisDevice ? "this PC" : card.Source)} - opening it runs it on this PC."),
                 // Not the accent colour: opening isn't the suggested choice here.
                 PrimaryButtonText = "Open",
                 SecondaryButtonText = "Show in folder",

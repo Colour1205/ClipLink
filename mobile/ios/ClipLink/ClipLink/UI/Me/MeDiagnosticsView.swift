@@ -32,9 +32,9 @@ struct MeDiagnosticsView: View {
             Group {
                 Button(action: runSelfTest) {
                     HStack(spacing: 12) {
-                        MeRowLabel(title: "Run Self-Test", systemImage: "waveform.path.ecg", tint: .pink, titleColor: .accentColor)
+                        MeRowLabel(title: "Run self-test", systemImage: "waveform.path.ecg", tint: .pink, titleColor: .accentColor)
                         Spacer(minLength: 8)
-                        if running { ProgressView() }
+                        if running { DelayedReveal() }
                     }
                 }
                 .disabled(running)
@@ -54,8 +54,6 @@ struct MeDiagnosticsView: View {
                 }
             }
             .meRow(transparency: settings.cardTransparency)
-        } footer: {
-            Text("Checks that this iPhone's identity key, message signing and storage are all working.")
         }
     }
 
@@ -63,7 +61,7 @@ struct MeDiagnosticsView: View {
         running = true
         result = nil
         Task { @MainActor in
-            // Let the spinner draw first - the key lookup can take a moment.
+            // Let the row update first - the key lookup can take a moment.
             try? await Task.sleep(nanoseconds: 150_000_000)
             let outcome = model.runSelfTest()
             withAnimation { result = outcome }
@@ -84,16 +82,16 @@ struct MeDiagnosticsView: View {
                 MeDetailRow(title: "Status", value: snapshot.network.running ? "Running" : "Stopped")
                 MeDetailRow(title: "Listening", value: snapshot.network.listening ? "Port \(Wire.port)" : "Not listening")
                 MeDetailRow(title: "Discovery", value: discovery)
-                MeDetailRow(title: "Local Network", value: localNetwork)
-                MeDetailRow(title: "Wi-Fi Address", value: snapshot.network.lanAddress ?? "Not on Wi-Fi", monospaced: snapshot.network.lanAddress != nil)
-                MeDetailRow(title: "Connected Devices", value: "\(snapshot.connectedCount)")
-                MeDetailRow(title: "Trusted Devices", value: "\(snapshot.devices.filter(\.trusted).count)")
-                MeDetailRow(title: "Synced Items", value: "\(snapshot.items.count)")
-                MeDetailRow(title: "Identity Key", value: model.identityIsHardwareBacked ? "Secure Enclave" : "Keychain")
+                MeDetailRow(title: "Local network", value: localNetwork)
+                MeDetailRow(title: "Wi-Fi address", value: snapshot.network.lanAddress ?? "Not on Wi-Fi", monospaced: snapshot.network.lanAddress != nil)
+                MeDetailRow(title: "Connected devices", value: "\(snapshot.connectedCount)")
+                MeDetailRow(title: "Trusted devices", value: "\(snapshot.devices.filter(\.trusted).count)")
+                MeDetailRow(title: "Synced items", value: "\(snapshot.items.count)")
+                MeDetailRow(title: "Identity key", value: model.identityIsHardwareBacked ? "Secure Enclave" : "Keychain")
                 MeDetailRow(title: "Passcode", value: snapshot.hasPassphrase ? "On" : "Off")
                 if let error = snapshot.network.lastError {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Last Error")
+                        Text("Last error")
                         Text(error)
                             .font(.subheadline)
                             .foregroundColor(.orange)
@@ -132,15 +130,13 @@ struct MeDiagnosticsView: View {
             Group {
                 MeDetailRow(title: "Ports", value: "\(Wire.port) TCP · UDP")
                 MeDetailRow(title: "Encryption", value: "AES-256-GCM")
-                MeDetailRow(title: "Key Exchange", value: "ECDH P-256")
+                MeDetailRow(title: "Key exchange", value: "ECDH P-256")
                 MeDetailRow(title: "Signatures", value: "ECDSA P-256")
-                MeDetailRow(title: "Passcode Key", value: "PBKDF2 · \(MeFormat.grouped(Int(Wire.passphraseIterations)))")
+                MeDetailRow(title: "Passcode key", value: "PBKDF2 · \(MeFormat.grouped(Int(Wire.passphraseIterations)))")
             }
             .meRow(transparency: settings.cardTransparency)
         } header: {
             Text("Protocol")
-        } footer: {
-            Text("The same on Windows, Android and HarmonyOS. Everything travels directly between your devices — there are no servers.")
         }
     }
 }

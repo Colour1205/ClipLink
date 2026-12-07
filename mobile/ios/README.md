@@ -16,6 +16,7 @@ mobile/ios/ClipLink/
   Shared/              compiled into BOTH targets
     Core/              wire protocol, crypto, networking, stores, SyncEngine (no UIKit)
     Platform/          Keychain identity & secrets, App Group storage, item loading
+    UI/                small SwiftUI helpers both targets use (DelayedReveal)
   CoreTests/           `swift test` harness for Shared/Core on macOS (not part of the app)
     DaemonHarness/     builds the REAL Windows engine for macOS for interop tests
   ClipLink-Info.plist, ClipLinkShare-Info.plist, *.entitlements
@@ -93,8 +94,8 @@ timestamps force the 7th digit non-zero so Windows can't trim them.
 **Clipboard reads.** iOS 15 reads freely (with a "pasted from" banner); iOS
 16+ asks "Allow Paste?" per read unless you set *Settings › ClipLink › Paste
 from Other Apps › Allow*. The Paste button on the Synced tab is the system
-`UIPasteControl` on iOS 16+, which never asks. "Send clipboard when ClipLink
-opens" only reads when `changeCount` changed, and never re-sends what ClipLink
+`UIPasteControl` on iOS 16+, which never asks. "Send clipboard on open" only
+reads when `changeCount` changed, and never re-sends what ClipLink
 itself wrote.
 
 **Background.** No socket survives suspension (TN2277). ClipLink closes
@@ -155,7 +156,7 @@ except the item that went to the clipboard as C, which is spared until a newer
 convenience item goes there.
 
 **Deleting.** Delete (a card's menu or the item screen; both ask first)
-and *Me › Clear Synced History* remove the item here, and are sent as a `delete`
+and *Me › Clear synced history* remove the item here, and are sent as a `delete`
 to every connected peer on version 2 (an older peer keeps its copy; devices that
 are away learn from the `Deleted` list of the next head). A `delete` from a peer
 does the same here, and never touches the clipboard. Each removed item is
@@ -166,7 +167,7 @@ history.
 
 **Device names.** Without Apple's user-assigned-device-name entitlement, iOS
 16+ reports every device as plain "iPhone" or "iPad", so that is what peers
-see until you set *Me › Device Name*. The app reads the OS name on the main
+see until you set *Me › Device name*. The app reads the OS name on the main
 actor and stores it, with that setting, in the App Group - the Share extension
 and background rounds send the same name without touching UIKit.
 Beacons are unauthenticated, so a name heard in one is only kept in memory and
@@ -180,15 +181,16 @@ instead of counting. A paired
 device's rename shows once it reconnects. Every name a peer sends loses control,
 bidi and zero-width characters (`DeviceName.sanitize`). Every id starts with
 the same key header, so devices are told apart by a fingerprint, the first 4
-bytes of the SHA-256 of the id ("Device AB12·CD34", the same on every
-platform): a pairing request shows it beside the requester's name, to compare
-with *Me › Fingerprint* on that device.
+bytes of the SHA-256 of the id ("AB12·CD34", the same on every platform;
+"Device AB12·CD34" stands in for a missing name): a pairing request shows it
+under the requester's name, to compare with *Me › Fingerprint* on that device.
 
 **Pairing requests.** A device that has never been trusted can ask to pair at
 any time ClipLink is open: the acceptor takes its handshake (nothing is trusted
 yet) and raises a system alert over whatever is on screen - a tab, the pairing
-sheet, the QR scanner, Quick Look - with the requester's name, its fingerprint
-("Device AB12·CD34", to compare with *Me › Fingerprint* there) and its address.
+sheet, the QR scanner, Quick Look - titled "Pair with {name}?", with one line
+("Only trust it if you're pairing it now.") and its fingerprint
+("Fingerprint: AB12·CD34", to compare with *Me › Fingerprint* there).
 **Ignore** is the bold default and **Trust** the other button; there is no Deny,
 because ignoring only holds that device back for two minutes (Block is how you
 stop one). With ClipLink in the background, a request becomes a notification

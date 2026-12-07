@@ -222,7 +222,7 @@
         <DataTemplate x:Key="CardActions" x:DataType="local:HistoryCard">
             <StackPanel Orientation="Horizontal" Spacing="4">
                 <Button Style="{StaticResource IconButton}"
-                        ToolTipService.ToolTip="Copy to this PC's clipboard" AutomationProperties.Name="Copy"
+                        ToolTipService.ToolTip="Copy" AutomationProperties.Name="Copy"
                         Visibility="{x:Bind CanCopy, Mode=OneWay}"
                         Click="Copy_Click">
                     <SymbolIcon Symbol="Copy" />
@@ -395,11 +395,15 @@
                 <InfoBar x:Name="StatusBanner" Margin="0,12,0,0" />
                 <!-- First run without a passcode: a nudge, not a nag (closable). -->
                 <InfoBar x:Name="PasscodeTip" IsOpen="False" IsClosable="True" Severity="Informational" Margin="0,12,0,0"
-                         Title="Set a passcode"
-                         Message="Your devices with the same passcode pair with each other automatically - no code to scan."
+                         Title="Pair automatically with a passcode"
                          CloseButtonClick="PasscodeTip_Closed">
                     <InfoBar.ActionButton>
-                        <Button Content="Set passcode" Click="PasscodeTip_Action" />
+                        <Button Click="PasscodeTip_Action">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE72E;" />
+                                <TextBlock Text="Set passcode" />
+                            </StackPanel>
+                        </Button>
                     </InfoBar.ActionButton>
                 </InfoBar>
             </StackPanel>
@@ -420,18 +424,10 @@
         <!-- Nothing yet. -->
         <StackPanel x:Name="EmptyState" Grid.Row="1" Visibility="{x:Bind host.HistoryIsEmpty, Mode=OneWay}"
                     HorizontalAlignment="Center" VerticalAlignment="Top" MaxWidth="380" Margin="0,56,0,0">
-            <SymbolIcon Symbol="Paste" HorizontalAlignment="Center"
-                        RenderTransformOrigin="0.5,0.5"
-                        Foreground="{ThemeResource TextFillColorTertiaryBrush}">
-                <SymbolIcon.RenderTransform>
-                    <ScaleTransform ScaleX="2.4" ScaleY="2.4" />
-                </SymbolIcon.RenderTransform>
-            </SymbolIcon>
-            <TextBlock Text="Nothing synced yet" Style="{StaticResource SubtitleTextBlockStyle}"
-                       HorizontalAlignment="Center" Margin="0,24,0,4" />
-            <TextBlock Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap" TextAlignment="Center"
-                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                       Text="Copy something on this PC or on one of your paired devices, and it shows up here." />
+            <Border Style="{StaticResource EmptyStateDisc}">
+                <FontIcon Glyph="&#xE77F;" FontSize="34" />
+            </Border>
+            <TextBlock Text="Nothing synced yet" Style="{StaticResource EmptyStateTitle}" />
         </StackPanel>
 
         <!-- One item in full - the phones' item screen: all of the text
@@ -449,7 +445,7 @@
                     <StackPanel>
                         <controls:WrapPanel Orientation="Horizontal" HorizontalSpacing="8" VerticalSpacing="8">
                             <Button x:Name="DetailCopy" Style="{StaticResource AccentButtonStyle}" MinWidth="96"
-                                    ToolTipService.ToolTip="Copy to this PC's clipboard" Click="DetailCopy_Click">
+                                    ToolTipService.ToolTip="Copy" Click="DetailCopy_Click">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <SymbolIcon Symbol="Copy" />
                                     <TextBlock Text="Copy" />
@@ -518,7 +514,7 @@
             <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
                 <SymbolIcon Symbol="Send" HorizontalAlignment="Center"
                             Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
-                <TextBlock Text="Drop to send to your devices" Style="{StaticResource SubtitleTextBlockStyle}"
+                <TextBlock Text="Drop to send" Style="{StaticResource SubtitleTextBlockStyle}"
                            HorizontalAlignment="Center" />
             </StackPanel>
         </Grid>

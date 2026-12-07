@@ -22,10 +22,14 @@ public sealed partial class DevicesPage : Page
     private bool pairViewOpen;
     private string? pairingPayload;
     private bool pairing; // a pair-by-address is in progress
+    private readonly DelayedIndicator qrBusy;
+    private readonly DelayedIndicator connectingBusy;
 
     public DevicesPage()
     {
         InitializeComponent();
+        qrBusy = new DelayedIndicator(QrProgress);
+        connectingBusy = new DelayedIndicator(Connecting);
         zoom = new CardZoom(DetailZoom, DetailView, DeviceList, ListBackdrop, DetailCover, null);
         EngineBanner.Track(StatusBanner, host);
         WheelScroll.Attach(DeviceList);
@@ -103,7 +107,7 @@ public sealed partial class DevicesPage : Page
 
     private async Task LoadPairingInfoAsync()
     {
-        QrProgress.Visibility = Visibility.Visible;
+        qrBusy.Start();
         CopyPairingButton.IsEnabled = false;
         PairingName.Text = host.Engine.DeviceName;
         _ = ShowOwnAddressesAsync();
@@ -132,18 +136,18 @@ public sealed partial class DevicesPage : Page
         }
         finally
         {
-            QrProgress.Visibility = Visibility.Collapsed;
+            qrBusy.Stop();
         }
     }
 
-    // "This PC's address: ..." under Pair by address - what to type into
+    // "This PC: ..." under Pair by address - what to type into
     // the other device when pairing that way from there.
     private async Task ShowOwnAddressesAsync()
     {
         var addresses = await Task.Run(LanAddresses);
         if (host.Engine.TailscaleAddress is { } tailscale && !addresses.Contains(tailscale)) addresses.Add(tailscale);
         OwnAddresses.Text = addresses.Count == 0 ? ""
-            : $"This PC's {(addresses.Count == 1 ? "address is" : "addresses are")} {string.Join(" · ", addresses)} - enter {(addresses.Count == 1 ? "it" : "one")} on the other device to pair from there.";
+            : $"This PC: {string.Join(" · ", addresses)}";
         OwnAddresses.Visibility = addresses.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
@@ -203,7 +207,7 @@ public sealed partial class DevicesPage : Page
     private void CopyPairingInfo_Click(object sender, RoutedEventArgs e)
     {
         if (pairingPayload == null) return;
-        if (!host.CopyText(pairingPayload)) App.MainAppWindow.ToastError("Couldn't copy", "Another app is using the clipboard. Try again.");
+        if (!host.CopyText(pairingPayload)) App.MainAppWindow.ToastError("Couldn't copy", "Try again.");
     }
 
     // ---- pair by address ----------------------------------------------------
@@ -223,13 +227,13 @@ public sealed partial class DevicesPage : Page
         string address = AddressBox.Text.Trim();
         if (address.Length == 0)
         {
-            ShowResult(InfoBarSeverity.Warning, "Enter an address first.", "The other device's IP address, or its pairing info.");
+            ShowResult(InfoBarSeverity.Warning, "Enter an address first", "");
             AddressBox.Focus(FocusState.Programmatic);
             return;
         }
         pairing = true;
         ConnectButton.IsEnabled = false;
-        Connecting.Visibility = Visibility.Visible;
+        connectingBusy.Start();
         PairResult.IsOpen = false;
         try
         {
@@ -243,32 +247,27 @@ public sealed partial class DevicesPage : Page
         {
             pairing = false;
             ConnectButton.IsEnabled = true;
-            Connecting.Visibility = Visibility.Collapsed;
+            connectingBusy.Stop();
         }
     }
 
     private static (InfoBarSeverity, string, string) Describe(PairOutcome outcome) => outcome switch
     {
-        PairOutcome.Connected => (InfoBarSeverity.Success, "Connected.",
-            "That device was already paired - it's syncing now."),
-        PairOutcome.PairedByPasscode => (InfoBarSeverity.Success, "Paired.",
-            "Both devices have the same passcode, so they trust each other. Syncing now."),
-        PairOutcome.Pending => (InfoBarSeverity.Informational, "Found it.",
-            "Trust the pairing request here, and on the other device too."),
-        PairOutcome.Busy => (InfoBarSeverity.Warning, "Another request is waiting.",
-            "Trust or ignore that one first, then try again."),
-        PairOutcome.Refused => (InfoBarSeverity.Error, "The other device said no.",
-            "It may have blocked this PC. Otherwise try again, or give both devices the same passcode."),
-        PairOutcome.Unreachable => (InfoBarSeverity.Error, "Nothing answered.",
-            "Check the address, that ClipLink is running there, and that both devices are on the same network or on Tailscale."),
-        PairOutcome.InvalidAddress => (InfoBarSeverity.Error, "That isn't an address.",
-            "Enter an IP address or host name (a port after a colon if it isn't 49000), or paste the other device's pairing info."),
-        PairOutcome.ThisDevice => (InfoBarSeverity.Warning, "That's this PC.",
-            "Enter the other device's address."),
-        PairOutcome.Blocked => (InfoBarSeverity.Warning, "That device is blocked.",
-            "Unblock it on the Devices page first."),
-        _ => (InfoBarSeverity.Error, "ClipLink isn't syncing right now.",
-            "See the message at the top of the page."),
+        PairOutcome.Connected => (InfoBarSeverity.Success, "Already paired", ""),
+        PairOutcome.PairedByPasscode => (InfoBarSeverity.Success, "Paired", ""),
+        PairOutcome.Pending => (InfoBarSeverity.Informational, "Found it",
+            "Trust it here and on the other device."),
+        PairOutcome.Busy => (InfoBarSeverity.Warning, "Another request is waiting",
+            "Answer it first, then try again."),
+        PairOutcome.Refused => (InfoBarSeverity.Error, "The other device said no", ""),
+        PairOutcome.Unreachable => (InfoBarSeverity.Error, "Nothing answered",
+            "Is ClipLink running there?"),
+        PairOutcome.InvalidAddress => (InfoBarSeverity.Error, "That isn't an address",
+            "Enter an IP address, or paste pairing info."),
+        PairOutcome.ThisDevice => (InfoBarSeverity.Warning, "That's this PC", ""),
+        PairOutcome.Blocked => (InfoBarSeverity.Warning, "That device is blocked",
+            "Unblock it first."),
+        _ => (InfoBarSeverity.Error, "ClipLink isn't syncing", ""),
     };
 
     private void ShowResult(InfoBarSeverity severity, string title, string message)
@@ -287,7 +286,7 @@ public sealed partial class DevicesPage : Page
 
     private void CopyId(DeviceRow row)
     {
-        if (!host.CopyText(row.PublicKey)) App.MainAppWindow.ToastError("Couldn't copy", "Another app is using the clipboard. Try again.");
+        if (!host.CopyText(row.PublicKey)) App.MainAppWindow.ToastError("Couldn't copy", "Try again.");
     }
 
     // The menu on a card's three dots, and on its right-click: block it (or,
@@ -353,7 +352,7 @@ public sealed partial class DevicesPage : Page
         if (row.Trusted)
         {
             bool confirmed = await App.MainAppWindow.ConfirmAsync($"Block {name}?",
-                $"{name} is removed from your paired devices and stops syncing with this PC. It can't ask to pair again, and nothing from it is shown, until you unblock it.",
+                "It stops syncing and can't ask to pair until you unblock it.",
                 "Block");
             if (!confirmed) return;
         }
@@ -533,7 +532,8 @@ public sealed partial class DevicesPage : Page
         DetailTitle.ItemsSource = new[] { "Devices", row.Title };
         DetailTrust.Visibility = row.CanTrust ? Visibility.Visible : Visibility.Collapsed;
         DetailRemove.Visibility = row.Trusted ? Visibility.Visible : Visibility.Collapsed;
-        DetailBlock.Content = row.Blocked ? "Unblock" : "Block";
+        DetailBlockText.Text = row.Blocked ? "Unblock" : "Block";
+        DetailBlockIcon.Glyph = row.Blocked ? "" : "";
 
         // Every address it can be reached at; the one the live connection runs
         // over is marked.
@@ -612,7 +612,7 @@ public sealed partial class DevicesPage : Page
     {
         string name = row.Title;
         bool confirmed = await App.MainAppWindow.ConfirmAsync($"Remove {name}?",
-            $"This PC stops syncing with {name} and won't trust it any more. To sync again, pair them again.",
+            "It stops syncing until you pair again.",
             "Remove");
         if (!confirmed) return;
         host.Engine.UntrustDevice(row.PublicKey);

@@ -13,16 +13,8 @@
       "value": "ClipLink"
     },
     {
-      "name": "passcode_length_hint",
-      "value": "口令越长，越难被猜到。"
-    },
-    {
       "name": "device_fingerprint_label",
       "value": "指纹"
-    },
-    {
-      "name": "device_fingerprint_hint",
-      "value": "你的其他设备会在来自这台设备的配对请求中显示此指纹。接受前请核对是否一致。"
     },
     {
       "name": "common_cancel",
@@ -31,14 +23,6 @@
     {
       "name": "common_close",
       "value": "关闭"
-    },
-    {
-      "name": "common_accept",
-      "value": "接受"
-    },
-    {
-      "name": "common_reject",
-      "value": "拒绝"
     },
     {
       "name": "common_clear",
@@ -133,16 +117,8 @@
       "value": "紫罗兰"
     },
     {
-      "name": "dialog_pairing_request_title",
-      "value": "配对请求"
-    },
-    {
       "name": "dialog_clear_passcode_title",
       "value": "清除口令？"
-    },
-    {
-      "name": "dialog_clear_passcode_message",
-      "value": "新设备将不再自动信任此设备。已配对的设备仍保持配对。"
     },
     {
       "name": "dialog_clear_history_title",
@@ -150,7 +126,7 @@
     },
     {
       "name": "dialog_clear_history_message",
-      "value": "将从此设备和你已配对的设备上移除所有已同步的项目及其保存的文件，之后不会再出现。使用旧版 ClipLink 的设备会保留各自的副本。"
+      "value": "将从此设备和已配对设备上移除，且无法撤销。"
     },
     {
       "name": "dialog_delete_item_title",
@@ -158,31 +134,15 @@
     },
     {
       "name": "dialog_delete_item_message",
-      "value": "将从此设备和你已配对的设备上移除该项目及其保存的文件，之后不会再出现。使用旧版 ClipLink 的设备会保留它的副本。"
-    },
-    {
-      "name": "pairing_request_named",
-      "value": "“%1$s”请求与此设备配对。"
-    },
-    {
-      "name": "pairing_request_unnamed",
-      "value": "有设备请求与此设备配对。"
-    },
-    {
-      "name": "pairing_request_id_line",
-      "value": "ID：%1$s"
-    },
-    {
-      "name": "pairing_request_address_line",
-      "value": "地址：%1$s"
+      "value": "将从此设备和已配对设备上移除，且无法撤销。"
     },
     {
       "name": "pairing_request_warning",
-      "value": "仅在你确实预期此请求时才信任。“忽略”只会拒绝这一次请求，对方仍可再次发起；如需阻止其再次请求，请在“设备”页将其屏蔽。"
+      "value": "仅在你正在配对它时才信任。"
     },
     {
       "name": "toast_pairing_cancelled",
-      "value": "对方设备已取消配对请求，请重试。"
+      "value": "配对已取消，请重试。"
     },
     {
       "name": "toast_passcode_clear_failed",
@@ -226,7 +186,7 @@
     },
     {
       "name": "toast_self_test_passed",
-      "value": "自检通过——身份、签名和信任库均工作正常。"
+      "value": "自检通过"
     },
     {
       "name": "toast_self_test_failed",
@@ -286,7 +246,7 @@
     },
     {
       "name": "scan_no_address",
-      "value": "%1$s 的二维码中没有地址——如果它在同一网络中，请在“设备”页找到它并点按“信任”。"
+      "value": "%1$s 没有地址，请在“设备”页信任它。"
     },
     {
       "name": "scan_connecting",
@@ -306,35 +266,31 @@
     },
     {
       "name": "outcome_prompt",
-      "value": "已连上 %1$s——请在两台设备上接受配对提示以完成配对。"
+      "value": "已连上 %1$s，请在两台设备上接受。"
     },
     {
       "name": "outcome_awaiting_other",
-      "value": "已连上 %1$s——请在对方设备上接受请求以完成配对。"
+      "value": "已连上 %1$s，请在对方设备上接受。"
     },
     {
       "name": "outcome_busy",
-      "value": "此处已有另一个配对请求在等待——请先接受或拒绝它。"
+      "value": "另一个配对请求正在等待，请先处理。"
     },
     {
       "name": "outcome_refused",
-      "value": "%1$s 有响应，但未接受此设备。对方可能已将此设备屏蔽、暂时不接收它的请求，或正忙于处理另一个请求。请过几分钟再试，或在对方设备上点按“信任”此设备。"
+      "value": "%1$s 未接受此设备，请稍后再试。"
     },
     {
       "name": "outcome_silent",
-      "value": "%1$s 已接受连接，但那里的 ClipLink 没有响应——请尝试在该设备上重启 ClipLink。"
+      "value": "%1$s 没有响应，请在该设备上重启 ClipLink。"
     },
     {
       "name": "outcome_unreachable",
-      "value": "无法连接到 %1$s。请确认那里的 ClipLink 正在运行，且两台设备都已接入 Tailscale（或处于同一网络）。"
+      "value": "无法连接到 %1$s。那里的 ClipLink 是否在运行？"
     },
     {
       "name": "synced_empty_title",
       "value": "暂无已同步内容"
-    },
-    {
-      "name": "synced_empty_detail",
-      "value": "在此设备或其他已信任的设备上复制内容后，会显示在这里。"
     },
     {
       "name": "synced_view_grid",
@@ -365,16 +321,12 @@
       "value": "将每一项显示为单独的卡片。"
     },
     {
-      "name": "devices_unknown_address",
-      "value": "地址未知"
-    },
-    {
       "name": "devices_status_connected",
       "value": "已连接"
     },
     {
       "name": "devices_status_waiting",
-      "value": "已信任 · 等待对方接受"
+      "value": "等待对方接受"
     },
     {
       "name": "devices_status_trusted",
@@ -398,11 +350,11 @@
     },
     {
       "name": "devices_empty",
-      "value": "已信任的设备以及同一网络中的附近设备会显示在这里。"
+      "value": "暂无设备"
     },
     {
       "name": "website_title",
-      "value": "在其他设备上获取 ClipLink"
+      "value": "获取 ClipLink"
     },
     {
       "name": "me_section_device",
@@ -430,7 +382,7 @@
     },
     {
       "name": "me_device_id_label",
-      "value": "你的设备 ID"
+      "value": "设备 ID"
     },
     {
       "name": "me_generating_identity",
@@ -450,19 +402,11 @@
     },
     {
       "name": "me_auto_copy_title",
-      "value": "自动复制收到的内容"
-    },
-    {
-      "name": "me_auto_copy_subtitle",
-      "value": "收到的内容会直接放入此设备的剪贴板。"
+      "value": "复制收到的内容"
     },
     {
       "name": "me_notice_title",
       "value": "提示新复制的内容"
-    },
-    {
-      "name": "me_notice_subtitle",
-      "value": "当 ClipLink 无法自动读取剪贴板时，如果你复制了新内容（包括 ClipLink 未打开期间复制的内容），会高亮提示“粘贴”按钮。"
     },
     {
       "name": "me_theme",
@@ -473,20 +417,16 @@
       "value": "底部光晕"
     },
     {
-      "name": "me_bottom_glow_subtitle",
-      "value": "在每个页面底部叠加一抹柔和的主题色。"
-    },
-    {
       "name": "me_card_transparency",
       "value": "卡片透明度"
     },
     {
       "name": "me_qr_scan",
-      "value": "二维码与扫描"
+      "value": "配对设备"
     },
     {
       "name": "me_passcode_auto_trust",
-      "value": "口令自动信任"
+      "value": "口令"
     },
     {
       "name": "me_tailscale_ip",
@@ -513,32 +453,16 @@
       "value": "配对"
     },
     {
-      "name": "pairing_intro_title",
-      "value": "扫描对方设备的二维码，或在列表中信任该设备。"
-    },
-    {
-      "name": "pairing_intro_detail",
-      "value": "扫描对方设备的二维码，或在下方输入它的地址。同一网络中的设备也会出现在“设备”页，在那里点按“信任”即可。无论哪种方式，两台设备都需要互相信任。"
-    },
-    {
-      "name": "pairing_scan_hint",
-      "value": "在另一台设备上扫描此二维码，即可找到本设备。"
-    },
-    {
       "name": "pairing_scan_button",
-      "value": "扫描设备的二维码"
+      "value": "扫描二维码"
     },
     {
       "name": "pairing_by_address_title",
       "value": "通过地址配对"
     },
     {
-      "name": "pairing_by_address_hint",
-      "value": "对方设备没有摄像头（例如 Windows）？请改为在此输入或粘贴它的地址，或粘贴它在下方复制的配对文本。"
-    },
-    {
       "name": "pairing_address_placeholder",
-      "value": "例如 100.x.x.x 或粘贴的配对文本"
+      "value": "地址或配对信息"
     },
     {
       "name": "pairing_connecting",
@@ -546,27 +470,15 @@
     },
     {
       "name": "pairing_by_address_button",
-      "value": "通过地址配对"
-    },
-    {
-      "name": "pairing_info_title",
-      "value": "此设备的配对信息"
-    },
-    {
-      "name": "pairing_info_hint",
-      "value": "复制此信息并发送到另一台设备（例如粘贴到它上方的“通过地址配对”输入框中），让它知道如何找到这台设备。"
+      "value": "连接"
     },
     {
       "name": "pairing_copy_info",
       "value": "复制配对信息"
     },
     {
-      "name": "passcode_intro",
-      "value": "输入相同口令的设备会自动互相信任。"
-    },
-    {
       "name": "passcode_is_set",
-      "value": "此设备已设置口令。"
+      "value": "已设置口令"
     },
     {
       "name": "passcode_change",
@@ -589,16 +501,8 @@
       "value": "设置口令"
     },
     {
-      "name": "network_intro",
-      "value": "HarmonyOS 无法自动检测此项——请从 Tailscale 应用中复制你的 tailnet IP 并粘贴到这里，这样其他设备才能在本地网络之外访问这台设备。"
-    },
-    {
       "name": "network_ip_placeholder",
-      "value": "例如 100.x.x.x"
-    },
-    {
-      "name": "devicename_intro",
-      "value": "其他设备会显示此名称，而不是此设备的 ID。留空则使用系统设置中的名称。"
+      "value": "100.x.x.x"
     },
     {
       "name": "diag_run_self_test",
@@ -658,11 +562,7 @@
     },
     {
       "name": "dialog_block_message",
-      "value": "它将从已配对设备中移除并停止同步。取消屏蔽之前，它无法再次请求配对，也不会显示它的任何内容。"
-    },
-    {
-      "name": "notif_pairing_title",
-      "value": "配对请求"
+      "value": "它将停止同步，取消屏蔽前无法请求配对。"
     },
     {
       "name": "notif_received_title",
@@ -685,20 +585,12 @@
       "value": "新内容通知"
     },
     {
-      "name": "me_notify_received_subtitle",
-      "value": "ClipLink 不在前台时收到新内容，会弹出带简短预览的通知。HarmonyOS 会在你离开应用后不久将其挂起，因此只覆盖离开后的短暂时间。"
-    },
-    {
-      "name": "notif_pairing_text",
-      "value": "%1$s 请求与此设备配对"
-    },
-    {
       "name": "device_detail_addresses",
       "value": "可连接的地址"
     },
     {
       "name": "device_detail_no_address",
-      "value": "暂未获知任何地址。在网络中发现该设备后，地址会显示在这里。"
+      "value": "暂无地址"
     },
     {
       "name": "device_detail_in_use",
@@ -733,40 +625,24 @@
       "value": "没有可预览的内容"
     },
     {
-      "name": "synced_preview_none_detail",
-      "value": "从列表中选择文本或图片后，会在这里显示。"
-    },
-    {
       "name": "devices_detail_none_title",
       "value": "还没有设备"
     },
     {
-      "name": "devices_detail_none_detail",
-      "value": "配对设备后，它的详细信息会显示在这里。"
-    },
-    {
       "name": "file_preview_failed",
-      "value": "无法在此预览该文件，请点击“打开”在其他应用中打开。"
+      "value": "无法预览此文件"
     },
     {
       "name": "file_preview_truncated",
-      "value": "仅显示文件开头部分。"
-    },
-    {
-      "name": "file_preview_open_in_app",
-      "value": "在其他应用中打开"
+      "value": "部分预览"
     },
     {
       "name": "me_auto_capture_title",
-      "value": "打开 ClipLink 时发送我的剪贴板"
-    },
-    {
-      "name": "me_auto_capture_subtitle",
-      "value": "打开 ClipLink 时，会把你在其他应用中复制的内容发送到已配对设备。需要剪贴板权限。"
+      "value": "打开时发送剪贴板"
     },
     {
       "name": "toast_clipboard_access_off",
-      "value": "已关闭 ClipLink 的剪贴板权限，请在系统设置中开启。"
+      "value": "请在设置中允许剪贴板访问"
     },
     {
       "name": "READ_PASTEBOARD_reason",
@@ -791,6 +667,34 @@
     {
       "name": "transfer_amount_of",
       "value": "%1$s / %2$s %3$s"
+    },
+    {
+      "name": "devices_add",
+      "value": "添加设备"
+    },
+    {
+      "name": "passcode_clear",
+      "value": "清除口令"
+    },
+    {
+      "name": "common_clear_all",
+      "value": "全部清除"
+    },
+    {
+      "name": "pairing_request_fingerprint_line",
+      "value": "指纹：%1$s"
+    },
+    {
+      "name": "pairing_request_title_named",
+      "value": "与 %1$s 配对？"
+    },
+    {
+      "name": "pairing_request_title_unnamed",
+      "value": "与新设备配对？"
+    },
+    {
+      "name": "me_section_network",
+      "value": "网络"
     }
   ]
 }

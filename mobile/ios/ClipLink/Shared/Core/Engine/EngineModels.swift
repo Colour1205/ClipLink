@@ -312,26 +312,26 @@ public enum PairOutcome: Equatable {
     public var message: String {
         switch self {
         case .ownCode: return "That's this device's own code."
-        case .empty: return "Enter a pairing code or address first."
+        case .empty: return "Enter an address or pairing info."
         case .noAddress(let key, let name):
-            return "\(name ?? DeviceLabel.short(key)) has no address in its code. If it's on the same network, find it under Devices › Nearby and tap Trust."
+            return "\(name ?? DeviceLabel.short(key)) has no address. Trust it in Devices › Nearby."
         case .searching(let key, let name):
             return "Looking for \(name ?? DeviceLabel.short(key)) on this network…"
-        case .connected(let a): return "Already paired with \(a) - connected."
+        case .connected(let a): return "Already paired with \(a)."
         case .passcode(let a): return "Paired with \(a) using your passcode."
-        case .prompt(let a): return "Reached \(a) - accept the pairing prompt on both devices to finish."
-        case .awaitingOther(let a): return "Reached \(a) - accept the request on that device to finish."
-        case .busy: return "Another pairing request is already waiting here - accept or reject it first."
+        case .prompt(let a): return "Reached \(a). Accept on both devices."
+        case .awaitingOther(let a): return "Reached \(a). Accept it on that device."
+        case .busy: return "Answer the waiting pairing request first."
         case .refused(let a):
-            return "\(a) answered but didn't accept this device. Set the same passcode on both, or finish any other pairing request waiting there, then try again."
+            return "\(a) didn't accept. Answer any request there, then try again."
         case .silent(let a):
-            return "\(a) accepted the connection but ClipLink there didn't respond - try restarting it on that device."
+            return "\(a) didn't respond. Restart ClipLink there."
         case .unreachable(let a):
-            return "Couldn't connect to \(a). Check ClipLink is running there and both devices are on the same network (or Tailscale)."
+            return "Couldn't connect to \(a). Is ClipLink running there?"
         case .localNetworkDenied:
-            return "iOS is blocking local network access for ClipLink. Turn it on in Settings › Privacy & Security › Local Network."
+            return "Allow Local Network in Settings."
         case .blocked(let name):
-            return "\(name ?? "That device") is blocked. Unblock it in Devices to pair with it."
+            return "\(name ?? "That device") is blocked. Unblock it in Devices."
         }
     }
 }

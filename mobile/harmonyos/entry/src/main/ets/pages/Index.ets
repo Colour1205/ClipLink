@@ -74,6 +74,7 @@ import { connection } from '@kit.NetworkKit';
 import { signEntry, ClipboardEntry, canonicalTimestamp, entryNameOf } from '../crypto/Signing';
 import { ApplyResult } from '../clipboard/ClipboardApply';
 import { resCount, resText } from '../i18n/Strings';
+import { iconLabel } from '../ui/IconLabel';
 import socket from '@ohos.net.socket';
 
 const base64Helper = new util.Base64Helper();
@@ -330,7 +331,6 @@ interface DialResult {
 // switch would keep showing whatever it first rendered with.
 interface SwitchRowOptions {
   title: Resource;
-  subtitle: Resource;
   isOn: boolean;
   icon: Resource;
   onChange: (isOn: boolean) => void;
@@ -346,6 +346,9 @@ interface SettingsRowOptions {
   navigates: boolean;
   icon: Resource;
   onTap: () => void;
+  // Red icon and label (a system trash symbol stands in for the baked-colour
+  // icon, which can't be recoloured - see settingsRow).
+  destructive?: boolean;
 }
 
 // One accent colour theme. Each colour resource has its own dark-mode shade
@@ -420,6 +423,10 @@ const DEVICES_LIST_PANE_FRACTION: number = 0.42;
 // be: a form stretched across a tablet is hard to read, so it keeps a
 // phone-like column and sits in the middle (the guide's indent layout).
 const SUB_SCREEN_MAX_WIDTH_VP: number = 680;
+// Settings metrics, shared by every Me row and card.
+const SETTINGS_ICON_VP: number = 20;
+const SETTINGS_ROW_MIN_VP: number = 52;
+const SETTINGS_CARD_RADIUS_VP: number = 20;
 // The website: the downloads for Windows, Android, HarmonyOS and iOS.
 const WEBSITE_HOST: string = 'cliplink.uaena.io';
 const WEBSITE_URL: string = 'https://cliplink.uaena.io/';
@@ -526,7 +533,7 @@ function readTextHead(path: string): string {
 // stored item never holds a translated string.
 function previewFor(entry: ClipboardEntry): string {
   if (entry.Type === 'text') {
-    return entry.Content.length > 80 ? `${entry.Content.slice(0, 80)}...` : entry.Content;
+    return entry.Content.length > 80 ? `${entry.Content.slice(0, 80)}…` : entry.Content;
   } else if (entry.Type === 'image') {
     return '';
   } else if (entry.Type === 'file') {
@@ -599,7 +606,12 @@ struct SelectTextDialog {
       .width('100%')
       .constraintSize({ maxHeight: 320 })
 
-      Button($r('app.string.common_close')).fontSize(13).onClick(() => { tapHaptic(); this.controller?.close(); })
+      Button() {
+        iconLabel({ icon: $r('sys.symbol.xmark'), label: $r('app.string.common_close'), color: $r('sys.color.font_primary') })
+      }
+      .height(40)
+      .backgroundColor($r('sys.color.comp_background_tertiary'))
+      .onClick(() => { tapHaptic(); this.controller?.close(); })
     }
     .width('100%')
     .padding(16)
@@ -1770,23 +1782,21 @@ struct Index {
     return null;
   }
 
-  // The Accept/Reject prompt's text. The name is whatever the other device
-  // chose to call itself, so it could claim to be one of yours; its
-  // fingerprint (what its own Me screen shows) and address are shown under
-  // it, on lines of their own that a name can't fake (a sanitised name
-  // holds no line breaks - see normalizeDeviceName).
-  private pairingRequestMessage(deviceId: string, name: string | null, address: string | null): string {
+  // A pairing request's title: "Pair with {name}?". The name is whatever the
+  // other device chose to call itself, so it could claim to be one of yours;
+  // its fingerprint (what its own Me screen shows) sits on a line of its own
+  // in the body, which a name can't fake (a sanitised name holds no line
+  // breaks - see normalizeDeviceName).
+  private pairingRequestTitle(deviceId: string, name: string | null): string {
     const claimed: string | null = this.peerName(deviceId, name);
-    const who: string = claimed !== null
-      ? this.str($r('app.string.pairing_request_named'), claimed)
-      : this.str($r('app.string.pairing_request_unnamed'));
-    // Each line is a resource of its own; only the line breaks between them
-    // are fixed here.
-    let text: string = `${who}\n${this.str($r('app.string.pairing_request_id_line'), deviceFingerprint(deviceId))}`;
-    if (address !== null && address.length > 0) {
-      text += `\n${this.str($r('app.string.pairing_request_address_line'), address)}`;
-    }
-    return `${text}\n\n${this.str($r('app.string.pairing_request_warning'))}`;
+    return claimed !== null
+      ? this.str($r('app.string.pairing_request_title_named'), claimed)
+      : this.str($r('app.string.pairing_request_title_unnamed'));
+  }
+
+  // A pairing request's body: the warning line, then the fingerprint line.
+  private pairingRequestMessage(deviceId: string): string {
+    return `${this.str($r('app.string.pairing_request_warning'))}\n${this.str($r('app.string.pairing_request_fingerprint_line'), deviceFingerprint(deviceId))}`;
   }
 
   // The actual "foreground lifecycle" requirement: connect automatically
@@ -1936,8 +1946,8 @@ struct Index {
     const requester: string = conn.peerDeviceId;
     this.pairingDialogShown = true;
     this.getUIContext().showAlertDialog({
-      title: $r('app.string.dialog_pairing_request_title'),
-      message: this.pairingRequestMessage(requester, conn.peerName, this.pendingPairingAddress.length > 0 ? this.pendingPairingAddress : null),
+      title: this.pairingRequestTitle(requester, conn.peerName),
+      message: this.pairingRequestMessage(requester),
       primaryButton: { value: $r('app.string.pairing_trust'), action: () => { void this.acceptPairing(requester); } },
       secondaryButton: { value: $r('app.string.pairing_ignore'), action: () => { this.rejectPairing(requester); } },
       cancel: () => { this.rejectPairing(requester); },
@@ -2086,8 +2096,6 @@ struct Index {
       const ignore: WantAgent = await this.pairingWantAgent(context, PAIRING_ACTION_IGNORE, requester, 22);
       // Answered, or expired, while the agents were being made.
       if (this.pendingPairingConn !== conn) return;
-      const claimed: string | null = this.peerName(requester, conn.peerName);
-      const who: string = claimed !== null ? claimed : this.str($r('app.string.pairing_request_unnamed'));
       const request: notificationManager.NotificationRequest = {
         id: PAIRING_NOTIFICATION_ID,
         // A service reminder, not the default "other": that one is folded into
@@ -2096,11 +2104,11 @@ struct Index {
         content: {
           notificationContentType: notificationManager.ContentType.NOTIFICATION_CONTENT_BASIC_TEXT,
           normal: {
-            title: this.str($r('app.string.notif_pairing_title')),
-            text: this.str($r('app.string.notif_pairing_text'), who),
+            title: this.pairingRequestTitle(requester, conn.peerName),
+            text: this.str($r('app.string.pairing_request_warning')),
             // The name is whatever that device chose; the fingerprint comes
             // from its id, so the two are shown together.
-            additionalText: this.str($r('app.string.pairing_request_id_line'), deviceFingerprint(requester)),
+            additionalText: this.str($r('app.string.pairing_request_fingerprint_line'), deviceFingerprint(requester)),
           },
         },
         wantAgent: open,
@@ -2622,7 +2630,8 @@ struct Index {
   private confirmClearPassphrase(): void {
     this.getUIContext().showAlertDialog({
       title: $r('app.string.dialog_clear_passcode_title'),
-      message: $r('app.string.dialog_clear_passcode_message'),
+      // Title only: message is required by the type, empty shows no body.
+      message: '',
       primaryButton: { value: $r('app.string.common_cancel'), action: () => {} },
       secondaryButton: { value: $r('app.string.common_clear'), fontColor: $r('sys.color.warning'), action: () => { void this.clearPassphrase(); } },
     });
@@ -2649,7 +2658,7 @@ struct Index {
       title: $r('app.string.dialog_clear_history_title'),
       message: $r('app.string.dialog_clear_history_message'),
       primaryButton: { value: $r('app.string.common_cancel'), action: () => {} },
-      secondaryButton: { value: $r('app.string.common_clear'), fontColor: $r('sys.color.warning'), action: () => { void this.clearSyncedHistory(); } },
+      secondaryButton: { value: $r('app.string.common_clear_all'), fontColor: $r('sys.color.warning'), action: () => { void this.clearSyncedHistory(); } },
     });
   }
 
@@ -4613,6 +4622,7 @@ struct Index {
     const items: MenuElement[] = [];
     items.push({
       value: blocked ? $r('app.string.devices_unblock') : $r('app.string.devices_block'),
+      icon: blocked ? $r('app.media.ic_menu_unblock') : $r('app.media.ic_menu_block'),
       action: () => {
         tapHaptic();
         if (blocked) {
@@ -4624,6 +4634,7 @@ struct Index {
     });
     items.push({
       value: $r('app.string.devices_copy_id'),
+      icon: $r('app.media.ic_menu_copy'),
       action: () => { tapHaptic(); void this.copyPeerDeviceId(deviceId); },
     });
     return items;
@@ -4635,7 +4646,7 @@ struct Index {
   deviceContextMenu(deviceId: string) {
     Menu() {
       ForEach(this.deviceMenuItems(deviceId), (element: MenuElement, index: number) => {
-        MenuItem({ content: element.value }).onClick(() => { element.action(); })
+        MenuItem({ content: element.value, startIcon: element.icon }).onClick(() => { element.action(); })
       }, (element: MenuElement, index: number) => `${index}`)
     }
   }
@@ -5335,7 +5346,7 @@ struct Index {
   private cardBodyText(item: SyncedItem): ResourceStr {
     if (this.syncedViewMode === 'list' || item.type !== 'text') return this.previewLabel(item);
     const full: string = item.content;
-    return full.length > 280 ? `${full.slice(0, 280)}...` : full;
+    return full.length > 280 ? `${full.slice(0, 280)}…` : full;
   }
 
   private chipKindFor(item: SyncedItem): string {
@@ -6335,18 +6346,18 @@ struct Index {
         .constraintSize({ maxWidth: 320 })
         .padding({ top: 4, bottom: 4 })
       } else if (this.fileLocalPath(item) !== '') {
-        Button($r('app.string.file_preview_open_in_app'))
-          .fontSize(14)
-          .fontColor($r('sys.color.font_on_primary'))
-          .backgroundColor(this.accent())
-          .padding({ left: 20, right: 20 })
-          .onClick(() => { tapHaptic(); void this.openFileWithSystem(item); })
-        Button($r('app.string.action_save_file'))
-          .fontSize(14)
-          .fontColor($r('sys.color.font_secondary'))
-          .backgroundColor($r('sys.color.comp_background_tertiary'))
-          .padding({ left: 20, right: 20 })
-          .onClick(() => { tapHaptic(); void this.saveFileToDocuments(item); })
+        Button() {
+          iconLabel({ icon: $r('sys.symbol.arrow_right_up_and_square'), label: $r('app.string.action_open'), color: $r('sys.color.font_on_primary') })
+        }
+        .height(40)
+        .backgroundColor(this.accent())
+        .onClick(() => { tapHaptic(); void this.openFileWithSystem(item); })
+        Button() {
+          iconLabel({ icon: $r('sys.symbol.square_and_arrow_down'), label: $r('app.string.action_save_file'), color: $r('sys.color.font_secondary') })
+        }
+        .height(40)
+        .backgroundColor($r('sys.color.comp_background_tertiary'))
+        .onClick(() => { tapHaptic(); void this.saveFileToDocuments(item); })
       } else if ((this.filePayloadOf(item)?.FileSize ?? 0) > 0) {
         // Listed before its bytes arrived (from history, say): nothing to
         // show or open yet.
@@ -6623,7 +6634,7 @@ struct Index {
         this.itemDetailView(item)
       }, (item: SyncedItem) => this.previewKey(item))
       if (this.previewItem() === undefined) {
-        this.emptyState($r('app.string.synced_preview_none_title'), $r('app.string.synced_preview_none_detail'), $r('app.media.ic_empty_synced'))
+        this.emptyState($r('app.string.synced_preview_none_title'), $r('app.media.ic_empty_synced'))
       }
     }
     .width('100%')
@@ -6844,26 +6855,24 @@ struct Index {
     .margin({ bottom: this.bottomInsetVp + this.TAB_PILL_CLEARANCE + 10 })
   }
 
-  // Empty states - a headline plus one line of explanation, centered,
-  // rather than a stray line of small gray text against a blank screen.
+  // Empty states - a mark on a soft accent disc and a short headline,
+  // centered, rather than a stray line of small gray text on a blank screen.
   @Builder
-  emptyState(headline: ResourceStr, detail: ResourceStr, art: Resource) {
-    Column({ space: 8 }) {
-      // A small plain mark, like the Windows app's, not an illustration: the
-      // words are what the screen is about. The Windows glyph is about twice
-      // the headline's size and sits close above it; this is the same.
-      Image(art)
-        .width(40)
-        .height(40)
-        .margin({ bottom: 8 })
+  emptyState(headline: ResourceStr, art: Resource) {
+    Column({ space: 16 }) {
+      Stack() {
+        Image(art)
+          .width(34)
+          .height(34)
+      }
+      .width(72)
+      .height(72)
+      .borderRadius(36)
+      .backgroundColor(this.accentTint())
       Text(headline)
-        .fontSize(17)
-        .fontWeight(FontWeight.Medium)
+        .fontSize(20)
+        .fontWeight(FontWeight.Bold)
         .fontColor($r('sys.color.font_primary'))
-        .textAlign(TextAlign.Center)
-      Text(detail)
-        .fontSize(13)
-        .fontColor($r('sys.color.font_secondary'))
         .textAlign(TextAlign.Center)
     }
     // Fills its container and centers, rather than sizing to its own text:
@@ -6871,7 +6880,7 @@ struct Index {
     // the very top of the screen, tucked up behind the floating title bar.
     .width('100%')
     .height('100%')
-    .padding({ left: 40, right: 40, top: this.topInsetVp, bottom: this.bottomInsetVp + this.TAB_PILL_CLEARANCE })
+    .padding({ left: 32, right: 32, top: this.topInsetVp, bottom: this.bottomInsetVp + this.TAB_PILL_CLEARANCE })
     .alignItems(HorizontalAlign.Center)
     .justifyContent(FlexAlign.Center)
   }
@@ -6885,7 +6894,7 @@ struct Index {
   syncedListContent() {
     Stack({ alignContent: Alignment.Bottom }) {
       if (this.syncedItems.length === 0) {
-        this.emptyState($r('app.string.synced_empty_title'), $r('app.string.synced_empty_detail'), $r('app.media.ic_empty_synced'))
+        this.emptyState($r('app.string.synced_empty_title'), $r('app.media.ic_empty_synced'))
       } else if (this.syncedViewMode === 'list') {
         List({ space: 10, scroller: this.syncedListScroller }) {
           ForEach(this.syncedRows(), (row: StackRow<SyncedItem>) => {
@@ -7117,27 +7126,25 @@ struct Index {
         // Sized to its label and sitting beside the device, not stretched
         // to the full card width underneath it - a full-width button read
         // as the card's primary action when it's a secondary one.
-        Button($r('app.string.devices_trust'))
-          .fontSize(13)
-          .fontColor($r('sys.color.font_on_primary'))
-          .backgroundColor(this.accent())
-          .height(34)
-          .padding({ left: 16, right: 16 })
-          .onClick(() => {
-            tapHaptic();
-            const beacon = this.receivedBeacons.find(b => b.deviceId === deviceId);
-            if (beacon) void this.trustAndConnect(beacon);
-          })
+        Button() {
+          iconLabel({ icon: $r('sys.symbol.link'), label: $r('app.string.devices_trust'), color: $r('sys.color.font_on_primary') })
+        }
+        .backgroundColor(this.accent())
+        .height(34)
+        .onClick(() => {
+          tapHaptic();
+          const beacon = this.receivedBeacons.find(b => b.deviceId === deviceId);
+          if (beacon) void this.trustAndConnect(beacon);
+        })
       } else if (!this.liveRow(deviceId).blocked && this.liveRow(deviceId).trusted) {
         // Destructive, so it stays quiet: a tinted secondary surface
         // rather than a filled brand button competing with Trust.
-        Button($r('app.string.devices_remove'))
-          .fontSize(13)
-          .fontColor($r('sys.color.font_secondary'))
-          .backgroundColor($r('sys.color.comp_background_tertiary'))
-          .height(34)
-          .padding({ left: 16, right: 16 })
-          .onClick(() => { tapHaptic(); void this.untrustDevice(deviceId); })
+        Button() {
+          iconLabel({ icon: $r('sys.symbol.minus_circle'), label: $r('app.string.devices_remove'), color: $r('sys.color.font_secondary') })
+        }
+        .backgroundColor($r('sys.color.comp_background_tertiary'))
+        .height(34)
+        .onClick(() => { tapHaptic(); void this.untrustDevice(deviceId); })
       }
 
       // The three dots: block (or unblock) and copy the id.
@@ -7272,46 +7279,51 @@ struct Index {
         .borderRadius(18)
         .backgroundColor(this.liveRow(deviceId).blocked ? BLOCKED_CARD : this.cardFill())
 
-        // The actions: the one that fits, then block (or unblock).
-        Row({ space: 10 }) {
+        // The actions: the one that fits, then block (or unblock). Wraps, so
+        // three icon + text buttons never clip on a narrow phone or pane.
+        Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(10), cross: LengthMetrics.vp(10) } }) {
           if (this.liveRow(deviceId).blocked) {
-            Button($r('app.string.devices_unblock'))
-              .fontSize(14)
-              .fontColor($r('sys.color.font_on_primary'))
-              .backgroundColor(this.accent())
-              .onClick(() => { tapHaptic(); void this.unblockDevice(deviceId); })
+            Button() {
+              iconLabel({ icon: $r('sys.symbol.lock_open'), label: $r('app.string.devices_unblock'), color: $r('sys.color.font_on_primary') })
+            }
+            .height(40)
+            .backgroundColor(this.accent())
+            .onClick(() => { tapHaptic(); void this.unblockDevice(deviceId); })
           } else if (this.liveRow(deviceId).trusted) {
-            Button($r('app.string.devices_remove'))
-              .fontSize(14)
-              .fontColor($r('sys.color.font_secondary'))
-              .backgroundColor($r('sys.color.comp_background_tertiary'))
-              .onClick(() => { tapHaptic(); void this.untrustDevice(deviceId); })
+            Button() {
+              iconLabel({ icon: $r('sys.symbol.minus_circle'), label: $r('app.string.devices_remove'), color: $r('sys.color.font_secondary') })
+            }
+            .height(40)
+            .backgroundColor($r('sys.color.comp_background_tertiary'))
+            .onClick(() => { tapHaptic(); void this.untrustDevice(deviceId); })
           } else if (this.liveRow(deviceId).discovered) {
-            Button($r('app.string.devices_trust'))
-              .fontSize(14)
-              .fontColor($r('sys.color.font_on_primary'))
-              .backgroundColor(this.accent())
-              .onClick(() => {
-                tapHaptic();
-                const beacon = this.receivedBeacons.find(b => b.deviceId === deviceId);
-                if (beacon) void this.trustAndConnect(beacon);
-              })
+            Button() {
+              iconLabel({ icon: $r('sys.symbol.link'), label: $r('app.string.devices_trust'), color: $r('sys.color.font_on_primary') })
+            }
+            .height(40)
+            .backgroundColor(this.accent())
+            .onClick(() => {
+              tapHaptic();
+              const beacon = this.receivedBeacons.find(b => b.deviceId === deviceId);
+              if (beacon) void this.trustAndConnect(beacon);
+            })
           }
           if (!this.liveRow(deviceId).blocked) {
-            Button($r('app.string.devices_block'))
-              .fontSize(14)
-              .fontColor($r('sys.color.warning'))
-              .backgroundColor($r('sys.color.comp_background_tertiary'))
-              .onClick(() => { tapHaptic(); this.confirmBlockDevice(deviceId); })
-          }
-          Button($r('app.string.devices_copy_id'))
-            .fontSize(14)
-            .fontColor($r('sys.color.font_secondary'))
+            Button() {
+              iconLabel({ icon: $r('sys.symbol.nosign'), label: $r('app.string.devices_block'), color: $r('sys.color.warning') })
+            }
+            .height(40)
             .backgroundColor($r('sys.color.comp_background_tertiary'))
-            .onClick(() => { tapHaptic(); void this.copyPeerDeviceId(deviceId); })
+            .onClick(() => { tapHaptic(); this.confirmBlockDevice(deviceId); })
+          }
+          Button() {
+            iconLabel({ icon: $r('sys.symbol.rectangle_on_rectangle'), label: $r('app.string.devices_copy_id'), color: $r('sys.color.font_secondary') })
+          }
+          .height(40)
+          .backgroundColor($r('sys.color.comp_background_tertiary'))
+          .onClick(() => { tapHaptic(); void this.copyPeerDeviceId(deviceId); })
         }
         .width('100%')
-        .justifyContent(FlexAlign.Start)
       }
       .width('100%')
       // No topInsetVp compensation - see pairingScreenContent's comment.
@@ -7456,15 +7468,15 @@ struct Index {
   addDeviceFab() {
     Column() {
       Button() {
-        Text('+')
-          .fontSize(28)
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('sys.color.font_on_primary'))
+        SymbolGlyph($r('sys.symbol.plus'))
+          .fontSize(26)
+          .fontColor([$r('sys.color.font_on_primary')])
       }
       .type(ButtonType.Circle)
       .width(56)
       .height(56)
       .backgroundColor(this.accent())
+      .accessibilityText($r('app.string.devices_add'))
       .onClick(() => { tapHaptic(); setTimeout(() => { this.openPairingFromDevices(); }, 50); })
     }
     .width('100%')
@@ -7581,7 +7593,7 @@ struct Index {
         this.deviceDetailView(deviceId)
       }, (deviceId: string) => deviceId)
       if (this.shownDeviceId().length === 0) {
-        this.emptyState($r('app.string.devices_detail_none_title'), $r('app.string.devices_detail_none_detail'), $r('app.media.ic_empty_synced'))
+        this.emptyState($r('app.string.devices_detail_none_title'), $r('app.media.ic_empty_synced'))
       }
     }
     .width('100%')
@@ -7620,11 +7632,10 @@ struct Index {
   @Builder
   sectionHeader(text: ResourceStr) {
     Text(text)
-      .textCase(TextCase.UpperCase)
-      .fontSize(11)
+      .fontSize(13)
       .fontColor($r('sys.color.font_secondary'))
       .fontWeight(FontWeight.Medium)
-      .padding({ left: 4, bottom: 2 })
+      .padding({ left: 16, right: 16 })
   }
 
   // A single row inside a grouped settings card - consistent height/padding
@@ -7643,17 +7654,26 @@ struct Index {
         // Since this icon set is stroke-based line art, colour is baked
         // into the asset instead and light/dark ship as a
         // resources/base + resources/dark qualifier pair.
-      Image(opts.icon)
-        .width(22)
-        .height(22)
-      Text(opts.title).fontSize(14).layoutWeight(1)
+      if (opts.destructive === true) {
+        SymbolGlyph($r('sys.symbol.trash'))
+          .fontSize(20)
+          .fontColor([$r('sys.color.warning')])
+      } else {
+        Image(opts.icon)
+          .width(SETTINGS_ICON_VP)
+          .height(SETTINGS_ICON_VP)
+      }
+      Text(opts.title)
+        .fontSize(15)
+        .fontColor(opts.destructive === true ? $r('sys.color.warning') : $r('sys.color.font_primary'))
+        .layoutWeight(1)
       if (opts.value !== '') {
         // Capped so a long value (a device name can be 64 characters)
         // ellipsizes instead of squeezing the title out.
-        Text(opts.value).fontSize(13).fontColor($r('sys.color.font_secondary'))
+        Text(opts.value).fontSize(15).fontColor($r('sys.color.font_secondary'))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .constraintSize({ maxWidth: '55%' })
+          .constraintSize({ maxWidth: '45%' })
       }
       if (opts.navigates) {
         Image($r('app.media.ic_chevron_right'))
@@ -7662,7 +7682,8 @@ struct Index {
       }
     }
     .width('100%')
-    .padding({ left: 14, right: 14, top: 13, bottom: 13 })
+    .constraintSize({ minHeight: SETTINGS_ROW_MIN_VP })
+    .padding({ left: 16, right: opts.navigates ? 12 : 16, top: 12, bottom: 12 })
     .clickEffect({ level: ClickEffectLevel.MIDDLE })
     .onClick(() => { tapHaptic(); opts.onTap(); })
   }
@@ -7675,10 +7696,10 @@ struct Index {
     Column({ space: 14 }) {
       Row({ space: 12 }) {
         Image($r('app.media.ic_settings_palette'))
-          .width(22)
-          .height(22)
-        Text($r('app.string.me_theme')).fontSize(14).fontColor($r('sys.color.font_primary')).layoutWeight(1)
-        Text(this.selectedThemeName()).fontSize(13).fontColor($r('sys.color.font_secondary'))
+          .width(SETTINGS_ICON_VP)
+          .height(SETTINGS_ICON_VP)
+        Text($r('app.string.me_theme')).fontSize(15).fontColor($r('sys.color.font_primary')).layoutWeight(1)
+        Text(this.selectedThemeName()).fontSize(15).fontColor($r('sys.color.font_secondary'))
       }
       .width('100%')
       Row() {
@@ -7707,7 +7728,7 @@ struct Index {
       .justifyContent(FlexAlign.SpaceBetween)
     }
     .width('100%')
-    .padding({ left: 14, right: 14, top: 13, bottom: 14 })
+    .padding({ left: 16, right: 16, top: 14, bottom: 14 })
   }
 
   // How see-through card surfaces are (see cardFill). The API 26
@@ -7721,10 +7742,10 @@ struct Index {
     Column({ space: 4 }) {
       Row({ space: 12 }) {
         Image($r('app.media.ic_settings_cards'))
-          .width(22)
-          .height(22)
-        Text($r('app.string.me_card_transparency')).fontSize(14).fontColor($r('sys.color.font_primary')).layoutWeight(1)
-        Text(`${Math.round(this.cardTransparency)}%`).fontSize(13).fontColor($r('sys.color.font_secondary'))
+          .width(SETTINGS_ICON_VP)
+          .height(SETTINGS_ICON_VP)
+        Text($r('app.string.me_card_transparency')).fontSize(15).fontColor($r('sys.color.font_primary')).layoutWeight(1)
+        Text(`${Math.round(this.cardTransparency)}%`).fontSize(15).fontColor($r('sys.color.font_secondary'))
       }
       .width('100%')
       Slider({ value: this.cardTransparency, min: 0, max: 100, step: 5 })
@@ -7740,7 +7761,7 @@ struct Index {
         })
     }
     .width('100%')
-    .padding({ left: 14, right: 14, top: 12, bottom: 6 })
+    .padding({ left: 16, right: 16, top: 12, bottom: 6 })
   }
 
   // A settings row whose trailing control is an on/off switch.
@@ -7758,14 +7779,12 @@ struct Index {
   settingsSwitchRow(opts: SwitchRowOptions) {
     Row({ space: 12 }) {
       Image(opts.icon)
-        .width(22)
-        .height(22)
-      Column({ space: 2 }) {
-        Text(opts.title).fontSize(14).fontColor($r('sys.color.font_primary'))
-        Text(opts.subtitle).fontSize(12).fontColor($r('sys.color.font_secondary'))
-      }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
+        .width(SETTINGS_ICON_VP)
+        .height(SETTINGS_ICON_VP)
+      Text(opts.title)
+        .fontSize(15)
+        .fontColor($r('sys.color.font_primary'))
+        .layoutWeight(1)
       Toggle({ type: ToggleType.Switch, isOn: opts.isOn })
         .selectedColor(this.accent())
         .systemMaterial(new uiMaterial.ImmersiveMaterial())
@@ -7773,11 +7792,11 @@ struct Index {
         // Without this a screen reader announced every switch as just
         // "switch, on/off" with nothing to tell them apart.
         .accessibilityText(opts.title)
-        .accessibilityDescription(opts.subtitle)
         .onChange((isOn: boolean) => { tapHaptic(); opts.onChange(isOn); })
     }
     .width('100%')
-    .padding({ left: 14, right: 10, top: 12, bottom: 12 })
+    .constraintSize({ minHeight: SETTINGS_ROW_MIN_VP })
+    .padding({ left: 16, right: 12, top: 8, bottom: 8 })
     .alignItems(VerticalAlign.Center)
   }
 
@@ -7909,13 +7928,14 @@ struct Index {
   @Builder
   meMainOneColumn() {
       Scroll(this.meMainScroller) {
-        Column({ space: 16 }) {
+        Column({ space: 20 }) {
           // No in-flow page title here - "Me" lives in the HDS title bar
           // (see mePageMap), which this content scrolls underneath.
           this.meSectionDevice()
           this.meSectionSync()
           this.meSectionAppearance()
           this.meSectionPairing()
+          this.meSectionNetwork()
           this.meSectionSupport()
           this.meSectionData()
         }
@@ -7942,7 +7962,7 @@ struct Index {
   // one-column and the multi-column layouts.
   @Builder
   meSectionDevice() {
-    Column({ space: 16 }) {
+    Column({ space: 8 }) {
       this.sectionHeader($r('app.string.me_section_device'))
       Column() {
         Column({ space: 4 }) {
@@ -7964,9 +7984,6 @@ struct Index {
               .fontSize(15)
               .fontWeight(FontWeight.Medium)
               .fontColor($r('sys.color.font_primary'))
-            Text($r('app.string.device_fingerprint_hint'))
-              .fontSize(12)
-              .fontColor($r('sys.color.font_secondary'))
           }
           if (this.localAddresses.length > 0) {
             Text(this.localAddresses.join('  •  '))
@@ -7977,7 +7994,7 @@ struct Index {
         }
         .width('100%')
         .alignItems(HorizontalAlign.Start)
-        .padding(14)
+        .padding(16)
         Divider().color($r('sys.color.comp_divider'))
         // What other devices list this one as - see DeviceName.ets.
         this.settingsRow({ title: $r('app.string.me_device_name'), value: this.ownDeviceName() ?? $r('app.string.me_not_set'), navigates: true, icon: $r('app.media.ic_device_phone'), onTap: () => { this.deviceNameInput = this.deviceNameOverride; this.setMeScreen('devicename'); } })
@@ -7985,7 +8002,7 @@ struct Index {
         this.settingsRow({ title: $r('app.string.me_copy_device_id'), value: '', navigates: false, icon: $r('app.media.ic_menu_copy'), onTap: () => { void this.copyDeviceId(); } })
       }
       .width('100%')
-      .borderRadius(16)
+      .borderRadius(SETTINGS_CARD_RADIUS_VP)
       .backgroundColor(this.cardFill())
     }
     .width('100%')
@@ -7996,12 +8013,11 @@ struct Index {
   // one-column and the multi-column layouts.
   @Builder
   meSectionSync() {
-    Column({ space: 16 }) {
+    Column({ space: 8 }) {
       this.sectionHeader($r('app.string.me_section_sync'))
       Column() {
         this.settingsSwitchRow({
           title: $r('app.string.me_auto_copy_title'),
-          subtitle: $r('app.string.me_auto_copy_subtitle'),
           isOn: this.autoApply,
           icon: $r('app.media.ic_settings_autocopy'),
           onChange: (isOn: boolean) => { void this.setAutoApply(isOn); },
@@ -8009,7 +8025,6 @@ struct Index {
         Divider().color($r('sys.color.comp_divider'))
         this.settingsSwitchRow({
           title: $r('app.string.me_auto_capture_title'),
-          subtitle: $r('app.string.me_auto_capture_subtitle'),
           isOn: this.autoCapture,
           icon: $r('app.media.ic_settings_send'),
           onChange: (isOn: boolean) => { void this.setAutoCapture(isOn); },
@@ -8019,7 +8034,6 @@ struct Index {
         // ported as-is (see onPageShow) - this is what HarmonyOS allows.
         this.settingsSwitchRow({
           title: $r('app.string.me_notice_title'),
-          subtitle: $r('app.string.me_notice_subtitle'),
           isOn: this.noticeOnOpen,
           icon: $r('app.media.ic_settings_notice'),
           onChange: (isOn: boolean) => { void this.setNoticeNewCopies(isOn); },
@@ -8027,7 +8041,6 @@ struct Index {
         Divider().color($r('sys.color.comp_divider'))
         this.settingsSwitchRow({
           title: $r('app.string.me_notify_received_title'),
-          subtitle: $r('app.string.me_notify_received_subtitle'),
           isOn: this.notifyReceived,
           icon: $r('app.media.ic_settings_bell'),
           onChange: (isOn: boolean) => { void this.setNotifyReceived(isOn); },
@@ -8040,7 +8053,7 @@ struct Index {
         // PC isn't a HarmonyOS distributed/casting connection.
       }
       .width('100%')
-      .borderRadius(16)
+      .borderRadius(SETTINGS_CARD_RADIUS_VP)
       .backgroundColor(this.cardFill())
     }
     .width('100%')
@@ -8051,14 +8064,13 @@ struct Index {
   // one-column and the multi-column layouts.
   @Builder
   meSectionAppearance() {
-    Column({ space: 16 }) {
+    Column({ space: 8 }) {
       this.sectionHeader($r('app.string.me_section_appearance'))
       Column() {
         this.themePicker()
         Divider().color($r('sys.color.comp_divider'))
         this.settingsSwitchRow({
           title: $r('app.string.me_bottom_glow_title'),
-          subtitle: $r('app.string.me_bottom_glow_subtitle'),
           isOn: this.bottomGlowOn,
           icon: $r('app.media.ic_settings_glow'),
           onChange: (isOn: boolean) => { void this.setBottomGlow(isOn); },
@@ -8067,7 +8079,7 @@ struct Index {
         this.cardTransparencyRow()
       }
       .width('100%')
-      .borderRadius(16)
+      .borderRadius(SETTINGS_CARD_RADIUS_VP)
       .backgroundColor(this.cardFill())
     }
     .width('100%')
@@ -8078,17 +8090,32 @@ struct Index {
   // one-column and the multi-column layouts.
   @Builder
   meSectionPairing() {
-    Column({ space: 16 }) {
+    Column({ space: 8 }) {
       this.sectionHeader($r('app.string.me_section_pairing'))
       Column() {
         this.settingsRow({ title: $r('app.string.me_qr_scan'), value: '', navigates: true, icon: $r('app.media.ic_settings_qr'), onTap: () => { this.setMeScreen('pairing'); } })
         Divider().color($r('sys.color.comp_divider'))
         this.settingsRow({ title: $r('app.string.me_passcode_auto_trust'), value: this.hasPassphrase ? $r('app.string.common_on') : $r('app.string.common_off'), navigates: true, icon: $r('app.media.ic_settings_passcode'), onTap: () => { this.setMeScreen('passcode'); } })
-        Divider().color($r('sys.color.comp_divider'))
+      }
+      .width('100%')
+      .borderRadius(SETTINGS_CARD_RADIUS_VP)
+      .backgroundColor(this.cardFill())
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  // One section of the Me page (its header and its card), shared by the
+  // one-column and the multi-column layouts.
+  @Builder
+  meSectionNetwork() {
+    Column({ space: 8 }) {
+      this.sectionHeader($r('app.string.me_section_network'))
+      Column() {
         this.settingsRow({ title: $r('app.string.me_tailscale_ip'), value: this.tailscaleIp.length > 0 ? this.tailscaleIp : $r('app.string.me_not_set'), navigates: true, icon: $r('app.media.ic_settings_network'), onTap: () => { this.setMeScreen('network'); } })
       }
       .width('100%')
-      .borderRadius(16)
+      .borderRadius(SETTINGS_CARD_RADIUS_VP)
       .backgroundColor(this.cardFill())
     }
     .width('100%')
@@ -8099,7 +8126,7 @@ struct Index {
   // one-column and the multi-column layouts.
   @Builder
   meSectionSupport() {
-    Column({ space: 16 }) {
+    Column({ space: 8 }) {
       this.sectionHeader($r('app.string.me_section_support'))
       Column() {
         this.settingsRow({ title: $r('app.string.me_diagnostics'), value: '', navigates: true, icon: $r('app.media.ic_settings_diagnostics'), onTap: () => { this.setMeScreen('diagnostics'); } })
@@ -8107,7 +8134,7 @@ struct Index {
         this.settingsRow({ title: $r('app.string.me_activity_log'), value: `${this.syncLog.length}`, navigates: true, icon: $r('app.media.ic_settings_log'), onTap: () => { this.setMeScreen('log'); } })
       }
       .width('100%')
-      .borderRadius(16)
+      .borderRadius(SETTINGS_CARD_RADIUS_VP)
       .backgroundColor(this.cardFill())
     }
     .width('100%')
@@ -8118,13 +8145,13 @@ struct Index {
   // one-column and the multi-column layouts.
   @Builder
   meSectionData() {
-    Column({ space: 16 }) {
+    Column({ space: 8 }) {
       this.sectionHeader($r('app.string.me_section_data'))
       Column() {
-        this.settingsRow({ title: $r('app.string.me_clear_history'), value: '', navigates: false, icon: $r('app.media.ic_settings_trash'), onTap: () => { this.confirmClearHistory(); } })
+        this.settingsRow({ title: $r('app.string.me_clear_history'), value: '', navigates: false, icon: $r('app.media.ic_settings_trash'), onTap: () => { this.confirmClearHistory(); }, destructive: true })
       }
       .width('100%')
-      .borderRadius(16)
+      .borderRadius(SETTINGS_CARD_RADIUS_VP)
       .backgroundColor(this.cardFill())
       // The version line, as the footer of the last section (like iOS).
       if (this.appVersionName.length > 0) {
@@ -8151,6 +8178,7 @@ struct Index {
       FlowItem() { this.meSectionSync() }.width('100%')
       FlowItem() { this.meSectionAppearance() }.width('100%')
       FlowItem() { this.meSectionPairing() }.width('100%')
+      FlowItem() { this.meSectionNetwork() }.width('100%')
       FlowItem() { this.meSectionSupport() }.width('100%')
       FlowItem() { this.meSectionData() }.width('100%')
     }
@@ -8158,7 +8186,7 @@ struct Index {
     .height(LayoutPolicy.matchParent)
     .columnsTemplate(this.meColumnsTemplate())
     .columnsGap(16)
-    .rowsGap(16)
+    .rowsGap(20)
     .padding({ left: 16, right: 16 })
     // Clearance under the floating title bar and over the tab pill, as
     // offsets rather than padding so the sections scroll underneath them (see
@@ -8183,18 +8211,6 @@ struct Index {
   pairingScreenContent() {
     Scroll(this.pairingScroller) {
       Column({ space: 16 }) {
-        Column({ space: 8 }) {
-          Text($r('app.string.pairing_intro_title')).fontSize(13).fontWeight(FontWeight.Medium)
-          Text($r('app.string.pairing_intro_detail'))
-            .fontSize(12)
-            .fontColor($r('sys.color.font_secondary'))
-        }
-        .width('100%')
-        .padding(16)
-        .borderRadius(16)
-        .backgroundColor(this.cardFill())
-        .alignItems(HorizontalAlign.Start)
-
         Column({ space: 12 }) {
           if (this.myPairingPayload.length > 0) {
             // A link to the website's /pair page with the pairing info in it: the
@@ -8207,16 +8223,28 @@ struct Index {
               .backgroundColor(Color.White)
               .borderRadius(16)
           }
-          Text($r('app.string.pairing_scan_hint')).fontSize(12).fontColor($r('sys.color.font_secondary'))
-          Button($r('app.string.pairing_scan_button')).fontSize(14).fontColor(this.accent()).backgroundColor(this.accentTint()).systemMaterial(this.buttonMaterial())
-            .onClick(() => { tapHaptic(); void this.scanToPair(); })
+          Button() {
+            iconLabel({ icon: $r('sys.symbol.qrcode'), label: $r('app.string.pairing_scan_button'), color: $r('sys.color.font_on_primary') })
+          }
+          .height(40)
+          .backgroundColor(this.accent())
+          .onClick(() => { tapHaptic(); void this.scanToPair(); })
+          // What the other device types into its own Pair by address field.
+          Button() {
+            iconLabel({ icon: $r('sys.symbol.rectangle_on_rectangle'), label: $r('app.string.pairing_copy_info'), color: this.accent() })
+          }
+          .height(40)
+          .backgroundColor(this.accentTint())
+          .systemMaterial(this.buttonMaterial())
+          .enabled(this.myPairingPayload.length > 0)
+          .onClick(() => { tapHaptic(); void this.copyPairingPayload(); })
           if (this.scanStatus.length > 0) {
             Text(this.scanStatus).fontSize(12).fontColor($r('sys.color.font_secondary'))
           }
         }
         .width('100%')
         .padding(16)
-        .borderRadius(16)
+        .borderRadius(SETTINGS_CARD_RADIUS_VP)
         .backgroundColor(this.cardFill())
 
         // Windows has no camera to scan the QR above with (see
@@ -8225,42 +8253,29 @@ struct Index {
         // it. Either way this only ever FINDS the peer; accept/reject still
         // decides whether it's actually trusted, same as everything else
         // on this screen.
-        Column({ space: 10 }) {
-          Text($r('app.string.pairing_by_address_title')).fontSize(14).fontWeight(FontWeight.Medium)
-          Text($r('app.string.pairing_by_address_hint'))
-            .fontSize(12)
-            .fontColor($r('sys.color.font_secondary'))
+        Column({ space: 12 }) {
+          Text($r('app.string.pairing_by_address_title')).fontSize(15).fontWeight(FontWeight.Medium)
           TextInput({ placeholder: $r('app.string.pairing_address_placeholder'), text: this.pairByAddressInput })
             .type(InputType.Normal)
-            .fontSize(14)
+            .fontSize(15)
             .enabled(!this.pairingInProgress)
             .onChange((value: string) => { this.pairByAddressInput = value; })
-          Button(this.pairingInProgress ? $r('app.string.pairing_connecting') : $r('app.string.pairing_by_address_button'))
-            .fontSize(14)
-            .fontColor(this.accent())
-            .backgroundColor(this.accentTint())
-            .systemMaterial(this.buttonMaterial())
-            .enabled(!this.pairingInProgress)
-            .onClick(() => { tapHaptic(); void this.pairByAddress(); })
+          Button() {
+            iconLabel({
+              icon: $r('sys.symbol.link'),
+              label: this.pairingInProgress ? $r('app.string.pairing_connecting') : $r('app.string.pairing_by_address_button'),
+              color: this.accent(),
+            })
+          }
+          .height(40)
+          .backgroundColor(this.accentTint())
+          .systemMaterial(this.buttonMaterial())
+          .enabled(!this.pairingInProgress)
+          .onClick(() => { tapHaptic(); void this.pairByAddress(); })
         }
         .width('100%')
         .padding(16)
-        .borderRadius(16)
-        .backgroundColor(this.cardFill())
-        .alignItems(HorizontalAlign.Start)
-
-        Column({ space: 10 }) {
-          Text($r('app.string.pairing_info_title')).fontSize(14).fontWeight(FontWeight.Medium)
-          Text($r('app.string.pairing_info_hint'))
-            .fontSize(12)
-            .fontColor($r('sys.color.font_secondary'))
-          Button($r('app.string.pairing_copy_info')).fontSize(14).fontColor(this.accent()).backgroundColor(this.accentTint()).systemMaterial(this.buttonMaterial())
-            .enabled(this.myPairingPayload.length > 0)
-            .onClick(() => { tapHaptic(); void this.copyPairingPayload(); })
-        }
-        .width('100%')
-        .padding(16)
-        .borderRadius(16)
+        .borderRadius(SETTINGS_CARD_RADIUS_VP)
         .backgroundColor(this.cardFill())
         .alignItems(HorizontalAlign.Start)
 
@@ -8294,59 +8309,63 @@ struct Index {
     Scroll(this.passcodeScroller) {
       Column({ space: 16 }) {
         Column({ space: 10 }) {
-          Text($r('app.string.passcode_intro')).fontSize(12).fontColor($r('sys.color.font_secondary'))
           if (this.hasPassphrase && !this.passcodeChanging) {
-            Text($r('app.string.passcode_is_set')).fontSize(13).fontColor($r('sys.color.confirm'))
+            Text($r('app.string.passcode_is_set')).fontSize(15).fontColor($r('sys.color.confirm'))
             // Change and Clear, as on Android. Clearing only stops this
             // device proving the passcode to new devices - ones it already
             // auto-trusted stay trusted. Both wait for a Set still deriving
             // (leaving this screen mid-Set shows them again) - see
             // passphraseClearGen.
             Row({ space: 10 }) {
-              Button($r('app.string.passcode_change'))
-                .fontSize(14)
-                .fontColor(this.accent())
-                .backgroundColor(this.accentTint())
-                .systemMaterial(this.buttonMaterial())
-                .enabled(!this.settingPassphrase)
-                .onClick(() => { tapHaptic(); this.passphraseInput = ''; this.passcodeChanging = true; })
-              Button($r('app.string.common_clear'))
-                .fontSize(14)
-                .fontColor($r('sys.color.font_secondary'))
-                .backgroundColor($r('sys.color.comp_background_tertiary'))
-                .enabled(!this.settingPassphrase)
-                .onClick(() => { tapHaptic(); this.confirmClearPassphrase(); })
+              Button() {
+                iconLabel({ icon: $r('sys.symbol.square_and_pencil'), label: $r('app.string.passcode_change'), color: this.accent() })
+              }
+              .height(40)
+              .backgroundColor(this.accentTint())
+              .systemMaterial(this.buttonMaterial())
+              .enabled(!this.settingPassphrase)
+              .onClick(() => { tapHaptic(); this.passphraseInput = ''; this.passcodeChanging = true; })
+              Button() {
+                iconLabel({ icon: $r('sys.symbol.trash'), label: $r('app.string.passcode_clear'), color: $r('sys.color.warning') })
+              }
+              .height(40)
+              .backgroundColor($r('sys.color.comp_background_tertiary'))
+              .enabled(!this.settingPassphrase)
+              .onClick(() => { tapHaptic(); this.confirmClearPassphrase(); })
             }
           } else {
             TextInput({ placeholder: this.hasPassphrase ? $r('app.string.passcode_placeholder_new') : $r('app.string.passcode_placeholder'), text: this.passphraseInput })
               .type(InputType.Password)
-              .fontSize(14)
+              .fontSize(15)
               .enabled(!this.settingPassphrase)
               .onChange((value: string) => { this.passphraseInput = value; })
-            // Advice only - any non-empty passcode is accepted.
-            Text($r('app.string.passcode_length_hint')).fontSize(12).fontColor($r('sys.color.font_secondary'))
             Row({ space: 10 }) {
-              Button(this.settingPassphrase ? $r('app.string.passcode_setting') : $r('app.string.passcode_set'))
-                .fontSize(14)
-                .fontColor(this.accent())
-                .backgroundColor(this.accentTint())
-                .systemMaterial(this.buttonMaterial())
-                .enabled(!this.settingPassphrase)
-                .onClick(() => { tapHaptic(); void this.setPassphrase(); })
+              Button() {
+                iconLabel({
+                  icon: $r('sys.symbol.checkmark'),
+                  label: this.settingPassphrase ? $r('app.string.passcode_setting') : $r('app.string.passcode_set'),
+                  color: $r('sys.color.font_on_primary'),
+                })
+              }
+              .height(40)
+              .backgroundColor(this.accent())
+              .enabled(!this.settingPassphrase)
+              .onClick(() => { tapHaptic(); void this.setPassphrase(); })
               if (this.passcodeChanging) {
-                Button($r('app.string.common_cancel'))
-                  .fontSize(14)
-                  .fontColor($r('sys.color.font_secondary'))
-                  .backgroundColor($r('sys.color.comp_background_tertiary'))
-                  .enabled(!this.settingPassphrase)
-                  .onClick(() => { tapHaptic(); this.passphraseInput = ''; this.passcodeChanging = false; })
+                Button() {
+                  iconLabel({ icon: $r('sys.symbol.xmark'), label: $r('app.string.common_cancel'), color: $r('sys.color.font_secondary') })
+                }
+                .height(40)
+                .backgroundColor($r('sys.color.comp_background_tertiary'))
+                .enabled(!this.settingPassphrase)
+                .onClick(() => { tapHaptic(); this.passphraseInput = ''; this.passcodeChanging = false; })
               }
             }
           }
         }
         .width('100%')
         .padding(16)
-        .borderRadius(16)
+        .borderRadius(SETTINGS_CARD_RADIUS_VP)
         .backgroundColor(this.cardFill())
         .alignItems(HorizontalAlign.Start)
       }
@@ -8379,23 +8398,26 @@ struct Index {
     Scroll(this.networkScroller) {
       Column({ space: 16 }) {
         Column({ space: 10 }) {
-          Text($r('app.string.network_intro')).fontSize(12).fontColor($r('sys.color.font_secondary'))
           TextInput({ placeholder: $r('app.string.network_ip_placeholder'), text: this.tailscaleIp })
             .type(InputType.Normal)
             .fontSize(14)
             .enabled(!this.savingTailscaleIp)
             .onChange((value: string) => { this.tailscaleIp = value; })
-          Button(this.savingTailscaleIp ? $r('app.string.common_saving') : $r('app.string.common_save'))
-            .fontSize(14)
-            .fontColor(this.accent())
-            .backgroundColor(this.accentTint())
-            .systemMaterial(this.buttonMaterial())
-            .enabled(!this.savingTailscaleIp)
-            .onClick(() => { tapHaptic(); void this.saveTailscaleIp(); })
+          Button() {
+            iconLabel({
+              icon: $r('sys.symbol.checkmark'),
+              label: this.savingTailscaleIp ? $r('app.string.common_saving') : $r('app.string.common_save'),
+              color: $r('sys.color.font_on_primary'),
+            })
+          }
+          .height(40)
+          .backgroundColor(this.accent())
+          .enabled(!this.savingTailscaleIp)
+          .onClick(() => { tapHaptic(); void this.saveTailscaleIp(); })
         }
         .width('100%')
         .padding(16)
-        .borderRadius(16)
+        .borderRadius(SETTINGS_CARD_RADIUS_VP)
         .backgroundColor(this.cardFill())
         .alignItems(HorizontalAlign.Start)
       }
@@ -8423,23 +8445,26 @@ struct Index {
     Scroll(this.deviceNameScroller) {
       Column({ space: 16 }) {
         Column({ space: 10 }) {
-          Text($r('app.string.devicename_intro')).fontSize(12).fontColor($r('sys.color.font_secondary'))
           TextInput({ placeholder: this.systemDeviceName.length > 0 ? this.systemDeviceName : $r('app.string.me_device_name'), text: this.deviceNameInput })
             .type(InputType.Normal)
             .fontSize(14)
             .enabled(!this.savingDeviceName)
             .onChange((value: string) => { this.deviceNameInput = value; })
-          Button(this.savingDeviceName ? $r('app.string.common_saving') : $r('app.string.common_save'))
-            .fontSize(14)
-            .fontColor(this.accent())
-            .backgroundColor(this.accentTint())
-            .systemMaterial(this.buttonMaterial())
-            .enabled(!this.savingDeviceName)
-            .onClick(() => { tapHaptic(); void this.saveDeviceName(); })
+          Button() {
+            iconLabel({
+              icon: $r('sys.symbol.checkmark'),
+              label: this.savingDeviceName ? $r('app.string.common_saving') : $r('app.string.common_save'),
+              color: $r('sys.color.font_on_primary'),
+            })
+          }
+          .height(40)
+          .backgroundColor(this.accent())
+          .enabled(!this.savingDeviceName)
+          .onClick(() => { tapHaptic(); void this.saveDeviceName(); })
         }
         .width('100%')
         .padding(16)
-        .borderRadius(16)
+        .borderRadius(SETTINGS_CARD_RADIUS_VP)
         .backgroundColor(this.cardFill())
         .alignItems(HorizontalAlign.Start)
       }
@@ -8470,7 +8495,7 @@ struct Index {
           this.settingsRow({ title: $r('app.string.diag_immersive_material'), value: this.immersiveSupported ? $r('app.string.diag_supported') : $r('app.string.diag_not_supported'), navigates: false, icon: $r('app.media.ic_settings_diagnostics'), onTap: () => {} })
         }
         .width('100%')
-        .borderRadius(16)
+        .borderRadius(SETTINGS_CARD_RADIUS_VP)
         .backgroundColor(this.cardFill())
       }
       .width('100%')
@@ -8506,7 +8531,7 @@ struct Index {
           }
           .width('100%')
           .padding(16)
-          .borderRadius(16)
+          .borderRadius(SETTINGS_CARD_RADIUS_VP)
           .backgroundColor(this.cardFill())
           .alignItems(HorizontalAlign.Start)
         }

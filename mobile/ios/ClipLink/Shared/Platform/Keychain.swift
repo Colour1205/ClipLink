@@ -180,7 +180,7 @@ final class KeychainIdentity: IdentitySigner {
 
         var description: String {
             switch self {
-            case .keychainUnavailable(let s): return "The Keychain isn't available yet (\(s)). Unlock your device — ClipLink starts as soon as it can."
+            case .keychainUnavailable(let s): return "Unlock your device to start ClipLink. (\(s))"
             case .corrupt: return "This device's identity key couldn't be read."
             case .couldNotSave: return "Couldn't save this device's identity key."
             }

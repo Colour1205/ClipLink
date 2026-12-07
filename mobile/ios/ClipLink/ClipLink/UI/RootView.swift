@@ -65,7 +65,7 @@ private struct StartupErrorView: View {
         VStack(spacing: 4) {
             EmptyStateView(systemImage: "exclamationmark.lock", title: "ClipLink can't start", message: message)
             Button(action: retry) {
-                Text("Try Again")
+                Label("Try again", systemImage: "arrow.clockwise")
                     .font(.body.weight(.semibold))
                     .padding(.horizontal, 12)
             }

@@ -13,16 +13,8 @@
       "value": "ClipLink"
     },
     {
-      "name": "passcode_length_hint",
-      "value": "Longer passcodes are harder to guess."
-    },
-    {
       "name": "device_fingerprint_label",
       "value": "Fingerprint"
-    },
-    {
-      "name": "device_fingerprint_hint",
-      "value": "Your other devices show this in a pairing request from this one. Check it matches before accepting."
     },
     {
       "name": "common_cancel",
@@ -31,14 +23,6 @@
     {
       "name": "common_close",
       "value": "Close"
-    },
-    {
-      "name": "common_accept",
-      "value": "Accept"
-    },
-    {
-      "name": "common_reject",
-      "value": "Reject"
     },
     {
       "name": "common_clear",
@@ -50,7 +34,7 @@
     },
     {
       "name": "common_saving",
-      "value": "Saving..."
+      "value": "Saving…"
     },
     {
       "name": "common_on",
@@ -133,16 +117,8 @@
       "value": "Violet"
     },
     {
-      "name": "dialog_pairing_request_title",
-      "value": "Pairing request"
-    },
-    {
       "name": "dialog_clear_passcode_title",
       "value": "Clear passcode?"
-    },
-    {
-      "name": "dialog_clear_passcode_message",
-      "value": "New devices won't trust this device automatically any more. Devices already paired stay paired."
     },
     {
       "name": "dialog_clear_history_title",
@@ -150,7 +126,7 @@
     },
     {
       "name": "dialog_clear_history_message",
-      "value": "Removes every synced item and any files saved for them from this device and from your paired devices, and they won't come back. A device with an older ClipLink keeps its copies."
+      "value": "Removes it here and on your paired devices. This can't be undone."
     },
     {
       "name": "dialog_delete_item_title",
@@ -158,31 +134,15 @@
     },
     {
       "name": "dialog_delete_item_message",
-      "value": "Removes it, and any file saved for it, from this device and from your paired devices, and it won't come back. A device with an older ClipLink keeps its copy."
-    },
-    {
-      "name": "pairing_request_named",
-      "value": "\"%1$s\" wants to pair with this device."
-    },
-    {
-      "name": "pairing_request_unnamed",
-      "value": "A device wants to pair with this device."
-    },
-    {
-      "name": "pairing_request_id_line",
-      "value": "ID: %1$s"
-    },
-    {
-      "name": "pairing_request_address_line",
-      "value": "Address: %1$s"
+      "value": "Removes it here and on your paired devices. This can't be undone."
     },
     {
       "name": "pairing_request_warning",
-      "value": "Only trust it if you expect this. Ignore turns this request away and the device can ask again; to stop a device asking, block it on the Devices tab."
+      "value": "Only trust it if you're pairing it now."
     },
     {
       "name": "toast_pairing_cancelled",
-      "value": "The other device cancelled the pairing request - try again."
+      "value": "Pairing cancelled. Try again."
     },
     {
       "name": "toast_passcode_clear_failed",
@@ -226,7 +186,7 @@
     },
     {
       "name": "toast_self_test_passed",
-      "value": "Self-test passed — identity, signing, and trust store all working."
+      "value": "Self-test passed"
     },
     {
       "name": "toast_self_test_failed",
@@ -286,11 +246,11 @@
     },
     {
       "name": "scan_no_address",
-      "value": "%1$s has no address in its code - if it's on the same network, find it on the Devices tab and tap Trust."
+      "value": "%1$s has no address. Trust it on the Devices tab."
     },
     {
       "name": "scan_connecting",
-      "value": "Connecting to %1$s..."
+      "value": "Connecting to %1$s…"
     },
     {
       "name": "scan_failed",
@@ -306,35 +266,31 @@
     },
     {
       "name": "outcome_prompt",
-      "value": "Reached %1$s - accept the pairing prompt on both devices to finish."
+      "value": "Reached %1$s. Accept on both devices."
     },
     {
       "name": "outcome_awaiting_other",
-      "value": "Reached %1$s - accept the request on that device to finish."
+      "value": "Reached %1$s. Accept on that device."
     },
     {
       "name": "outcome_busy",
-      "value": "Another pairing request is already waiting here - accept or reject it first."
+      "value": "Another pairing request is waiting. Answer it first."
     },
     {
       "name": "outcome_refused",
-      "value": "%1$s answered but didn't accept this device. It may have blocked it, be holding its requests back for a while, or be busy with another request. Try again in a couple of minutes, or open ClipLink there and tap Trust on this device."
+      "value": "%1$s didn't accept this device. Try again later."
     },
     {
       "name": "outcome_silent",
-      "value": "%1$s accepted the connection but ClipLink there didn't respond - try restarting it on that device."
+      "value": "%1$s didn't respond. Restart ClipLink there."
     },
     {
       "name": "outcome_unreachable",
-      "value": "Couldn't connect to %1$s. Check ClipLink is running there and both devices are on Tailscale (or the same network)."
+      "value": "Couldn't reach %1$s. Is ClipLink running there?"
     },
     {
       "name": "synced_empty_title",
       "value": "Nothing synced yet"
-    },
-    {
-      "name": "synced_empty_detail",
-      "value": "Copy something on this or another trusted device and it will appear here."
     },
     {
       "name": "synced_view_grid",
@@ -365,16 +321,12 @@
       "value": "Shows each item as its own card."
     },
     {
-      "name": "devices_unknown_address",
-      "value": "Unknown address"
-    },
-    {
       "name": "devices_status_connected",
       "value": "Connected"
     },
     {
       "name": "devices_status_waiting",
-      "value": "Trusted - waiting for it to accept"
+      "value": "Waiting for it to accept"
     },
     {
       "name": "devices_status_trusted",
@@ -398,11 +350,11 @@
     },
     {
       "name": "devices_empty",
-      "value": "Trusted devices, and nearby devices on the same network, will show up here."
+      "value": "No devices yet"
     },
     {
       "name": "website_title",
-      "value": "Get ClipLink on your other devices"
+      "value": "Get ClipLink"
     },
     {
       "name": "me_section_device",
@@ -430,7 +382,7 @@
     },
     {
       "name": "me_device_id_label",
-      "value": "Your device ID"
+      "value": "Device ID"
     },
     {
       "name": "me_generating_identity",
@@ -450,19 +402,11 @@
     },
     {
       "name": "me_auto_copy_title",
-      "value": "Copy received items automatically"
-    },
-    {
-      "name": "me_auto_copy_subtitle",
-      "value": "Puts whatever arrives straight onto this device's clipboard."
+      "value": "Copy received items"
     },
     {
       "name": "me_notice_title",
-      "value": "Point out new copies"
-    },
-    {
-      "name": "me_notice_subtitle",
-      "value": "When ClipLink can't read the clipboard by itself, this highlights Paste when you've copied something new, including while ClipLink was closed."
+      "value": "Highlight new copies"
     },
     {
       "name": "me_theme",
@@ -473,20 +417,16 @@
       "value": "Bottom glow"
     },
     {
-      "name": "me_bottom_glow_subtitle",
-      "value": "A soft wash of your theme colour along the bottom of each page."
-    },
-    {
       "name": "me_card_transparency",
       "value": "Card transparency"
     },
     {
       "name": "me_qr_scan",
-      "value": "QR code & scan"
+      "value": "Pair a device"
     },
     {
       "name": "me_passcode_auto_trust",
-      "value": "Passcode auto-trust"
+      "value": "Passcode"
     },
     {
       "name": "me_tailscale_ip",
@@ -513,64 +453,36 @@
       "value": "Pairing"
     },
     {
-      "name": "pairing_intro_title",
-      "value": "Scan the other device's code, or trust it from the list."
-    },
-    {
-      "name": "pairing_intro_detail",
-      "value": "Scan the other device's QR code, or type its address below. A device on your network also shows up on the Devices tab: tap Trust there. Either way, each device has to trust the other."
-    },
-    {
-      "name": "pairing_scan_hint",
-      "value": "Scan this on another device to find it."
-    },
-    {
       "name": "pairing_scan_button",
-      "value": "Scan a Device's QR Code"
+      "value": "Scan QR code"
     },
     {
       "name": "pairing_by_address_title",
       "value": "Pair by address"
     },
     {
-      "name": "pairing_by_address_hint",
-      "value": "No camera on the other device (e.g. Windows)? Type or paste its address - or its pairing text copied below - here instead."
-    },
-    {
       "name": "pairing_address_placeholder",
-      "value": "e.g. 100.x.x.x or pasted pairing text"
+      "value": "Address or pairing info"
     },
     {
       "name": "pairing_connecting",
-      "value": "Connecting..."
+      "value": "Connecting…"
     },
     {
       "name": "pairing_by_address_button",
-      "value": "Pair by Address"
-    },
-    {
-      "name": "pairing_info_title",
-      "value": "This device's pairing info"
-    },
-    {
-      "name": "pairing_info_hint",
-      "value": "Copy this and send it to the other device (e.g. paste it into ITS Pair by Address field above) so it knows where to find this one."
+      "value": "Connect"
     },
     {
       "name": "pairing_copy_info",
-      "value": "Copy Pairing Info"
-    },
-    {
-      "name": "passcode_intro",
-      "value": "Devices entering the same passcode trust each other automatically."
+      "value": "Copy pairing info"
     },
     {
       "name": "passcode_is_set",
-      "value": "Passcode is set on this device."
+      "value": "Passcode set"
     },
     {
       "name": "passcode_change",
-      "value": "Change Passcode"
+      "value": "Change passcode"
     },
     {
       "name": "passcode_placeholder_new",
@@ -582,23 +494,15 @@
     },
     {
       "name": "passcode_setting",
-      "value": "Setting..."
+      "value": "Setting…"
     },
     {
       "name": "passcode_set",
-      "value": "Set Passcode"
-    },
-    {
-      "name": "network_intro",
-      "value": "HarmonyOS can't detect this automatically - copy your tailnet IP from the Tailscale app and paste it here so other devices can reach this one off your local network."
+      "value": "Set passcode"
     },
     {
       "name": "network_ip_placeholder",
-      "value": "e.g. 100.x.x.x"
-    },
-    {
-      "name": "devicename_intro",
-      "value": "Other devices show this name instead of this device's ID. Leave it empty to use the name from system settings."
+      "value": "100.x.x.x"
     },
     {
       "name": "diag_run_self_test",
@@ -658,11 +562,7 @@
     },
     {
       "name": "dialog_block_message",
-      "value": "It is removed from your paired devices and stops syncing. It can't ask to pair again, and nothing from it is shown, until you unblock it."
-    },
-    {
-      "name": "notif_pairing_title",
-      "value": "Pairing request"
+      "value": "It stops syncing and can't ask to pair until you unblock it."
     },
     {
       "name": "notif_received_title",
@@ -682,15 +582,7 @@
     },
     {
       "name": "me_notify_received_title",
-      "value": "Notify about new items"
-    },
-    {
-      "name": "me_notify_received_subtitle",
-      "value": "A notification with a short preview when something arrives while ClipLink is out of view. HarmonyOS suspends apps soon after you leave them, so it covers the first moments only."
-    },
-    {
-      "name": "notif_pairing_text",
-      "value": "%1$s wants to pair with this device"
+      "value": "New item notifications"
     },
     {
       "name": "device_detail_addresses",
@@ -698,7 +590,7 @@
     },
     {
       "name": "device_detail_no_address",
-      "value": "No address is known yet. One appears here once this device is heard on your network."
+      "value": "No address yet"
     },
     {
       "name": "device_detail_in_use",
@@ -733,40 +625,24 @@
       "value": "Nothing to preview"
     },
     {
-      "name": "synced_preview_none_detail",
-      "value": "Text and images show here when you select them from the list."
-    },
-    {
       "name": "devices_detail_none_title",
       "value": "No device yet"
     },
     {
-      "name": "devices_detail_none_detail",
-      "value": "Pair a device and its details show here."
-    },
-    {
       "name": "file_preview_failed",
-      "value": "This file can't be previewed here. Use Open to open it in another app."
+      "value": "Can't preview this file"
     },
     {
       "name": "file_preview_truncated",
-      "value": "Showing the start of the file."
-    },
-    {
-      "name": "file_preview_open_in_app",
-      "value": "Open in another app"
+      "value": "Partial preview"
     },
     {
       "name": "me_auto_capture_title",
-      "value": "Send my clipboard when I open ClipLink"
-    },
-    {
-      "name": "me_auto_capture_subtitle",
-      "value": "When you open ClipLink, what you copied in another app is sent to your paired devices. Needs clipboard access."
+      "value": "Send clipboard on open"
     },
     {
       "name": "toast_clipboard_access_off",
-      "value": "Clipboard access is off for ClipLink. Turn it on in system settings."
+      "value": "Allow clipboard access in Settings"
     },
     {
       "name": "READ_PASTEBOARD_reason",
@@ -791,6 +667,34 @@
     {
       "name": "transfer_amount_of",
       "value": "%1$s of %2$s %3$s"
+    },
+    {
+      "name": "devices_add",
+      "value": "Add device"
+    },
+    {
+      "name": "passcode_clear",
+      "value": "Clear passcode"
+    },
+    {
+      "name": "common_clear_all",
+      "value": "Clear all"
+    },
+    {
+      "name": "pairing_request_fingerprint_line",
+      "value": "Fingerprint: %1$s"
+    },
+    {
+      "name": "pairing_request_title_named",
+      "value": "Pair with %1$s?"
+    },
+    {
+      "name": "pairing_request_title_unnamed",
+      "value": "Pair with a new device?"
+    },
+    {
+      "name": "me_section_network",
+      "value": "Network"
     }
   ]
 }

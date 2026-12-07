@@ -174,9 +174,7 @@ struct DevicesRenameSheet: View {
     var body: some View {
         NavigationView {
             Form {
-                Section(
-                    footer: Text("Only this \(ThisDeviceNoun.current) uses this name. Leave it empty to show \(target.fallback).")
-                ) {
+                Section {
                     TextField(target.fallback, text: $name)
                         .focused($focused)
                         .textInputAutocapitalization(.words)
@@ -185,14 +183,20 @@ struct DevicesRenameSheet: View {
                         .onSubmit(save)
                 }
             }
-            .navigationTitle("Rename Device")
+            .navigationTitle("Rename device")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button { dismiss() } label: {
+                        Image(systemName: "xmark")
+                    }
+                    .accessibilityLabel("Cancel")
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save", action: save)
+                    Button(action: save) {
+                        Image(systemName: "checkmark")
+                    }
+                    .accessibilityLabel("Save")
                 }
             }
             .onAppear {
@@ -226,7 +230,7 @@ struct DeviceActions {
     func trust(_ row: DeviceRow) {
         Haptics.success(haptics)
         model.trust(row)
-        model.showToast("Trusted \(name(row)). It syncs once it trusts this \(ThisDeviceNoun.current) too.")
+        model.showToast("Trusted \(name(row)). Trust this \(ThisDeviceNoun.current) there too.")
     }
 
     func remove(_ row: DeviceRow) {
@@ -304,13 +308,13 @@ struct DeviceMenuItems: View {
         Button {
             actions.copyDeviceID(row)
         } label: {
-            Label("Copy Device ID", systemImage: "doc.on.doc")
+            Label("Copy device ID", systemImage: "doc.on.doc")
         }
         if row.connected, let address = row.connectionAddress {
             Button {
                 actions.copyAddress(address)
             } label: {
-                Label("Copy Address", systemImage: "network")
+                Label("Copy address", systemImage: "network")
             }
         }
         if row.trusted {
@@ -328,7 +332,7 @@ struct DeviceMenuItems: View {
                 actions.tap()
                 onBlock()
             } label: {
-                Label("Block Device", systemImage: "hand.raised")
+                Label("Block", systemImage: "hand.raised")
             }
         }
     }
@@ -351,34 +355,33 @@ private struct DeviceConfirmation: ViewModifier {
     let actions: DeviceActions
 
     func body(content: Content) -> some View {
-        content.confirmationDialog(
+        content.alert(
             title,
             isPresented: Binding(
                 get: { pending != nil },
                 set: { if !$0 { pending = nil } }
             ),
-            titleVisibility: .visible,
             presenting: pending
         ) { item in
+            Button("Cancel", role: .cancel) {}
             switch item.kind {
             case .remove:
                 Button("Remove", role: .destructive) { actions.remove(item.row) }
             case .block:
                 Button("Block", role: .destructive) { actions.block(item.row) }
             }
-            Button("Cancel", role: .cancel) {}
         } message: { item in
             switch item.kind {
             case .remove:
-                Text("It will no longer be able to sync with this \(ThisDeviceNoun.current). You can pair again later.")
+                Text("It stops syncing with this \(ThisDeviceNoun.current).")
             case .block:
-                Text("It won't be able to send pairing requests, and ClipLink will never connect to it. You can unblock it here at any time.")
+                Text("It can't connect or ask to pair.")
             }
         }
     }
 
     private var title: String {
-        guard let pending else { return "Are You Sure?" }
+        guard let pending else { return "Are you sure?" }
         let name = actions.name(pending.row)
         switch pending.kind {
         case .remove: return "Remove \(name)?"

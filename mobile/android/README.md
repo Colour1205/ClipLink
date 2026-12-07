@@ -42,8 +42,8 @@ may read the clipboard only while it holds focus or is the default IME, and
 no Android equivalent of the Windows daemon's silent background capture. The
 app therefore offers three honest paths instead:
 
-- automatic capture when ClipLink comes to the foreground (Me → *Send my
-  clipboard when I open ClipLink*),
+- automatic capture when ClipLink comes to the foreground (Me → *Send clipboard
+  on open*),
 - the paste button on the Synced screen,
 - a share-sheet target ("ClipLink" in any app's Share menu), so anything can
   be pushed from any app without switching to ClipLink first. Text arrives as

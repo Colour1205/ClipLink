@@ -28,7 +28,7 @@ class PairViewModel : ViewModel() {
 
     fun pair(raw: String, pairWith: suspend (String) -> String) {
         val mine = ++latest
-        _status.value = "Connecting…"
+        _status.value = CONNECTING
         viewModelScope.launch {
             val result = try {
                 pairWith(raw)
@@ -44,5 +44,10 @@ class PairViewModel : ViewModel() {
     fun clear() {
         latest++
         _status.value = ""
+    }
+
+    companion object {
+        /** [status] while a dial is under way, before its answer. */
+        const val CONNECTING = "connecting"
     }
 }

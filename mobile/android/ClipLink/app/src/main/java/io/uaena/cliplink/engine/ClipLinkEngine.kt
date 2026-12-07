@@ -736,8 +736,7 @@ class ClipLinkEngine(context: Context) {
                 log("TCP server can't start: ${describeError(e)} - retrying in ${pause / 1000}s")
                 setFault(
                     FAULT_LISTENER,
-                    "Port ${Protocol.TCP_PORT} isn't available (${e.message ?: e.javaClass.simpleName}), " +
-                        "so other devices can't connect to this one. Retrying.",
+                    "Port ${Protocol.TCP_PORT} isn't available (${e.message ?: e.javaClass.simpleName}). Retrying.",
                 )
                 delay(pause)
                 pause = (pause * 2).coerceAtMost(BIND_RETRY_MAX_MS)
@@ -750,7 +749,7 @@ class ClipLinkEngine(context: Context) {
             // Only here when the listener closed or keeps failing: bind afresh.
             runCatching { server.close() }
             serverSocket = null
-            setFault(FAULT_LISTENER, "The listener stopped, so other devices can't connect to this one. Restarting.")
+            setFault(FAULT_LISTENER, "Other devices can't connect. Restarting.")
             delay(BIND_RETRY_MIN_MS)
         }
     }
@@ -1186,7 +1185,7 @@ class ClipLinkEngine(context: Context) {
      */
     suspend fun pairWith(raw: String): String {
         val trimmed = raw.trim()
-        if (trimmed.isEmpty()) return "Enter a pairing code or address first."
+        if (trimmed.isEmpty()) return "Enter an address or pairing info."
         // The user asked to pair: nothing is held back from this.
         requestQuiet.clear()
 
@@ -1196,18 +1195,17 @@ class ClipLinkEngine(context: Context) {
             // screen shows/copies - if this is our own, or genuinely
             // carries no address (LAN-only device, meant to be found via
             // its beacon instead), there's nothing to dial.
-            if (info.publicKey == _ownDeviceId.value) return "That's this device's own code."
+            if (info.publicKey == _ownDeviceId.value) return "That's this device's own pairing info."
             if (blockStore.isBlocked(info.publicKey)) return "That device is blocked. Unblock it first."
             val candidates = addressCandidatesFor(info.publicKey, info.address)
             if (candidates.isEmpty()) {
                 // The id beside the name: a code's name is self-claimed.
                 val who = info.name?.let { "$it (${shortIdOf(info.publicKey)})" } ?: shortIdOf(info.publicKey)
-                return "$who has no address in its code. " +
-                    "If it's on the same network, find it in the Devices list and tap Trust."
+                return "$who has no address. Trust it in Devices if it's on this network."
             }
             for (candidate in candidates) {
                 if (connectToAddress(candidate, Protocol.TCP_PORT)) {
-                    return "Reached $candidate - accept the prompt on both devices to finish."
+                    return "Reached $candidate. Accept on both devices."
                 }
             }
             return "Couldn't reach ${candidates.joinToString(", ")}."
@@ -1218,7 +1216,7 @@ class ClipLinkEngine(context: Context) {
         // address directly rather than (as this used to) silently
         // misreading it as a bare device key with nowhere to dial.
         if (connectToAddress(trimmed, Protocol.TCP_PORT)) {
-            return "Reached $trimmed - accept the prompt on both devices to finish."
+            return "Reached $trimmed. Accept on both devices."
         }
         return "Couldn't reach $trimmed."
     }
@@ -1313,7 +1311,7 @@ class ClipLinkEngine(context: Context) {
         val valid = Ipv4.normalize(trimmed)
         if (valid == null) {
             log("Tailscale address not saved: not an IPv4 address")
-            showToast("That isn't an IPv4 address. Enter it like 100.64.0.1.")
+            showToast("Enter an IPv4 address, like 100.64.0.1.")
             return
         }
         deviceSettings.tailscaleIp = valid

@@ -601,7 +601,7 @@ public final class SyncEngine {
         guard !blocks.isBlocked(id), let index = pendingRequests.firstIndex(where: { $0.link.peerDeviceId == id }) else { return }
         let request = pendingRequests.remove(at: index)
         if request.link.isClosed {
-            notice("The other device cancelled the pairing request - try again.")
+            notice("Pairing cancelled on the other device.")
             schedulePublish()
             return
         }
