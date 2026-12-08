@@ -5,7 +5,7 @@ import {
 } from '../main/ets/storage/ContentPrint';
 import { BatchMember, buildRows, foldTwins, twinIds, StackRow } from '../main/ets/stack/SyncedRows';
 import { isFresh, newestStamp } from '../main/ets/storage/HistoryBatch';
-import { PENDING_APPLY_LIMIT_MS, pendingFileMayApply } from '../main/ets/networking/PendingFiles';
+import { pendingFileMayApply } from '../main/ets/networking/PendingFiles';
 import { ClipboardEntry } from '../main/ets/crypto/Signing';
 
 const ABC: string = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
@@ -232,13 +232,14 @@ export default function contentPrintTest() {
   });
 
   describe('PendingFiles', () => {
-    it('aFileWaitingForItsBytesIsAppliedOnlyIfNothingChangedAndInTime', 0, () => {
-      expect(pendingFileMayApply(1000, 7, 2000, 7)).assertTrue();
+    it('aFileWaitingForItsBytesIsAppliedOnlyIfNothingNewerReachedTheClipboard', 0, () => {
+      // Nothing changed, however long it took: no time limit.
+      expect(pendingFileMayApply(7, 7)).assertTrue();
       // Something else went on the clipboard meanwhile.
-      expect(pendingFileMayApply(1000, 7, 2000, 8)).assertFalse();
-      // Too long ago.
-      expect(pendingFileMayApply(1000, 7, 1000 + PENDING_APPLY_LIMIT_MS + 1, 7)).assertFalse();
-      expect(pendingFileMayApply(1000, 7, 1000 + PENDING_APPLY_LIMIT_MS, 7)).assertTrue();
+      expect(pendingFileMayApply(7, 8)).assertFalse();
+      // A count that could not be read never matches one that could.
+      expect(pendingFileMayApply(-1, 7)).assertFalse();
+      expect(pendingFileMayApply(7, -1)).assertFalse();
     });
   });
 }

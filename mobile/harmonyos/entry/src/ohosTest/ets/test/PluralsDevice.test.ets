@@ -6,7 +6,7 @@ import { describe, it, expect } from '@ohos/hypium';
 // the OS build and the device language. Every plural the app has, for the
 // counts the app can pass it (0 included: a stack that has just popped).
 const PLURALS: string[] = ['devices_connected_count', 'notif_received_many_title', 'devices_count',
-  'share_what_files', 'share_what_files_and_text', 'share_too_large', 'share_folders_skipped',
+  'share_what_files', 'share_what_files_and_text', 'share_folders_skipped',
   'share_unreadable', 'share_own_items', 'stack_expand_name'];
 const COUNTS: number[] = [0, 1, 2, 5];
 

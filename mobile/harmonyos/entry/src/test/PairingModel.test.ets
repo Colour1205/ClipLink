@@ -1,7 +1,7 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { PeerBeacon } from '../main/ets/networking/Discovery';
 import {
-  NearbyPeer, NearbyPeersMemo, PAIRING_WIDE_MIN_VP, fingerprintBlocks, fingerprintSpaced, nearbyPeers, pairingWide
+  NearbyPeer, NearbyPeersMemo, PAIRING_QR_WIDE_MIN_VP, fingerprintBlocks, fingerprintSpaced, nearbyPeers, pairingQrCompact
 } from '../main/ets/pairing/PairingModel';
 
 function beacon(deviceId: string, name: string | null): PeerBeacon {
@@ -28,7 +28,7 @@ function ids(peers: NearbyPeer[]): string {
   return peers.map((p: NearbyPeer) => p.deviceId).join(',');
 }
 
-// The Pair a device screen's nearby list, fingerprint blocks and layout switch.
+// The Pair a device screen's nearby list, fingerprint blocks and QR card size.
 export default function pairingModelTest() {
   describe('PairingModel', () => {
     it('splitsTheFingerprintIntoItsBlocks', 0, () => {
@@ -40,9 +40,12 @@ export default function pairingModelTest() {
       expect(fingerprintBlocks('').length).assertEqual(0);
     });
 
-    it('goesToTwoColumnsFromTheWideWidth', 0, () => {
-      expect(pairingWide(PAIRING_WIDE_MIN_VP - 1)).assertFalse();
-      expect(pairingWide(PAIRING_WIDE_MIN_VP)).assertTrue();
+    it('showsTheFullQrCardFromTheWideWidth', 0, () => {
+      expect(pairingQrCompact(PAIRING_QR_WIDE_MIN_VP - 1)).assertTrue();
+      expect(pairingQrCompact(PAIRING_QR_WIDE_MIN_VP)).assertFalse();
+      // A phone (360-412 vp) gets the compact card at its narrowest only.
+      expect(pairingQrCompact(360)).assertTrue();
+      expect(pairingQrCompact(412)).assertFalse();
     });
 
     it('listsOnlyStrangersOncePerDeviceNeverItself', 0, () => {

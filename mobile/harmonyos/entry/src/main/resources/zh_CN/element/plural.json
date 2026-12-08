@@ -46,15 +46,6 @@
       ]
     },
     {
-      "name": "share_too_large",
-      "value": [
-        {
-          "quantity": "other",
-          "value": "已跳过 %d 个超过 1 GB 的文件。"
-        }
-      ]
-    },
-    {
       "name": "share_folders_skipped",
       "value": [
         {

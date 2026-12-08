@@ -33,6 +33,7 @@ import { ClipboardEntry, verifiedEntry } from '../crypto/Signing';
 import { ApplyResult, ClipboardWrite, writeEntryToClipboard } from '../clipboard/ClipboardApply';
 import { pasteboardChangeCount } from '../clipboard/ClipboardWatcher';
 import { pendingFileMayApply } from './PendingFiles';
+import { DeclaredSizes, MIN_FREE_BYTES, NoRoom, roomFor, StreamBound, StreamVerdict } from './IncomingRoom';
 
 const base64Helper = new util.Base64Helper();
 const CHUNK_SIZE = 256 * 1024;
@@ -102,16 +103,15 @@ function fileHashOf(entry: ClipboardEntry): string | null {
   }
 }
 
-// A file entry that goes on the clipboard once its bytes are here: when it
-// was set to (armedAt, ms since the epoch), and the pasteboard's change count
-// then (generation). The bytes landing much later, or after anything else
-// went on the clipboard, only store them (see tryFulfillPendingEntry).
+// A file entry that goes on the clipboard once its bytes are here, and the
+// pasteboard's change count when it was set to (generation). The bytes
+// landing after anything else went on the clipboard only store them (see
+// tryFulfillPendingEntry).
 interface PendingFile {
   entry: ClipboardEntry;
   // As the entry spells it: what is asked for (an older peer may only find
   // its blob under that spelling).
   fileHash: string;
-  armedAt: number;
   generation: number;
 }
 
@@ -158,6 +158,8 @@ interface IncomingTransfer {
   // closing.
   failed: boolean;
   throttle: ProgressThrottle;
+  // What it may still write: its declared size and the disk floor.
+  bound: StreamBound;
   startedAt: number;
   // When the stream's last chunk was taken, for a sender that paces its
   // streams and may have given this one up (see checkStalledStreams).
@@ -257,6 +259,11 @@ export class SyncManager {
   // File hashes (lowercase) whose waiting entry was deleted or cleared before
   // the bytes finished arriving - see handleFileChunk.
   private abandonedHashes: Set<string> = new Set();
+  // The size each asked-for file's signed entry declares: no stream brings
+  // more (see IncomingRoom.ets). There is no fixed size cap.
+  private declaredSizes: DeclaredSizes = new DeclaredSizes();
+  // Files refused for want of disk room on this run (see takeFileChunk).
+  private noRoom: NoRoom = new NoRoom();
   // Reading and writing the clipboard happen one at a time: the page's capture
   // (from the read to the record of what was read) and every write of a
   // received entry (from the write to the record of what was written). A
@@ -764,6 +771,7 @@ export class SyncManager {
     if (this.fileStore.exists(payload.FileHash)) {
       return true;
     }
+    this.declaredSizes.note(payload.FileHash, payload.FileSize);
     // An empty file might never finish arriving: an older sender has no
     // chunk to stream for one (see streamFileToPeer), so a file_request
     // could wait forever. Its bytes are known, so they're stored here
@@ -777,27 +785,30 @@ export class SyncManager {
     }
     if (applyWhenStored) {
       this.pendingEntries.set(payload.FileHash.toLowerCase(), {
-        entry: entry, fileHash: payload.FileHash, armedAt: Date.now(), generation: pasteboardChangeCount()
+        entry: entry, fileHash: payload.FileHash, generation: pasteboardChangeCount()
       });
     }
     // Already arriving (its sender streams a new file right after its entry,
     // and that can overtake the entry's checks here): more peers sending it
     // too would only be wasted.
-    if (!this.isReceiving(payload.FileHash)) this.broadcastFileRequest(payload.FileHash);
+    if (!this.isReceiving(payload.FileHash)) {
+      this.noRoom.forget(payload.FileHash);
+      this.broadcastFileRequest(payload.FileHash);
+    }
     return false;
   }
 
   // Bytes are still fetched and cached when autoApply is off (handleIncomingFileEntry
   // requests them regardless), so Share/Save work on the item later. `pending`:
   // the entry waited for its bytes, and goes on the clipboard only if
-  // pendingFileMayApply says so - nothing else went there meanwhile, and not
-  // too long ago. Otherwise it is only listed ('held').
+  // pendingFileMayApply says so - nothing newer went there while it arrived.
+  // Otherwise it is only listed ('held').
   private async applyFileEntry(entry: ClipboardEntry, pending: PendingFile | null = null): Promise<void> {
     // Deleted while its bytes were on their way - a relay of the same entry
     // can have queued it again after deleteEntry dropped it.
     if (await this.history.isDeleted(this.context, entry)) return;
     const stale: boolean = pending !== null &&
-      !pendingFileMayApply(pending.armedAt, pending.generation, Date.now(), pasteboardChangeCount());
+      !pendingFileMayApply(pending.generation, pasteboardChangeCount());
     const result: ApplyResult = stale ? 'held' : await this.applyToClipboard(entry);
     this.entryAppliedCallback?.(entry, result, true);
   }
@@ -838,6 +849,7 @@ export class SyncManager {
         continue;
       }
       if (!isValidFileHash(payload.FileHash) || isEmptyFile(payload) || this.fileStore.exists(payload.FileHash)) continue;
+      this.declaredSizes.note(payload.FileHash, payload.FileSize);
       missing.set(payload.FileHash.toLowerCase(), payload.FileHash);
     }
     return missing;
@@ -865,6 +877,8 @@ export class SyncManager {
     });
     wanted.forEach((fileHash: string) => {
       if (!this.fileStore.exists(fileHash) && !this.isReceiving(fileHash) && !this.tooBigToTake(fileHash)) {
+        // There may be room now: its chunk 0 is checked again.
+        this.noRoom.forget(fileHash);
         sendQuietly(conn, this.fileRequestJson(fileHash));
       }
     });
@@ -922,7 +936,7 @@ export class SyncManager {
     }
     // Checked again after reading the history: a stream may have started.
     if (!wanted || this.fileStore.exists(fileHash) || this.isReceiving(fileHash)) return 'notNeeded';
-    if (this.tooBigToTake(fileHash)) return 'stopped';
+    if (this.tooBigToTake(fileHash) || this.noRoom.has(fileHash)) return 'stopped';
     const live: PeerConnection[] = from.filter((c: PeerConnection) => !c.isClosed);
     if (live.length === 0) return 'noDevice';
     const key: string = fileHash.toLowerCase();
@@ -1117,8 +1131,8 @@ export class SyncManager {
     if (place === 'ignore') {
       // The end of a stream this side couldn't use - one it gave up on, or a
       // second sender's. With nobody else sending the file now, its sender
-      // may as well start over.
-      if (chunk.IsLast) await this.retryFile(chunk.FileHash, [conn]);
+      // may as well start over - unless it was refused for want of room.
+      if (chunk.IsLast && !this.noRoom.has(chunk.FileHash)) await this.retryFile(chunk.FileHash, [conn]);
       return;
     }
     if (transfer !== undefined && place === 'abandon') {
@@ -1147,6 +1161,7 @@ export class SyncManager {
         await this.tryFulfillPendingEntry(chunk.FileHash);
         return;
       }
+      if (!this.hasRoomFor(chunk.FileHash)) return;
       const tempPath = this.fileStore.newTempPath(chunk.FileHash);
       try {
         const file = fs.openSync(tempPath, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
@@ -1188,6 +1203,23 @@ export class SyncManager {
     await settled;
   }
 
+  // Whether a stream of this file may start: taking it must leave
+  // MIN_FREE_BYTES free on the disk. If not, the stream is refused as an
+  // ignored one is (its chunks go nowhere; nothing new on the wire), the card
+  // says it couldn't be received, and the retries leave it alone until a
+  // device connects or a new entry wants it (see NoRoom).
+  private hasRoomFor(fileHash: string): boolean {
+    if (roomFor(this.declaredSizes.of(fileHash), this.fileStore.freeBytes())) return true;
+    this.refuseForRoom(fileHash);
+    return false;
+  }
+
+  private refuseForRoom(fileHash: string): void {
+    this.noRoom.refuse(fileHash);
+    this.logCallback?.(`not enough free space for a file (it would leave less than ${MIN_FREE_BYTES / 1048576} MB) - not taking it`);
+    this.emitProgress(fileHash, 'stopped', 0);
+  }
+
   private newTransfer(fileHash: string, conn: PeerConnection, fd: number, tempPath: string): IncomingTransfer {
     let md: cryptoFramework.Md | null = null;
     try {
@@ -1197,7 +1229,8 @@ export class SyncManager {
     }
     const transfer: IncomingTransfer = {
       fileHash: fileHash, conn: conn, fd: fd, tempPath: tempPath, nextIndex: 0, pending: [], tail: Promise.resolve(),
-      received: 0, md: md, aborted: false, failed: false, throttle: new ProgressThrottle(), startedAt: Date.now(),
+      received: 0, md: md, aborted: false, failed: false, throttle: new ProgressThrottle(), bound: new StreamBound(),
+      startedAt: Date.now(),
       lastChunkAt: Date.now(),
     };
     return transfer;
@@ -1291,6 +1324,27 @@ export class SyncManager {
       this.logCallback?.('file chunk is not Base64 - abandoning this transfer');
       this.failTransfer(key, transfer, isLast);
       await this.retryFile(transfer.fileHash, this.connectionsExcept(null));
+      return;
+    }
+    // Never more bytes than the signed entry declares, and never past the
+    // disk floor: with no fixed size cap this is what keeps a stream in
+    // bounds (see StreamBound - the entry often lands after chunk 0).
+    const verdict: StreamVerdict = transfer.bound.next(transfer.received, bytes.byteLength,
+      this.declaredSizes.of(transfer.fileHash), () => this.fileStore.freeBytes());
+    if (verdict === 'past-declared') {
+      this.logCallback?.('a file brought more bytes than its entry declares - abandoning this transfer');
+      releaseBuffer(bytes.buffer as ArrayBuffer);
+      this.failTransfer(key, transfer, isLast);
+      await this.retryFile(transfer.fileHash, this.connectionsExcept(null));
+      return;
+    }
+    if (verdict === 'no-room') {
+      // Refused as one with no room at chunk 0 is: not failed, so nobody is
+      // asked again until there may be room (see NoRoom).
+      releaseBuffer(bytes.buffer as ArrayBuffer);
+      this.abortTransfer(key, transfer);
+      if (isLast) this.endFinishing(transfer.fileHash);
+      this.refuseForRoom(transfer.fileHash);
       return;
     }
     // The decoded bytes' own buffer when they fill it (they normally do), so

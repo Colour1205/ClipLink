@@ -24,6 +24,7 @@ import deviceSourcesTest from './DeviceSources.test';
 import shellLayoutTest from './ShellLayout.test';
 import filesMediaTest from './FilesMedia.test';
 import pairingModelTest from './PairingModel.test';
+import autoConnectTest from './AutoConnect.test';
 import rootTabsTest from './RootTabs.test';
 import beaconRepliesTest from './BeaconReplies.test';
 import entryBatchTest from './EntryBatch.test';
@@ -55,6 +56,7 @@ export default function testsuite() {
   shellLayoutTest();
   filesMediaTest();
   pairingModelTest();
+  autoConnectTest();
   rootTabsTest();
   beaconRepliesTest();
   entryBatchTest();

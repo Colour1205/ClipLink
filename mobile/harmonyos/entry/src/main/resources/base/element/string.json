@@ -185,14 +185,6 @@
       "value": "File store not ready — try again."
     },
     {
-      "name": "toast_self_test_passed",
-      "value": "Self-test passed"
-    },
-    {
-      "name": "toast_self_test_failed",
-      "value": "Self-test failed: %1$s"
-    },
-    {
       "name": "toast_file_not_downloaded",
       "value": "File hasn't finished downloading yet."
     },
@@ -365,14 +357,6 @@
       "value": "Appearance"
     },
     {
-      "name": "me_section_pairing",
-      "value": "Pairing"
-    },
-    {
-      "name": "me_section_support",
-      "value": "Support"
-    },
-    {
       "name": "me_section_data",
       "value": "Data"
     },
@@ -413,20 +397,8 @@
       "value": "Pair a device"
     },
     {
-      "name": "me_passcode_auto_trust",
-      "value": "Passcode"
-    },
-    {
       "name": "me_tailscale_ip",
       "value": "Tailscale IP"
-    },
-    {
-      "name": "me_diagnostics",
-      "value": "Diagnostics"
-    },
-    {
-      "name": "me_activity_log",
-      "value": "Activity log"
     },
     {
       "name": "me_clear_history",
@@ -485,26 +457,6 @@
       "value": "100.x.x.x"
     },
     {
-      "name": "diag_run_self_test",
-      "value": "Run self-test"
-    },
-    {
-      "name": "diag_immersive_material",
-      "value": "Immersive material"
-    },
-    {
-      "name": "diag_supported",
-      "value": "Supported"
-    },
-    {
-      "name": "diag_not_supported",
-      "value": "Not supported"
-    },
-    {
-      "name": "log_empty",
-      "value": "Nothing logged yet."
-    },
-    {
       "name": "pairing_trust",
       "value": "Trust"
     },
@@ -519,10 +471,6 @@
     {
       "name": "devices_unblock",
       "value": "Unblock"
-    },
-    {
-      "name": "devices_copy_id",
-      "value": "Copy device ID"
     },
     {
       "name": "devices_status_blocked",
@@ -595,10 +543,6 @@
     {
       "name": "device_detail_fingerprint",
       "value": "Fingerprint"
-    },
-    {
-      "name": "device_detail_id",
-      "value": "Device ID"
     },
     {
       "name": "synced_preview_none_title",
@@ -707,6 +651,14 @@
     {
       "name": "pairing_share",
       "value": "Share pairing info"
+    },
+    {
+      "name": "me_auto_connect",
+      "value": "Auto connect"
+    },
+    {
+      "name": "pairing_this_device",
+      "value": "This device"
     }
   ]
 }

@@ -54,7 +54,7 @@ All four apps (Windows, Android, HarmonyOS and iOS) follow this page, which is w
 | --- | --- | --- |
 | 0 | `tcpPort` | The port this device accepts connections on |
 | 1 | `deviceId` | This device's public key (Base64) |
-| 2 | `proof` | The passcode proof, or `-` if no passcode is set |
+| 2 | `proof` | The passcode proof, or `-` if no passcode is set or Auto connect is off |
 | 3 | `address` | This device's own address outside the local network (a Tailscale address), or `-` |
 | 4 | reserved | Always `-`. Receivers ignore it. Older builds wrote `1` here while their pairing screen was open |
 | 5 | `name` | The device name, as Base64 of its text (with `=` padding), or `-` if not known |
@@ -77,7 +77,7 @@ All four apps (Windows, Android, HarmonyOS and iOS) follow this page, which is w
 
 **Who connects to whom.** Only one of two devices opens the connection: the one whose device id sorts after the other's. That way the two never open two connections at once.
 
-**Who a device dials.** A device dials a device it trusts, at the address its beacon came from or one saved from an earlier connection, or an address the user gave it (typed in, or in a pairing code). It never dials a stranger just because it heard its beacon. The one exception is the passcode: a beacon whose proof matches this device's passcode makes its sender trusted on the spot (see [security](security.md)), and it is then dialled like any trusted device.
+**Who a device dials.** A device dials a device it trusts, at the address its beacon came from or one saved from an earlier connection, or an address the user gave it (typed in, or in a pairing code). It never dials a stranger just because it heard its beacon. The one exception is Auto connect (a shared passcode): a beacon whose proof matches this device's passcode makes its sender trusted on the spot (see [security](security.md)), and it is then dialled like any trusted device. Auto connect is a setting on each device. Turned off, the device acts exactly as if no passcode were set (no proof in its beacon or handshake, nobody trusted by proof), but keeps the passcode, so turning it on again needs no typing. The wire does not change.
 
 **Trust can be one-sided.** A device you have just trusted may not trust you yet. If its id sorts higher, it would wait for you to connect while you wait for it, and your pairing request would never arrive. So a trusted device that has not connected 8 seconds after it was first heard is connected to anyway, whatever the order, and again every 30 seconds while it stays unconnected. A device that already trusts you will have connected long before, so this does nothing there.
 
@@ -92,7 +92,7 @@ All four apps (Windows, Android, HarmonyOS and iOS) follow this page, which is w
 | `EphemeralPublicKey` | A key made fresh for this connection only |
 | `IdentityPublicKey` | The device id |
 | `Signature` | The device's signature over `EphemeralPublicKey`, which proves the device really owns that id |
-| `PassphraseProof` | The passcode proof, or null if no passcode is set |
+| `PassphraseProof` | The passcode proof, or null if no passcode is set or Auto connect is off |
 | `DeviceName` | The device name, as plain text, or missing if not known |
 | `Protocol` | The sync version this device speaks (2 now). Missing, null or anything below 2 means 1 |
 | `Caps` | A list of short names for other things this device can do. Missing, null or not a list means none. A name that is not text, or that the receiver does not know, is ignored. Names are compared exactly. Today there is one: `file-ack` (see [Files](#files)) |
@@ -173,12 +173,12 @@ When you copy two or more items at once (two files, or a text and a picture on t
 | --- | --- |
 | `Id` | The same random value for every entry of the group (the sender uses 16 random bytes as Base64). 1 to 64 characters |
 | `Index` | This entry's place in the group, from 0 |
-| `Count` | How many entries the group has, from 2 to 50 |
+| `Count` | How many entries the group has, from 2 to 100 |
 
-- **Optional.** A single item has no `Batch`. A group larger than 50 is sent without one, item by item, as before. A receiver keeps only its newest 25 history items, and a member it has already dropped can't go on its clipboard. So when more than 25 items go out together, only the last 25 carry the `Batch` (with `Count` 25). The ones before go out without it. A `Batch` that is not an object, has a field of the wrong type, or breaks the bounds above counts as no `Batch`, and the entry is still kept.
+- **Optional.** A single item has no `Batch`. A receiver keeps only its newest 100 history items, and a member it has already dropped can't go on its clipboard. So when more than 100 items go out together, only the last 100 carry the `Batch` (with `Count` 100). The ones before go out without it. A `Batch` that is not an object, has a field of the wrong type, or breaks the bounds above counts as no `Batch`, and the entry is still kept.
 - **Not signed.** Like `Name`, it is not part of the signature, the key or duplicate checks. It only tells a receiver which entries belong on the clipboard together. A device that relays the entry keeps it.
-- **What Windows does with a group.** It waits until it has all `Count` entries of the same `Id` from the same device, and the bytes of every file among them. If a member is missing for 10 seconds, it goes on with the ones it has. Then it writes them to the clipboard in one go, in `Index` order: files and pictures as one file list (`CF_HDROP`, with `Preferred DropEffect` set to copy), texts joined with line breaks, and both formats in the same write when the group has both. So pasting in Explorer gives every file, not only the last one. If anything newer reached the clipboard while it waited (something you copied, or another item ClipLink put there), the group is only stored, not written. Items that arrive without a `Batch` are written one at a time, as before.
-- **Older builds.** They ignore the field and write each entry on its own, so the last one wins on the clipboard, as before.
+- **What a receiver does with a group.** Windows, Android and iOS all do this. HarmonyOS only sends groups. A receiver waits until it has all `Count` entries of the same `Id` from the same device, and the bytes of every file among them. If a member is missing for 10 seconds, it goes on with the ones it has. Then it writes them to the clipboard in one go, in `Index` order. Windows writes files and pictures as one file list (`CF_HDROP`, with `Preferred DropEffect` set to copy), texts joined with line breaks, and both formats in the same write when the group has both, so pasting in Explorer gives every file, not only the last one. Android writes one `ClipData` with an item for each member. iOS writes one pasteboard item for each member. If anything newer reached the clipboard while it waited (something you copied, or another item ClipLink put there), the group is only stored, not written. Items that arrive without a `Batch` are written one at a time, as before.
+- **Older builds.** Builds without `Batch` (older Android and iOS) ignore the field and write each entry on its own, so the last one wins on the clipboard, as before. Older Windows builds take `Count` only up to 50 and keep 25 items: a larger `Count` counts as no `Batch` there, and for a group of 26 to 50 they wait the 10 seconds for members they have already dropped, then write the ones they have. Older HarmonyOS builds keep the field only when `Count` is 50 or less, and write each received entry on its own, as before.
 
 **Removing a device.** A device that is removed sends `unpair` over the encrypted link. A receiver that trusts the sender drops it from its trust list, closes the connection and stops reconnecting to it. A receiver that does not trust the sender does nothing. Only a device can say this about itself, since the message arrives over its own proven connection and changes only whether the receiver trusts that device.
 
@@ -196,16 +196,16 @@ When you copy two or more items at once (two files, or a text and a picture on t
 
 | Field | What it holds |
 | --- | --- |
-| `Keys` | The key of every entry in this device's history (up to 25), newest first |
+| `Keys` | The key of every entry in this device's history (up to 100), newest first |
 | `Times` | When each of those entries was made, in milliseconds since 1970 (UTC), in the same order. Optional |
 | `Deleted` | The keys of entries the user deleted on this device, most recently deleted first, at most 500. May be empty |
 
 A head is sent even when the history is empty, since the deleted list can matter on its own.
 
 2. **Deletes first.** The receiver removes every entry listed in `Deleted` and remembers those keys as deleted.
-3. **What is missing.** The receiver picks the keys it does not have, has not deleted and is not already asking another device for. Only entries that would still fit in its own 25 are worth fetching, and it uses `Times` to see which. The newest missing entry is fetched only when it fits in the 25 too (older builds always fetched it). Without `Times`, it fetches every missing entry.
-4. **Two requests.** It sends two `history_request` messages one straight after the other. The first asks only for the newest missing entry, so that one arrives fast. The second asks for all the other wanted ones. A request holds at most 100 keys.
-5. **The answers.** The other device answers each request with one `history_batch`: the entries it has for those keys, newest first (an empty list if it has none), in the same order as the requests. A request that nobody answers within 90 seconds is given up on, and the next connection tries again. If its answer still arrives later, the entries are added quietly: nothing goes on the clipboard and there is no notification.
+3. **What is missing.** The receiver picks the keys it does not have, has not deleted and is not already asking another device for. Only entries that would still fit in its own 100 are worth fetching, and it uses `Times` to see which. The newest missing entry is fetched only when it fits in the 100 too (older builds always fetched it). A head with more than 100 keys counts as its newest 100. Without `Times`, it fetches every missing entry.
+4. **Split requests.** It sends its `history_request` messages one straight after the other. The first asks only for the newest missing entry, so that one arrives fast. The other wanted keys follow in more requests of at most 20 keys each, newest first. Pictures travel inside the answers, so small requests keep every answer about as small as a whole history of 25 used to be. A request holds at most 100 keys, so a sender answers any request, including the larger ones older builds send.
+5. **The answers.** The other device answers each request with one `history_batch`: the entries it has for those keys, newest first (an empty list if it has none), in the same order as the requests. Each request that nobody answers within 90 seconds is given up on, and the next connection tries again. If its answer still arrives later, the entries are added quietly: nothing goes on the clipboard and there is no notification.
 6. **Checks.** Every entry is checked as always: a valid signature, a maker the device trusts, and not deleted here.
 
 **What goes on the clipboard.** Only the newest missing entry, the one in the answer to the first request, can go on the clipboard, and only when it is newer than everything the device already has. If it is not, that answer and the rest of the sync are added by time, quietly: not on the clipboard, not at the top, no notification. The rest are only added to the history. An entry copied live is put on the clipboard as before. If two devices answer at the same time, the clipboard only changes for an entry that is newer than the one it was just set to (within the last 90 seconds), so it ends on the newest.
@@ -215,13 +215,15 @@ A head is sent even when the history is empty, since the deleted list can matter
 **How the apps list new entries.** This part is what the apps do, not what goes over the wire. ClipLink is for having what you copied on your other devices at hand, not for showing a timeline.
 
 - An entry copied live goes to the top.
-- The new entries a device gets when it connects show as one stack card, with the newest missing entry in front. Opening the stack puts the others directly below that entry.
+- The new entries a device gets when it connects show as one stack card, with the newest missing entry in front. All the answers to the requests made from one `history_head` go in the same stack, which is settled when the last of those requests is answered or given up. Opening the stack puts the others directly below that entry.
 - The list goes back to time order the next time the app starts.
 - One card per content: when several entries hold the same text, picture or file, only the newest shows (text is compared ignoring CRLF against LF and one trailing newline). Deleting the card deletes every copy, in one `delete`.
 - An entry whose content the device itself last put on its clipboard is listed but not put on the clipboard again, and there is no notification.
-- While the app is open, the entry in front is not trimmed away by the 25 limit. The oldest of the others goes instead.
+- While the app is open, the entry in front is not trimmed away by the 100 limit. The oldest of the others goes instead.
 
-**Version 1: the whole history (older builds).** Each side sends its whole recent history (up to 25 entries) as a `history_batch` when the connection opens. The receiver adds what it does not already have, and skips entries the user deleted. The newest new entry goes on the clipboard only when it is newer than everything the device already had; otherwise the batch is added quietly, by time, and a `history_head` whose newest entry is not newer is ignored. When the history has two or more entries, a small `history_head` goes first, with `{"Newest": <the newest entry>, "Keys": ["…"]}`. It lets the receiver show the newest entry and how many are coming while the large batch is still on its way. A build that does not know `history_head` skips it. Deletes are not shared in version 1: a device only remembers what the user deleted on that device. A newer device talks to an older one in version 1, and never sends it `history_request` or `delete`.
+**Version 1: the whole history (older builds).** Each side sends its recent history as a `history_batch` when the connection opens: an older build its whole history (up to 25 entries), a current build its newest 25, since an older build keeps only 25 and its line limits were sized for that. The receiver adds what it does not already have, and skips entries the user deleted. The newest new entry goes on the clipboard only when it is newer than everything the device already had; otherwise the batch is added quietly, by time, and a `history_head` whose newest entry is not newer is ignored. When the history has two or more entries, a small `history_head` goes first, with `{"Newest": <the newest entry>, "Keys": ["…"]}`. It lets the receiver show the newest entry and how many are coming while the large batch is still on its way. A current build lists only the keys of the newest 25 it sends, so the count matches the batch. A build that does not know `history_head` skips it. Deletes are not shared in version 1: a device only remembers what the user deleted on that device. A newer device talks to an older one in version 1, and never sends it `history_request` or `delete`.
+
+**Older builds and 100.** Builds before this one keep 25 entries and read only the first 25 keys of a head. Keys go newest first, so they simply fetch the newest 25.
 
 **The rest of sharing.**
 
@@ -237,7 +239,14 @@ A file's entry does not hold the file. `Content` is a small description:
 {"FileName":"photo.jpg","FileHash":"…64 hex digits…","FileSize":123456}
 ```
 
-`FileHash` is the SHA-256 of the file's bytes, in hex (compare it ignoring upper and lower case), and `FileSize` is their length. The bytes travel separately.
+`FileHash` is the SHA-256 of the file's bytes, in hex (compare it ignoring upper and lower case), and `FileSize` is their length. The bytes travel separately, in chunks of 256 KiB.
+
+**No size limit.** A file can be any size. Two rules keep a receiver safe instead:
+
+- It never takes more bytes for a file than the `FileSize` in its signed entry. A stream that goes past it is given up.
+- Before it takes a file, it checks its free storage. If the file would leave less than 256 MB free, it refuses the stream the same way it gives up any stream that failed. There is no new message for this.
+
+Older builds refuse a file over 1 GB: older Android at its first chunk, older iOS once 1 GB has arrived. Older Windows and HarmonyOS builds do not send one.
 
 **Asking for a file.** A device that does not have the bytes sends `file_request` to every device it is connected to. A device that has them answers with `file_chunk` messages:
 
@@ -254,7 +263,7 @@ The receiver checks the SHA-256 of what arrived against `FileHash`, and throws t
 - The receiver sends `file_ack` once it is done with a chunk: after the chunk is written (and added to the hash), or straight away when it ignores the chunk or cannot use it. `ChunkIndex` is that chunk's index and `FileHash` is the chunk's `FileHash` as it arrived. Every chunk gets one, even one that is ignored; otherwise its sender would stall.
 - An ack counts for every chunk up to and including `ChunkIndex`, so a sender takes the highest one. An ack for a chunk it has not sent, or an older one, changes nothing.
 - The sender keeps at most **8 chunks** (2 MiB of file) sent but not yet acknowledged, and waits for an ack before sending more. This holds for every stream: a file sent the moment it is copied, and one sent because it was asked for. Each stream counts on its own, so a stream started again from chunk 0 starts with nothing unacknowledged.
-- If chunks are waiting and no ack comes for **30 seconds**, the sender gives the stream up, as if it had been cut off. The connection stays open, so the receiver is not told: it sees no more chunks. So Windows and HarmonyOS give up a stream from a sender that named `file-ack` once nothing new has come for **45 seconds** (the 30 plus some slack) and every chunk that did come is written, and then ask for the file again as for any stream that broke off (see below). A stream from an older sender is left alone: it never stops part-way while the connection is open. (A peer that sends nothing at all is closed after 15 seconds by the heartbeat anyway.)
+- If chunks are waiting and no ack comes for **30 seconds**, the sender gives the stream up, as if it had been cut off. The connection stays open, so the receiver is not told: it sees no more chunks. So Windows, Android and HarmonyOS give up a stream from a sender that named `file-ack` once nothing new has come for **45 seconds** (the 30 plus some slack) and every chunk that did come is written, and then ask for the file again as for any stream that broke off (see below). A stream from an older sender is left alone: it never stops part-way while the connection is open. (A peer that sends nothing at all is closed after 15 seconds by the heartbeat anyway.)
 - An ack for a file the sender is not sending to that device, or has finished sending, is ignored.
 - Acks are encrypted like every other message. They only pace the sender. They never change what is stored: the bytes are still checked against `FileHash` as always.
 
@@ -298,7 +307,7 @@ A name in a handshake is not fully checked either: its signature covers only the
 
 - It may be kept in memory for that live connection and shown at once.
 - It is written to the trust list only after the first encrypted line on that connection has decrypted correctly and is not one of the receiver's own lines sent back. This happens once per connection, and it updates the saved name if the new one is not empty and is different.
-- Accepting a pairing request, or trusting a device by passcode, creates the trust record without a name. The first connection fills the name in.
+- Accepting a pairing request, or trusting a device by Auto connect, creates the trust record without a name. The first connection fills the name in.
 - A connection that never proves itself, such as a replayed handshake, never saves a name.
 
 In normal use the first line is the other device's `history_batch`, which every app sends as soon as it registers the connection. So the name is saved moments after connecting (or with the first heartbeat, within 5 seconds). An unknown name never replaces a known one, and saving a name never changes the saved address. A rename is saved at the next connection, not at the next beacon.
@@ -328,7 +337,7 @@ Device ids are Base64 P-256 public keys, and the first 36 characters are the sam
 
 - As a title it reads `Device XXXX·XXXX`. A pairing prompt may show it on its own after the word "ID".
 - Test example: the SHA-256 of `abc` begins `ba7816bf`, so the id `abc` shows as `Device BA78·16BF`.
-- Each device shows its own fingerprint on its Settings (Windows) or Me (phones) screen, so you can compare it with the one in another device's pairing prompt.
+- Each device shows its own fingerprint on its pairing screen, under "This device" next to its QR code, so you can compare it with the one in another device's pairing prompt.
 - It is for showing only and is never sent. It is only 32 bits: enough to tell your own devices apart and to spot a copied name, but a determined attacker could make a key with a matching fingerprint (see [security](security.md)).
 
 ## A handshake from this device itself
@@ -351,13 +360,14 @@ When the Windows app connects out, it can tell "that address is this PC" from a 
 
 | What | Limit |
 | --- | --- |
-| History | 25 entries |
-| Keys in one `history_request` or `delete` | 100 |
+| History | 100 entries |
+| Items copied together (`Batch` `Count`) | 2 to 100. Only the last 100 of a larger group are tagged |
+| Keys in one `history_request` or `delete` | 100. A current build asks for at most 20 at a time, after a first request for the newest one |
 | Deleted keys sent in a head | 500 (a device remembers up to 2000) |
-| A request nobody answers | Dropped after 90 seconds |
+| A request nobody answers | Dropped after 90 seconds, each request on its own |
 | A name | 64 characters |
 | A picture's `Name` (Windows) | 80 characters and 160 bytes of UTF-8. Cut, never refused |
-| A file | 1 GB |
+| A file | No limit. Never more than its signed `FileSize`, and refused if it would leave less than 256 MB free |
 | File chunks sent and not yet acknowledged (`file-ack`) | 8 (2 MiB of file). No ack for 30 seconds: the sender gives the stream up. Nothing new for 45 seconds: the receiver does too |
 | Lines waiting to be read on HarmonyOS, once a device is trusted | 128 MB behind the line being read next (which is not counted, so one line up to the line limit still gets through), then the connection is closed |
 | Handshake time | 10 seconds (15 on Windows) |

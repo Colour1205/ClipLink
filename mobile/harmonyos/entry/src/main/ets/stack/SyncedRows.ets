@@ -1,5 +1,6 @@
 // Which cards the Synced tab shows when the entries that arrived together in
-// one history_batch are folded into a stack, and the numbers behind the
+// one sync (a v1 history_batch, or every answer to the requests made from one
+// v2 history_head) are folded into a stack, and the numbers behind the
 // stack's gestures and animations. Plain code on purpose, with no ArkUI in it,
 // so entry/src/test can run it. Mirrors windows/ClipLink/BatchGrouping.cs,
 // Android's SyncedRows.kt / BatchGroups.kt and iOS's BatchGroups.swift.
@@ -109,7 +110,9 @@ export class BatchGroupTracker {
   }
 
   // A later answer of a sync, or a batch after a head, from `from`: `addedCount`
-  // new items. They join the block the front card started; with no such block
+  // new items. A sync's later answers (one per request of at most
+  // MAX_FOLLOW_UP_KEYS keys) all join the block the front card started, so
+  // one head makes one stack however many answers it takes; with no such block
   // they make a block of their own, if they are enough for one. `last`: no
   // request of this connection is still waiting, so the group is settled.
   answerArrived(from: string, addedCount: number, last: boolean): BatchPlan {

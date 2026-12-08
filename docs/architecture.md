@@ -31,9 +31,9 @@ Every app has the same parts:
 | Discovery | Announces this device on the local network and listens for others. It also reconnects to saved addresses, such as a Tailscale address |
 | Connection | Talks to one other device over a link that is signed and encrypted |
 | Clipboard watcher | Notices when you copy something on this device, and puts items received from other devices on the clipboard |
-| History | The last 25 items, and the files they point to, kept on the device |
+| History | The last 100 items, and the files they point to, kept on the device |
 | Sharing | Decides what to send: a new copy goes out straight away, and the history goes out when a device connects |
-| Identity and trust | The device's key, the list of devices it trusts, the devices it has blocked, and the optional passcode |
+| Identity and trust | The device's key, the list of devices it trusts, the devices it has blocked, and Auto connect with its optional passcode |
 
 ## Each platform
 
@@ -51,7 +51,7 @@ A phone cannot stay connected for ever. So phones are built to catch up when the
 One program, `ClipLink.exe`. Inside it:
 
 - **The sync engine** (`windows/ClipLink/Engine`) does the whole job: discovery, connections, the clipboard watcher, history, trust and pairing. The window and the tray icon only ask it for things and listen for what changes.
-- **The window** has three pages: *Synced* (the history, as a list or a grid, with Copy, Open and Delete), *Devices* (paired and nearby devices, and pairing with this PC's QR code or an address) and *Settings* (device name, passcode, start when you sign in, the File Explorer share menu, clear history and Quit).
+- **The window** has a side bar: *Synced* (the history, with Copy, Open and Delete; files and pictures in a strip at the top, and a preview on the right when the window is wide), *Devices* (paired devices, with the chosen device's details on the right when the window is wide), then one row for each device, which shows *Synced* for that device only. *Settings* sits at the bottom of the side bar (device name, Auto connect, start when you sign in, the File Explorer share menu, clear history and Quit). Pairing has its own page, opened from *Devices*: nearby devices, or this PC's QR code and fingerprint, with buttons to paste pairing info, enter an address and open Auto connect.
 - **The tray icon** opens the window on a left click, and has Open and Quit on a right click. Closing the window hides it. Quit (from the tray or Settings) is what closes the app.
 - **One copy at a time.** If you start ClipLink a second time, the new copy hands its job to the one already running (open the window, share a file, quit) and exits.
 - **If the port is taken**, the engine says so in the window, with a Try again button, instead of closing.

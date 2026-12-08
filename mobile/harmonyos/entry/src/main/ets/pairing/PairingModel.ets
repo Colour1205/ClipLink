@@ -1,18 +1,17 @@
 // What the Pair a device screen shows, worked out from the page's state with
 // nothing from ArkUI: the nearby devices that can be paired, the fingerprint
-// split into blocks, and when the screen goes to two columns.
+// split into blocks, and when the QR card is the compact one.
 import { PeerBeacon } from '../networking/Discovery';
 
-// From this content width the QR card and the ways to pair sit side by side:
-// each column then has the 364 vp the wide QR card needs (its 300 vp plate
-// and 32 vp padding), beside a 24 vp gap and the screen's 16 vp margins.
-export const PAIRING_WIDE_MIN_VP: number = 800;
-// The screen's widest, in either layout.
-export const PAIRING_MAX_WIDTH_VP: number = 1040;
-export const PAIRING_NARROW_MAX_WIDTH_VP: number = 680;
+// From this page width the QR card is the full-size one: it needs 364 vp
+// (its 300 vp plate and 32 vp padding) inside the page's 16 vp margins.
+export const PAIRING_QR_WIDE_MIN_VP: number = 396;
+// The Nearby list's widest, and the QR card's.
+export const PAIRING_MAX_WIDTH_VP: number = 680;
+export const PAIRING_QR_MAX_WIDTH_VP: number = 480;
 
-export function pairingWide(contentWidthVp: number): boolean {
-  return contentWidthVp >= PAIRING_WIDE_MIN_VP;
+export function pairingQrCompact(pageWidthVp: number): boolean {
+  return pageWidthVp < PAIRING_QR_WIDE_MIN_VP;
 }
 
 // A device on the LAN that is neither paired nor blocked.

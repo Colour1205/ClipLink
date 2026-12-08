@@ -18,10 +18,19 @@ export const MAX_REQUEST_KEYS: number = 100;
 // A key longer than this is not one.
 export const MAX_KEY_LENGTH: number = 2048;
 // A v2 head lists at most this many entries (the history cap) ...
-export const MAX_HEAD_KEYS_V2: number = 25;
+export const MAX_HEAD_KEYS_V2: number = 100;
 // ... and this many tombstones, the most recently deleted first.
 export const MAX_HEAD_DELETED: number = 500;
-// A history_request not answered within this long is given up on.
+// The requests after the first (the convenience one, a single key) carry at
+// most this many keys each, so every answer line stays small (pictures travel
+// inline as Base64). A request on the wire may still name MAX_REQUEST_KEYS.
+export const MAX_FOLLOW_UP_KEYS: number = 20;
+// A v1 peer (the whole history in one batch on connect) gets at most this many
+// of the newest entries: it keeps 25 anyway, and its line caps were sized for
+// that.
+export const MAX_V1_BATCH_ITEMS: number = 25;
+// A history_request not answered within this long is given up on (each
+// request on its own: see HistorySync.onBatch).
 export const REQUEST_TIMEOUT_MS: number = 90000;
 // Two syncs that each bring a convenience item (the one that goes on the
 // clipboard) within this long of each other put only one on the clipboard.
@@ -176,6 +185,22 @@ export function splitKeys(keys: string[]): string[][] {
   const pieces: string[][] = [];
   for (let i = 0; i < keys.length; i += MAX_REQUEST_KEYS) {
     pieces.push(keys.slice(i, i + MAX_REQUEST_KEYS));
+  }
+  return pieces;
+}
+
+// The keys of each history_request for the `wanted` keys of one head (newest
+// first), in the order they go out: with `convenience`, the newest alone
+// first; then the rest in pieces of at most MAX_FOLLOW_UP_KEYS, newest first.
+export function requestPieces(wanted: string[], convenience: boolean): string[][] {
+  const pieces: string[][] = [];
+  let from: number = 0;
+  if (convenience && wanted.length > 0) {
+    pieces.push(wanted.slice(0, 1));
+    from = 1;
+  }
+  for (let i = from; i < wanted.length; i += MAX_FOLLOW_UP_KEYS) {
+    pieces.push(wanted.slice(i, i + MAX_FOLLOW_UP_KEYS));
   }
   return pieces;
 }

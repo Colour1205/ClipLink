@@ -103,6 +103,12 @@ export class PassphraseKeyStore {
     return prefs.hasSync(KEY_KEY);
   }
 
+  // The same, synchronous: Auto connect's first-run default reads it before
+  // the first beacon goes out (see DeviceSettings.getAutoConnectSync).
+  hasPassphraseSync(context: common.UIAbilityContext): boolean {
+    return preferences.getPreferencesSync(context, { name: PREFERENCES_NAME }).hasSync(KEY_KEY);
+  }
+
   // stillWanted is asked after the (seconds-long) derivation, right before
   // the key is stored: false drops the result and resolves false. Index.ets
   // uses it so a Clear made while this was deriving isn't undone by it.

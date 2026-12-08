@@ -1,5 +1,5 @@
 // Step 8 of the build order in ../../../../README.md: full sync.
-// Mirrors windows/ClipLink/Engine/Storage/HistoryAccess.cs — same 25-item cap,
+// Mirrors windows/ClipLink/Engine/Storage/HistoryAccess.cs — same 100-item cap,
 // oldest-first eviction, same file-blob cleanup on eviction for file-type
 // entries. The whole history is one JSON array, in a file of its own (see
 // HISTORY_FILE). It used to be a single Preferences value, which is capped
@@ -24,7 +24,7 @@ const HISTORY_KEY = 'entries';
 // then renamed over it, so a crash mid-write leaves the last good copy.
 const HISTORY_FILE = 'cliplink_history.json';
 const TEMP_SUFFIX = '.tmp';
-export const MAX_HISTORY_ITEMS = 25;
+export const MAX_HISTORY_ITEMS = 100;
 
 const textEncoder = util.TextEncoder.create('utf-8');
 
@@ -81,9 +81,10 @@ export class HistoryAccess {
   private chain: Promise<void> = Promise.resolve();
   // The saved history, parsed once (see loadHistory); null until it has
   // been read. The JSON is big - an image item is its PNG in Base64, so 25
-  // items are around 10 MB - and parsing it on every read cost the UI
-  // thread 15 ms a time: a peer's history batch, which adds each of its 25
-  // items in turn, re-parsed it 25 times (0.4 s, measured) the moment the
+  // items are around 10 MB (100, the cap, about 40 MB) - and parsing it on
+  // every read cost the UI thread 15 ms a time: a peer's history batch, which
+  // adds each of its items in turn, re-parsed it each time (25 items: 0.4 s,
+  // measured) the moment the
   // peer connected. When a save fails it is ahead of the file (see
   // saveHistory).
   private cached: ClipboardEntry[] | null = null;

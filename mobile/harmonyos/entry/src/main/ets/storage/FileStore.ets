@@ -6,6 +6,7 @@
 // write/read through this same directory.
 
 import fs from '@ohos.file.fs';
+import statfs from '@ohos.file.statvfs';
 import { common } from '@kit.AbilityKit';
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
 import { FilePayload } from './FilePayload';
@@ -13,6 +14,8 @@ import { FilePayload } from './FilePayload';
 const SUBDIR = 'cliplink_files';
 const TEMP_SUFFIX = '.tmp';
 const HASH_CHUNK_SIZE = 256 * 1024;
+// What one read of a copy out of the store (see saveCopyTo) moves.
+const SAVE_CHUNK_SIZE = 1024 * 1024;
 // Copies of a file under its real name live here, in the app's cache (see namedCopy).
 const NAMED_SUBDIR = 'named';
 // A drag's start callback cannot wait, so a copy made for one is made there and
@@ -64,25 +67,54 @@ export function removeIfThere(path: string): void {
 }
 
 // Lowercase SHA-256 hex of a file, read in chunks - bounded memory whatever
-// the file's size. An empty file's is the known constant, without asking
-// the crypto framework to digest nothing.
+// the file's size. The reads are the async ones, done off the UI thread, and
+// so is the digest: a file of gigabytes no longer holds the UI for seconds of
+// reads. An empty file's is the known constant, without asking the crypto
+// framework to digest nothing.
 export async function sha256File(path: string): Promise<string> {
-  const file = fs.openSync(path, fs.OpenMode.READ_ONLY);
+  const file: fs.File = await fs.open(path, fs.OpenMode.READ_ONLY);
   const md = cryptoFramework.createMd('SHA256');
   let total = 0;
   try {
     const buffer = new ArrayBuffer(HASH_CHUNK_SIZE);
-    let bytesRead = fs.readSync(file.fd, buffer);
+    let bytesRead: number = await fs.read(file.fd, buffer);
     while (bytesRead > 0) {
       total += bytesRead;
-      await md.update({ data: new Uint8Array(buffer.slice(0, bytesRead)) });
-      bytesRead = fs.readSync(file.fd, buffer);
+      // A view: the update is awaited before the next read refills the buffer.
+      await md.update({ data: new Uint8Array(buffer, 0, bytesRead) });
+      bytesRead = await fs.read(file.fd, buffer);
     }
   } finally {
-    fs.closeSync(file);
+    await fs.close(file);
   }
   if (total === 0) return EMPTY_FILE_HASH;
   return hexString((await md.digest()).data);
+}
+
+// Copies the file at `path` to `destUri` (a document picker's, say) with the
+// async reads and writes, off the UI thread, in SAVE_CHUNK_SIZE pieces:
+// bounded memory and no frozen UI whatever its size. Throws if it fails.
+export async function copyFileTo(path: string, destUri: string): Promise<void> {
+  const src: fs.File = await fs.open(path, fs.OpenMode.READ_ONLY);
+  let dest: fs.File | null = null;
+  try {
+    dest = await fs.open(destUri, fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
+    const buffer = new ArrayBuffer(SAVE_CHUNK_SIZE);
+    let bytesRead: number = await fs.read(src.fd, buffer);
+    while (bytesRead > 0) {
+      let written: number = await fs.write(dest.fd, buffer, { length: bytesRead });
+      while (written < bytesRead) {
+        // A short write (rare): the rest of the piece goes on its own.
+        const wrote: number = await fs.write(dest.fd, buffer.slice(written, bytesRead));
+        if (wrote <= 0) throw new Error('could not write the copy');
+        written += wrote;
+      }
+      bytesRead = await fs.read(src.fd, buffer);
+    }
+  } finally {
+    await fs.close(src);
+    if (dest !== null) await fs.close(dest);
+  }
 }
 
 // Bytes as lowercase hex, two digits each: how a digest is compared with a
@@ -201,6 +233,22 @@ export class FileStore {
     } catch (e) {
       // the cache is the system's to clear anyway
     }
+  }
+
+  // The bytes free on the disk the store is on, or -1 when that can't be read
+  // (see IncomingRoom.roomFor).
+  freeBytes(): number {
+    try {
+      return statfs.getFreeSizeSync(this.baseDir);
+    } catch (e) {
+      return -1;
+    }
+  }
+
+  // Copies a stored file out to `destUri` without blocking (see copyFileTo):
+  // Save to Documents.
+  async saveCopyTo(hash: string, destUri: string): Promise<void> {
+    await copyFileTo(this.getPath(hash), destUri);
   }
 
   private pathAsSpelt(hash: string): string {

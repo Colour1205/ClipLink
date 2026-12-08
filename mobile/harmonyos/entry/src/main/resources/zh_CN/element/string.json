@@ -185,14 +185,6 @@
       "value": "文件存储尚未就绪，请重试。"
     },
     {
-      "name": "toast_self_test_passed",
-      "value": "自检通过"
-    },
-    {
-      "name": "toast_self_test_failed",
-      "value": "自检失败：%1$s"
-    },
-    {
       "name": "toast_file_not_downloaded",
       "value": "文件尚未下载完成。"
     },
@@ -365,14 +357,6 @@
       "value": "外观"
     },
     {
-      "name": "me_section_pairing",
-      "value": "配对"
-    },
-    {
-      "name": "me_section_support",
-      "value": "支持"
-    },
-    {
       "name": "me_section_data",
       "value": "数据"
     },
@@ -413,20 +397,8 @@
       "value": "配对设备"
     },
     {
-      "name": "me_passcode_auto_trust",
-      "value": "口令"
-    },
-    {
       "name": "me_tailscale_ip",
       "value": "Tailscale IP"
-    },
-    {
-      "name": "me_diagnostics",
-      "value": "诊断"
-    },
-    {
-      "name": "me_activity_log",
-      "value": "活动日志"
     },
     {
       "name": "me_clear_history",
@@ -485,26 +457,6 @@
       "value": "100.x.x.x"
     },
     {
-      "name": "diag_run_self_test",
-      "value": "运行自检"
-    },
-    {
-      "name": "diag_immersive_material",
-      "value": "沉浸光感"
-    },
-    {
-      "name": "diag_supported",
-      "value": "支持"
-    },
-    {
-      "name": "diag_not_supported",
-      "value": "不支持"
-    },
-    {
-      "name": "log_empty",
-      "value": "暂无日志。"
-    },
-    {
       "name": "pairing_trust",
       "value": "信任"
     },
@@ -519,10 +471,6 @@
     {
       "name": "devices_unblock",
       "value": "取消屏蔽"
-    },
-    {
-      "name": "devices_copy_id",
-      "value": "复制设备 ID"
     },
     {
       "name": "devices_status_blocked",
@@ -595,10 +543,6 @@
     {
       "name": "device_detail_fingerprint",
       "value": "指纹"
-    },
-    {
-      "name": "device_detail_id",
-      "value": "设备 ID"
     },
     {
       "name": "synced_preview_none_title",
@@ -707,6 +651,14 @@
     {
       "name": "pairing_share",
       "value": "分享配对信息"
+    },
+    {
+      "name": "me_auto_connect",
+      "value": "自动连接"
+    },
+    {
+      "name": "pairing_this_device",
+      "value": "本机"
     }
   ]
 }

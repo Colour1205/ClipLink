@@ -1,6 +1,9 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { BatchApplied, HeadApplied, HistorySync, SyncApplied, SyncHost, SyncLink } from '../main/ets/networking/HistorySync';
-import { CONVENIENCE_WINDOW_MS, REQUEST_TIMEOUT_MS, buildKeysPayload, unixMillis } from '../main/ets/networking/SyncProtocol';
+import {
+  CONVENIENCE_WINDOW_MS, MAX_FOLLOW_UP_KEYS, MAX_V1_BATCH_ITEMS, REQUEST_TIMEOUT_MS, buildKeysPayload, unixMillis
+} from '../main/ets/networking/SyncProtocol';
+import { MAX_HISTORY_ITEMS } from '../main/ets/storage/HistoryAccess';
 import { MergeResult, buildHeadPayload, mergeBatch } from '../main/ets/storage/HistoryBatch';
 import { ClipboardEntry } from '../main/ets/crypto/Signing';
 import { ApplyResult } from '../main/ets/clipboard/ClipboardApply';
@@ -24,6 +27,47 @@ function e(signature: string, minute: number): ClipboardEntry {
 function fileEntry(signature: string, minute: number): ClipboardEntry {
   const mm: string = minute < 10 ? `0${minute}` : `${minute}`;
   return { Content: '{}', Type: 'file', DeviceId: 'peer', Timestamp: `2026-01-01T10:${mm}:00.0000000Z`, Signature: signature };
+}
+
+// The local item `i` of a full history: 5 s apart from 10:20:00 on, so a
+// history of MAX_HISTORY_ITEMS (100) ends before 10:29.
+function local(i: number): ClipboardEntry {
+  const seconds: number = i * 5;
+  const mm: number = 20 + Math.floor(seconds / 60);
+  const ss: number = seconds % 60;
+  return {
+    Content: `text l${i}`, Type: 'text', DeviceId: 'peer', Timestamp: `2026-01-01T10:${mm}:${ss < 10 ? '0' : ''}${ss}.0000000Z`,
+    Signature: `l${i}`
+  };
+}
+
+// The peer's item `i` of a long history: 5 s apart from 10:40:00 on (a larger
+// `i` is newer), so up to 100 of them stay within the hour.
+function peerItem(i: number): ClipboardEntry {
+  const seconds: number = i * 5;
+  const mm: number = 40 + Math.floor(seconds / 60);
+  const ss: number = seconds % 60;
+  return {
+    Content: `text p${i}`, Type: 'text', DeviceId: 'peer', Timestamp: `2026-01-01T10:${mm}:${ss < 10 ? '0' : ''}${ss}.0000000Z`,
+    Signature: `p${i}`
+  };
+}
+
+// A v2 head of the peer's items p(count-1) .. p0, newest first.
+function longHeadJson(count: number): string {
+  const keys: string[] = [];
+  const times: number[] = [];
+  for (let i = count - 1; i >= 0; i--) {
+    const item: ClipboardEntry = peerItem(i);
+    keys.push(item.Signature ?? '');
+    times.push(unixMillis(item.Timestamp));
+  }
+  return JSON.stringify({ Keys: keys, Times: times, Deleted: [] });
+}
+
+// The peer's answer to one request: the entries it names.
+function answerTo(request: Sent): string {
+  return JSON.stringify(request.keys().map((key: string) => peerItem(Number(key.substring(1)))));
 }
 
 function t(minute: number): number {
@@ -154,7 +198,7 @@ class Device {
       addBatch: (candidates: ClipboardEntry[], newFront: boolean, frontOk: (entry: ClipboardEntry, localNewest: string | null) => boolean) => {
         this.adds++;
         const result: MergeResult = mergeBatch(this.entries, candidates, sameEntry,
-          (x: ClipboardEntry) => this.tombstones.includes(x.Signature ?? ''), 25, newFront,
+          (x: ClipboardEntry) => this.tombstones.includes(x.Signature ?? ''), MAX_HISTORY_ITEMS, newFront,
           (x: ClipboardEntry) => x.Signature === this.protectedKey, frontOk);
         if (result.front !== null) this.protectedKey = result.front.Signature ?? null;
         return Promise.resolve(result);
@@ -302,6 +346,104 @@ export default function historySyncTest() {
       done();
     });
 
+    it('aV1PeerGetsAtMostTheNewest25', 0, async (done: Function) => {
+      const d: Device = new Device();
+      for (let i = 0; i < 40; i++) d.entries.push(peerItem(i));
+      const port: Port = d.port('l', 1);
+      await d.engine.announce(port.link);
+      expect(port.types()).assertEqual('history_head,history_batch');
+      const sent: ClipboardEntry[] = port.sent[1].entries();
+      expect(sent.length).assertEqual(MAX_V1_BATCH_ITEMS);
+      expect(sigs(sent.slice(0, 2))).assertEqual('p15,p16'); // the newest 25, in the history's order
+      expect(sent[24].Signature).assertEqual('p39');
+      expect(port.sent[0].payload.indexOf('"p14"') === -1).assertTrue(); // the head names only those
+      done();
+    });
+
+    it('missingItemsAreAskedForNewestAloneThenInPiecesOf20', 0, async (done: Function) => {
+      const d: Device = new Device();
+      const port: Port = d.port('l', 2);
+      await d.engine.onHead(port.link, longHeadJson(50));
+      expect(port.types()).assertEqual('history_request,history_request,history_request,history_request');
+      expect(port.sent.map((r: Sent) => r.keys().length).join(',')).assertEqual(`1,${MAX_FOLLOW_UP_KEYS},${MAX_FOLLOW_UP_KEYS},9`);
+      expect(port.sent[0].keys().join(',')).assertEqual('p49');
+      expect(port.sent[1].keys()[0]).assertEqual('p48');
+      expect(port.sent[3].keys()[8]).assertEqual('p0');
+      expect(port.link.queue.length).assertEqual(4);
+      done();
+    });
+
+    it('aFullPeerHistoryIsAskedForInSixRequests', 0, async (done: Function) => {
+      const d: Device = new Device();
+      const port: Port = d.port('l', 2);
+      await d.engine.onHead(port.link, longHeadJson(MAX_HISTORY_ITEMS));
+      expect(port.sent.map((r: Sent) => r.keys().length).join(',')).assertEqual('1,20,20,20,20,19');
+      done();
+    });
+
+    it('everyAnswerToOneHeadJoinsOneSyncThatSettlesWithTheLast', 0, async (done: Function) => {
+      const d: Device = new Device();
+      const port: Port = d.port('l', 2);
+      await d.engine.onHead(port.link, longHeadJson(50));
+      const requests: Sent[] = port.sent.slice();
+      for (const request of requests) await d.engine.onBatch(port.link, answerTo(request));
+      expect(d.syncs.length).assertEqual(4);
+      expect(d.syncs.map((x: SyncApplied) => x.added.length).join(',')).assertEqual('1,20,20,9');
+      expect((d.syncs[0].front as ClipboardEntry).Signature).assertEqual('p49');
+      expect(d.syncs[0].expectedTotal).assertEqual(50);
+      expect(d.syncs.slice(1).every((x: SyncApplied) => x.front === null && !x.quiet)).assertTrue();
+      expect(d.syncs.map((x: SyncApplied) => x.last).join(',')).assertEqual('false,false,false,true');
+      expect(d.syncs.every((x: SyncApplied) => x.from === 'l')).assertTrue();
+      expect(d.clipboard.join(',')).assertEqual('p49'); // one item on the clipboard
+      expect(d.entries.length).assertEqual(50);
+      expect(port.link.waiting).assertFalse();
+      expect(d.settled.length).assertEqual(0); // the last answer added items: it settled with them
+      done();
+    });
+
+    it('aStackSettlesWhenTheLastOfItsRequestsBringsNothing', 0, async (done: Function) => {
+      const d: Device = new Device();
+      const port: Port = d.port('l', 2);
+      await d.engine.onHead(port.link, longHeadJson(30));
+      const requests: Sent[] = port.sent.slice();
+      expect(requests.length).assertEqual(3);
+      await d.engine.onBatch(port.link, answerTo(requests[0]));
+      await d.engine.onBatch(port.link, answerTo(requests[1]));
+      expect(port.link.waiting).assertTrue();
+      await d.engine.onBatch(port.link, '[]'); // the peer no longer has those
+      expect(port.link.waiting).assertFalse();
+      expect(d.settled.join(',')).assertEqual('l');
+      done();
+    });
+
+    it('eachRequestOfASplitSyncHasItsOwnTimeout', 0, async (done: Function) => {
+      const d: Device = new Device();
+      const port: Port = d.port('l', 2);
+      await d.engine.onHead(port.link, longHeadJson(50));
+      const requests: Sent[] = port.sent.slice();
+      d.clock += REQUEST_TIMEOUT_MS - 1000;
+      await d.engine.onBatch(port.link, answerTo(requests[0]));
+      d.clock += REQUEST_TIMEOUT_MS - 1000; // long since they were sent, not since the last answer
+      d.engine.expire(port.link);
+      expect(port.link.queue.length).assertEqual(3);
+      await d.engine.onBatch(port.link, answerTo(requests[1]));
+      d.clock += REQUEST_TIMEOUT_MS + 1; // nothing for longer than the timeout
+      d.engine.expire(port.link);
+      // Only the request that timed out is given up; the next gets its own 90 s.
+      expect(port.link.queue.length).assertEqual(1);
+      expect(port.link.expired.length).assertEqual(1);
+      expect(d.settled.length).assertEqual(0);
+      d.clock += REQUEST_TIMEOUT_MS - 1000;
+      d.engine.expire(port.link);
+      expect(port.link.queue.length).assertEqual(1);
+      d.clock += 1001;
+      d.engine.expire(port.link);
+      expect(port.link.queue.length).assertEqual(0);
+      expect(port.link.expired.length).assertEqual(2);
+      expect(d.settled.join(',')).assertEqual('l');
+      done();
+    });
+
     it('headRequestAndDeleteAreEnvelopesWithAJsonStringPayload', 0, async (done: Function) => {
       const d: Device = new Device();
       d.entries = [e('k1', 1)];
@@ -376,12 +518,12 @@ export default function historySyncTest() {
       done();
     });
 
-    it('aPeerWithMoreThan25ItemsOnlyHasTheNewestWantedWhenTheHistoryIsFull', 0, async (done: Function) => {
+    it('aPeerWithMoreThanTheCapOnlyHasTheNewestWantedWhenTheHistoryIsFull', 0, async (done: Function) => {
       const d: Device = new Device();
-      for (let i = 0; i < 25; i++) d.entries.push(e(`l${i}`, 20 + i)); // minutes 20 to 44
+      for (let i = 0; i < MAX_HISTORY_ITEMS; i++) d.entries.push(local(i)); // 10:20:00 to 10:28:15
       const port: Port = d.port('l', 2);
       // 'new' is newer than all; 'old' is older than all and would not stay; 'mid' would.
-      await d.engine.onHead(port.link, headJson(['new', 'mid', 'old'], [50, 30, 5]));
+      await d.engine.onHead(port.link, headJson(['new', 'mid', 'old'], [50, 25, 5]));
       expect(port.sent[0].keys().join(',')).assertEqual('new');
       expect(port.sent[1].keys().join(',')).assertEqual('mid');
       expect(port.sent.length).assertEqual(2);
@@ -390,7 +532,7 @@ export default function historySyncTest() {
 
     it('aMissingItemOlderThanAFullHistoryIsNotAskedFor', 0, async (done: Function) => {
       const d: Device = new Device();
-      for (let i = 0; i < 25; i++) d.entries.push(e(`l${i}`, 20 + i));
+      for (let i = 0; i < MAX_HISTORY_ITEMS; i++) d.entries.push(local(i));
       const port: Port = d.port('l', 2);
       await d.engine.onHead(port.link, headJson(['old'], [5]));
       expect(port.sent.length).assertEqual(0);
@@ -492,11 +634,11 @@ export default function historySyncTest() {
 
     it('aFreshConvenienceItemIsKeptWhenTheHistoryIsFullAndTheOldestOtherGoes', 0, async (done: Function) => {
       const d: Device = new Device();
-      for (let i = 0; i < 25; i++) d.entries.push(e(`l${i}`, 20 + i));
+      for (let i = 0; i < MAX_HISTORY_ITEMS; i++) d.entries.push(local(i));
       const port: Port = d.port('l', 2);
       await d.engine.onHead(port.link, headJson(['new'], [50]));
       await d.engine.onBatch(port.link, JSON.stringify([e('new', 50)]));
-      expect(d.entries.length).assertEqual(25);
+      expect(d.entries.length).assertEqual(MAX_HISTORY_ITEMS);
       expect(d.keys().indexOf('new') !== -1).assertTrue();
       expect(d.keys().indexOf('l0,') === -1).assertTrue(); // the oldest went
       expect(d.clipboard.join(',')).assertEqual('new');
@@ -606,6 +748,9 @@ export default function historySyncTest() {
       d.engine.expire(one.link);
       expect(one.link.queue.length).assertEqual(2); // exactly 90 s is not over yet
       d.clock += 1;
+      d.engine.expire(one.link);
+      expect(one.link.queue.length).assertEqual(1); // the next request gets its own 90 s
+      d.clock += REQUEST_TIMEOUT_MS + 1;
       d.engine.expire(one.link);
       expect(one.link.queue.length).assertEqual(0);
       expect(d.settled.length).assertEqual(0); // no stack was waiting
@@ -751,6 +896,8 @@ export default function historySyncTest() {
       await d.engine.onHead(port.link, headJson(['c', 'b', 'a'], [3, 2, 1]));
       d.clock += REQUEST_TIMEOUT_MS + 1;
       d.engine.expire(port.link);
+      d.clock += REQUEST_TIMEOUT_MS + 1;
+      d.engine.expire(port.link);
       expect(port.link.queue.length).assertEqual(0);
       await d.engine.onBatch(port.link, JSON.stringify([e('c', 3)])); // the convenience answer, late
       await d.engine.onBatch(port.link, JSON.stringify([e('b', 2), e('a', 1)]));
@@ -839,6 +986,8 @@ export default function historySyncTest() {
       await d.engine.onHead(port.link, headJson(['c', 'b'], [3, 2]));
       d.clock += REQUEST_TIMEOUT_MS + 1;
       d.engine.expire(port.link);
+      d.clock += REQUEST_TIMEOUT_MS + 1;
+      d.engine.expire(port.link);
       expect(port.link.expired.length).assertEqual(2);
       d.engine.close(port.link);
       expect(port.link.expired.length).assertEqual(0);
@@ -911,14 +1060,14 @@ export default function historySyncTest() {
 
     it('aSecondOlderItemIsNotSparedByTheTrim', 0, async (done: Function) => {
       const d: Device = new Device();
-      for (let i = 0; i < 24; i++) d.entries.push(e(`l${i}`, 20 + i));
+      for (let i = 0; i < MAX_HISTORY_ITEMS - 1; i++) d.entries.push(local(i));
       const one: Port = d.port('one', 2);
       const two: Port = d.port('two', 2);
       await d.engine.onHead(one.link, headJson(['x'], [50]));
       await d.engine.onHead(two.link, headJson(['y'], [4]));
-      await d.engine.onBatch(one.link, JSON.stringify([e('x', 50)])); // 25 items, x spared
-      await d.engine.onBatch(two.link, JSON.stringify([e('y', 4)])); // 26: y is the oldest and not spared
-      expect(d.entries.length).assertEqual(25);
+      await d.engine.onBatch(one.link, JSON.stringify([e('x', 50)])); // a full history, x spared
+      await d.engine.onBatch(two.link, JSON.stringify([e('y', 4)])); // one over: y is the oldest and not spared
+      expect(d.entries.length).assertEqual(MAX_HISTORY_ITEMS);
       expect(d.keys().indexOf('x') !== -1).assertTrue();
       expect(d.keys().indexOf('y') === -1).assertTrue();
       expect(d.keys().indexOf('l0') !== -1).assertTrue(); // the oldest other item stays

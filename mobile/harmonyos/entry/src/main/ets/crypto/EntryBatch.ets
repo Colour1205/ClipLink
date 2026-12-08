@@ -15,7 +15,7 @@ export interface EntryBatch {
 }
 
 export const MIN_BATCH_COUNT: number = 2;
-export const MAX_BATCH_COUNT: number = 50;
+export const MAX_BATCH_COUNT: number = 100;
 export const MAX_BATCH_ID_LENGTH: number = 64;
 const BATCH_ID_BYTES: number = 16;
 
@@ -38,14 +38,14 @@ export function validEntryBatch(raw: Object | undefined | null): EntryBatch | nu
 // go out. Only the last `kept` are tagged, all with the same Id: a receiver
 // keeps only its newest history items (MAX_HISTORY_ITEMS), and a member it has
 // trimmed can't go on its clipboard, so a Count above that could never be met.
-// Nulls for the rest, and for all of them when count is above MAX_BATCH_COUNT
-// or fewer than MIN_BATCH_COUNT would be tagged. Same rule as Windows'
-// BatchTag.For.
+// Never more than MAX_BATCH_COUNT are tagged: a larger group tags its last
+// MAX_BATCH_COUNT. Nulls for the rest, and for all of them when fewer than
+// MIN_BATCH_COUNT would be tagged. Same rule as Windows' BatchTag.For.
 export function batchTags(count: number, id: string, kept: number = MAX_BATCH_COUNT): (EntryBatch | null)[] {
   const tags: (EntryBatch | null)[] = [];
   for (let i = 0; i < count; i++) tags.push(null);
-  const tagged: number = Math.min(count, kept);
-  if (count > MAX_BATCH_COUNT || tagged < MIN_BATCH_COUNT) return tags;
+  const tagged: number = Math.min(count, kept, MAX_BATCH_COUNT);
+  if (tagged < MIN_BATCH_COUNT) return tags;
   for (let index = 0; index < tagged; index++) tags[count - tagged + index] = { Id: id, Index: index, Count: tagged };
   return tags;
 }

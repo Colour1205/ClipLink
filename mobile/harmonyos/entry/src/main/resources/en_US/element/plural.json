@@ -66,19 +66,6 @@
       ]
     },
     {
-      "name": "share_too_large",
-      "value": [
-        {
-          "quantity": "one",
-          "value": "%d file over 1 GB skipped."
-        },
-        {
-          "quantity": "other",
-          "value": "%d files over 1 GB skipped."
-        }
-      ]
-    },
-    {
       "name": "share_folders_skipped",
       "value": [
         {

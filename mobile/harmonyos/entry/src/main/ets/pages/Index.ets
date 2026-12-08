@@ -40,7 +40,8 @@ import { ClipboardWatcher } from '../clipboard/ClipboardWatcher';
 import { DeviceIdentity } from '../identity/DeviceIdentity';
 import { TrustStore, TrustedDevice } from '../identity/TrustStore';
 import { BlockStore, BlockedDevice } from '../identity/BlockStore';
-import { PassphraseKeyStore } from '../identity/PassphraseKeyStore';
+import { AutoConnectKeyStore } from '../identity/AutoConnectKeyStore';
+import { autoConnectActive, autoConnectStep } from '../identity/AutoConnect';
 import { DeviceSettings } from '../identity/DeviceSettings';
 import { deviceFingerprint, effectiveDeviceName, getLocalDeviceName, normalizeDeviceName, shortDeviceId } from '../identity/DeviceName';
 import { FileStore } from '../storage/FileStore';
@@ -89,10 +90,12 @@ import { FilesSplit, FilesSplitMemo, stripGroupIds, flowSectionPlan, stripTileRa
 import { FlowSectionsKeeper } from '../ui/FlowSections';
 import { FilesSection, StripFileFace, StripSourceLabel } from '../ui/FilesStrip';
 import { fileGlyphFor } from '../ui/FileGlyph';
-import { NearbyPeer, NearbyPeersMemo, PAIRING_MAX_WIDTH_VP, PAIRING_NARROW_MAX_WIDTH_VP, pairingWide } from '../pairing/PairingModel';
+import { NearbyPeer, NearbyPeersMemo, PAIRING_MAX_WIDTH_VP, PAIRING_QR_MAX_WIDTH_VP, pairingQrCompact } from '../pairing/PairingModel';
 import { PairingQrCard } from '../ui/pairing/PairingQrCard';
-import { NearbyCard } from '../ui/pairing/NearbyCard';
-import { PairTiles } from '../ui/pairing/PairTiles';
+import { NearbyList } from '../ui/pairing/NearbyList';
+import { PAIRING_ACTIONS_HEIGHT, PairingActions } from '../ui/pairing/PairingActions';
+import { PAIRING_NEARBY, PAIRING_SWITCH_SLOT_HEIGHT, PairingSwitchParams, makePairingSwitchSlot } from '../ui/pairing/PairingSwitch';
+import { AutoConnectPage } from '../ui/AutoConnectPage';
 import socket from '@ohos.net.socket';
 
 const base64Helper = new util.Base64Helper();
@@ -580,7 +583,7 @@ function previewFor(entry: ClipboardEntry): string {
 // and to how many devices, then anything that was skipped and why. Built
 // from whole-sentence resources (and plural ones for the counts), so a
 // translation can word and order each part its own way.
-function shareOutcomeMessage(context: common.Context, files: number, texts: number, tooLarge: number, folders: number,
+function shareOutcomeMessage(context: common.Context, files: number, texts: number, folders: number,
   unreadable: number, own: number, connected: number): string {
   const parts: string[] = [];
   if (files + texts > 0) {
@@ -593,7 +596,6 @@ function shareOutcomeMessage(context: common.Context, files: number, texts: numb
       ? resText(context, $r('app.string.share_shared'), what, resCount(context, $r('app.plural.devices_count'), connected))
       : resText(context, $r('app.string.share_added'), what));
   }
-  if (tooLarge > 0) parts.push(resCount(context, $r('app.plural.share_too_large'), tooLarge));
   if (folders > 0) parts.push(resCount(context, $r('app.plural.share_folders_skipped'), folders));
   if (unreadable > 0) parts.push(resCount(context, $r('app.plural.share_unreadable'), unreadable));
   if (own > 0) {
@@ -752,6 +754,9 @@ class RectVp {
   }
 }
 
+// The Me tab's screens (its stack's routes).
+type MeScreen = 'main' | 'autoconnect' | 'network' | 'devicename';
+
 @Entry
 @Component
 struct Index {
@@ -759,7 +764,6 @@ struct Index {
   @State @Watch('refreshDeviceChoices') receivedBeacons: PeerBeacon[] = [];
   @State @Watch('refreshDeviceChoices') trustedDevices: TrustedDevice[] = [];
   @State pendingChange: boolean = false;
-  @State syncLog: string[] = [];
   @State @Watch('refreshDeviceChoices') syncedItems: SyncedItem[] = [];
   // The device Synced is narrowed to (a device chip, or a sidebar row on a
   // wide window); ALL_DEVICES for every device. A device that is no longer a
@@ -887,6 +891,10 @@ struct Index {
   @State currentTabIndex: number = 0;
   @State myPairingPayload: string = '';
   @State hasPassphrase: boolean = false;
+  // Auto connect (identity/AutoConnect.ets): the stored switch, and whether
+  // it was just flipped on without a passcode and is asking for one.
+  @State autoConnectOn: boolean = false;
+  @State autoConnectAsking: boolean = false;
   @State passphraseInput: string = '';
   // Manually-entered tailnet address for this device - see DeviceSettings.ets
   // for why this can't be auto-detected on HarmonyOS the way Windows does.
@@ -935,7 +943,6 @@ struct Index {
   @State localAddresses: string[] = [];
   @State passcodeChanging: boolean = false;
   @State settingPassphrase: boolean = false;
-  @State scanStatus: string = '';
   // Which synced item (by id) is open in the full-screen detail view - a tap
   // (not long-press) sets this, and the tapped card zooms into the detail
   // view (see openItemDetail/zoomFrame below).
@@ -981,10 +988,9 @@ struct Index {
   @State imageOffsetY: number = 0;
   private imageOffsetBaseX: number = 0;
   private imageOffsetBaseY: number = 0;
-  // Which Me screen is showing - a real separate screen per section
-  // (pairing/QR, passcode, diagnostics, activity log) rather than one
-  // combined page, per request.
-  @State meScreen: 'main' | 'pairing' | 'passcode' | 'network' | 'devicename' | 'diagnostics' | 'log' = 'main';
+  // Which Me screen is showing - a real separate screen per section rather
+  // than one combined page, per request.
+  @State meScreen: MeScreen = 'main';
   // A connection that completed the full authenticated handshake but whose
   // peer wasn't already trusted - only resolved by the user tapping
   // Accept/Reject on the prompt this drives (see
@@ -1024,7 +1030,8 @@ struct Index {
   private discoveryRetryTimerId: number = -1;
   private tcpServer: TcpServer = new TcpServer();
   private trustStore: TrustStore = new TrustStore();
-  private passphraseKeyStore: PassphraseKeyStore = new PassphraseKeyStore();
+  // Gated by Auto connect: off, every proof and check sees no passcode.
+  private passphraseKeyStore: AutoConnectKeyStore = new AutoConnectKeyStore();
   private deviceSettings: DeviceSettings = new DeviceSettings();
   private mainWindow: window.Window | null = null;
   private onAvoidAreaChange = (data: window.AvoidAreaOptions): void => {
@@ -1035,6 +1042,7 @@ struct Index {
   private onWindowSizeChange = (size: window.Size): void => {
     this.windowHeightVp = px2vp(size.height);
     this.windowWidthVp = px2vp(size.width);
+    this.followPairingLayout();
   };
   private syncManager: SyncManager | null = null;
   private fileStore: FileStore | null = null;
@@ -1104,12 +1112,13 @@ struct Index {
   private detailScroller: Scroller = new Scroller();
   private devicesScroller: Scroller = new Scroller();
   private meMainScroller: Scroller = new Scroller();
-  private pairingScroller: Scroller = new Scroller();
-  private passcodeScroller: Scroller = new Scroller();
+  private nearbyScroller: Scroller = new Scroller();
+  private pairingQrScroller: Scroller = new Scroller();
+  // Auto connect's page opened from Me, and the one opened from pairing.
+  private autoConnectMeScroller: Scroller = new Scroller();
+  private autoConnectPairScroller: Scroller = new Scroller();
   private networkScroller: Scroller = new Scroller();
   private deviceNameScroller: Scroller = new Scroller();
-  private diagnosticsScroller: Scroller = new Scroller();
-  private logScroller: Scroller = new Scroller();
   // Deterministic for a given (key, deviceId) pair - computed once whenever
   // the passphrase changes (or at startup, if one was already set) and
   // reused on every beacon tick, rather than re-deriving it every 2 seconds.
@@ -1128,6 +1137,8 @@ struct Index {
     // For the components that draw glass themselves (chips, sidebar rows).
     AppStorage.setOrCreate<boolean>(MATERIAL_KEY, this.immersiveSupported);
     this.deviceFilter.attach(this.getUIContext(), (id: string) => { this.selectDeviceFilter(id); });
+    this.pairingSwitch.onPick = (index: number) => { this.pickPairingView(index); };
+    this.pairingSlot = makePairingSwitchSlot(this.getUIContext(), this.pairingSwitch);
     try {
       const ctx = getContext(this) as common.UIAbilityContext;
       this.accentTheme = this.deviceSettings.getAccentThemeSync(ctx);
@@ -1137,6 +1148,8 @@ struct Index {
       this.watcher.restoreSeen(this.deviceSettings.getLastSeenClipCountSync(ctx));
       this.watcher.restoreLastWrite(parseLastWrite(this.deviceSettings.getLastWriteSync(ctx)));
       this.deviceNameOverride = this.deviceSettings.getDeviceNameSync(ctx);
+      this.autoConnectOn = this.deviceSettings.getAutoConnectSync(ctx, this.passphraseKeyStore.hasPassphraseSync(ctx));
+      this.passphraseKeyStore.enabled = this.autoConnectOn;
     } catch (e) {
       // unreadable prefs - keep the defaults
     }
@@ -1651,6 +1664,7 @@ struct Index {
   aboutToDisappear(): void {
     this.stopTransferTicker();
     this.deviceFilter.dispose();
+    this.pairingSlot?.dispose();
     try {
       accessibility.offAnimationReduceStateChange(this.onAnimationReduce);
     } catch (e) {
@@ -1687,92 +1701,127 @@ struct Index {
     return false;
   }
 
-  // Every navigation into/out of the Me tab's sub-screens goes through
-  // this - not just a plain field assignment - because opening 'pairing'
-  // also ends any quiet time (see RequestQuiet).
-  // Also drives the real push/pop on meNavStack, since immersive material
-  // requires the back button to live in an actual NavDestination title bar
-  // (see mePageMap) rather than plain content - this single call site is
-  // what keeps meScreen and the nav stack in sync regardless of
-  // whether a sub-screen is entered via settingsRow's onTap or left via its
-  // own title bar back button / a system back gesture (onBackPressed).
-  // Set when pairing was opened from the Devices tab's + button rather
-  // than from Me, so backing out of pairing returns to where it started
-  // instead of stranding the user on a Me screen they never opened.
-  @State pairingReturnTab: number = -1;
-
-  // The passcode screen was opened from Pair a device and sits over it in the
-  // Me stack (see setMeScreen).
-  private passcodeOverPairing: boolean = false;
-
-  private openPairingFromDevices(): void {
-    this.pairingReturnTab = this.currentTabIndex;
-    this.currentTabIndex = 2;
-    this.setMeScreen('pairing');
-  }
-
-  // animated only matters when going back to 'main': false when Me is not on
-  // screen (see returnTabToMain).
-  private setMeScreen(screen: 'main' | 'pairing' | 'passcode' | 'network' | 'devicename' | 'diagnostics' | 'log', animated: boolean = true): void {
-    const previous = this.meScreen;
+  // Every navigation into/out of the Me tab's sub-screens goes through this,
+  // not a plain field assignment: it also drives the real push/pop on
+  // meNavStack, since immersive material requires the back button to live in
+  // an actual NavDestination title bar (see mePageMap). This single call site
+  // keeps meScreen and the nav stack in sync whether a sub-screen is entered
+  // via settingsRow's onTap or left via its title bar back button or a system
+  // back gesture (onBackPressed). animated only matters when going back to
+  // 'main': false when Me is not on screen (see returnTabToMain).
+  private setMeScreen(screen: MeScreen, animated: boolean = true): void {
+    const previous: MeScreen = this.meScreen;
     this.meScreen = screen;
-    // The user is here to pair: no device stays held back.
-    if (screen === 'pairing') this.requestQuiet.clear();
-    if (screen !== 'passcode') this.passcodeChanging = false;
+    if (previous === 'autoconnect' && screen !== 'autoconnect') this.endPasscodeEdit();
     if (screen === 'main' && previous !== 'main') {
-      if (this.passcodeOverPairing) this.meNavStack.clear(animated); else this.meNavStack.pop(animated);
-      this.passcodeOverPairing = false;
-      if (this.pairingReturnTab >= 0) {
-        this.currentTabIndex = this.pairingReturnTab;
-        this.pairingReturnTab = -1;
-      }
+      this.meNavStack.pop(animated);
     } else if (screen !== 'main' && previous === 'main') {
       this.meNavStack.pushPath({ name: screen }, true);
-    } else if (previous === 'pairing' && screen === 'passcode') {
-      // The Pair a device screen's Passcode row: over it, so back returns there.
-      this.passcodeOverPairing = true;
-      this.meNavStack.pushPath({ name: screen }, true);
-    } else if (previous === 'passcode' && screen === 'pairing' && this.passcodeOverPairing) {
-      this.passcodeOverPairing = false;
-      this.meNavStack.pop(true);
     } else if (screen !== 'main' && screen !== previous) {
-      // Sub-screen to sub-screen: only happens via the Devices tab's "+"
-      // while Me was left on another sub-screen (e.g. Tailscale IP). Without
-      // this, meScreen said 'pairing' while the stack still showed the old
-      // screen.
       this.meNavStack.replacePath({ name: screen }, false);
     }
   }
 
+  // ---- Pair a device: pushed on the Devices tab's own stack ----
+
+  // Pair a device is open (on whichever Devices stack holds it). The + button
+  // hides while it is.
+  @State pairingOpen: boolean = false;
+  // Which view the pairing page shows (ui/pairing/PairingSwitch.ets).
+  @State pairingView: number = PAIRING_NEARBY;
+  // What the switch in the pairing title bar follows; see TitleBarSlot for why
+  // the slot is a plain field.
+  private pairingSwitch: PairingSwitchParams = new PairingSwitchParams();
+  private pairingSlot: TitleBarSlot<PairingSwitchParams> | null = null;
+  // The layout pairing was pushed in: one column on devicesNavStack, the split
+  // on devicesSplitStack (its right pane).
+  private pairingInSplit: boolean = false;
+
+  private pairingStack(): NavPathStack {
+    return this.pairingInSplit ? this.devicesSplitStack : this.devicesNavStack;
+  }
+
+  // From the Devices + button, a pairing link or anything else that wants to
+  // pair: shows the Devices tab with Pair a device on top.
+  private openPairing(): void {
+    // The user is here to pair: no device stays held back.
+    this.requestQuiet.clear();
+    if (this.currentTabIndex !== DEVICES_TAB) this.currentTabIndex = DEVICES_TAB;
+    if (this.pairingOpen) return;
+    if (this.deviceDetailShown()) this.dropDeviceDetail();
+    this.pairingInSplit = this.isSplitLayout();
+    this.pairingOpen = true;
+    this.pairingStack().pushPath({ name: 'pairing' }, true);
+  }
+
+  // Back to the device list, popping Auto connect too if it sits over pairing.
+  private closePairing(animated: boolean = true): void {
+    if (!this.pairingOpen) return;
+    this.pairingOpen = false;
+    this.endPasscodeEdit();
+    const stack: NavPathStack = this.pairingStack();
+    const at: number = stack.getAllPathName().indexOf('pairing');
+    if (at > 0) stack.popToIndex(at - 1, animated);
+  }
+
+  // The pairing page's Auto connect button: the same page as Me's row, over
+  // pairing, so back returns there.
+  private openAutoConnectFromPairing(): void {
+    if (!this.pairingOpen) return;
+    this.pairingStack().pushPath({ name: 'autoconnect' }, true);
+  }
+
+  private closeAutoConnectOverPairing(): void {
+    this.endPasscodeEdit();
+    const stack: NavPathStack = this.pairingStack();
+    const names: string[] = stack.getAllPathName();
+    if (names.length > 0 && names[names.length - 1] === 'autoconnect') stack.pop(true);
+  }
+
+  // The window crossed the split width with pairing open: move it to the
+  // stack the new layout shows, without animation.
+  private followPairingLayout(): void {
+    if (!this.pairingOpen || this.pairingInSplit === this.isSplitLayout()) return;
+    const old: NavPathStack = this.pairingStack();
+    const names: string[] = old.getAllPathName();
+    const at: number = names.indexOf('pairing');
+    if (at > 0) old.popToIndex(at - 1, false);
+    this.pairingInSplit = this.isSplitLayout();
+    for (const name of names.slice(Math.max(at, 0))) {
+      this.pairingStack().pushPath({ name: name }, false);
+    }
+  }
+
+  private pickPairingView(index: number): void {
+    this.pairingSwitch.index = index;
+    this.pairingView = index;
+  }
+
   // The tab shown before the last switch. Not currentTabIndex: when the switch
-  // is made in code (openPairingFromDevices, the pairing return) that already
-  // holds the new tab by the time Tabs reports the change.
+  // is made in code (openPairing) that already holds the new tab by the time
+  // Tabs reports the change.
   private lastShownTab: number = 0;
 
   // Each tab keeps its own navigation stack, so a tab left on a sub-screen (an
-  // item preview, a device's detail, a Me screen) came back showing that
-  // sub-screen instead of the tab the user tapped. Two callers: the tab that
-  // was just left, once it is off screen (nobody is watching, so no animation),
-  // and the tab that is being tapped while it is already showing (on screen, so
-  // the same animated pop the back button makes). Either way it goes back to
-  // its main screen.
+  // item preview, a device's detail or pairing, a Me screen) came back showing
+  // that sub-screen instead of the tab the user tapped. Two callers: the tab
+  // that was just left, once it is off screen (nobody is watching, so no
+  // animation), and the tab that is being tapped while it is already showing
+  // (on screen, so the same animated pop the back button makes). Either way it
+  // goes back to its main screen.
   private returnTabToMain(tab: number, onScreen: boolean = false): void {
-    if (tab === 0) {
+    if (tab === SYNCED_TAB) {
       if (this.syncedNavStack.size() > 1) {
         if (onScreen) this.closeItemDetail(); else this.dropItemDetail();
       }
-    } else if (tab === 1) {
-      if (this.devicesNavStack.size() > 1) {
+    } else if (tab === DEVICES_TAB) {
+      if (this.pairingOpen) {
+        this.closePairing(onScreen);
+      } else if (this.deviceDetailShown()) {
         if (onScreen) this.closeDeviceDetail(); else this.dropDeviceDetail();
       }
     } else if (this.meScreen !== 'main') {
-      // Left by the tab bar, so no jump back to the tab pairing was opened from.
-      // That tab was left on purpose for pairing and kept as it was (see
-      // onChange); it goes back to its main screen now, like any tab left.
-      const origin: number = this.pairingReturnTab;
-      this.pairingReturnTab = -1;
       this.setMeScreen('main', onScreen);
-      if (origin >= 0 && origin !== 2) this.returnTabToMain(origin);
     }
   }
 
@@ -2539,17 +2588,6 @@ struct Index {
     this.log(`unblocked ${shortDeviceId(deviceId)}`);
   }
 
-  // Copies another device's id, from its card menu or detail screen.
-  async copyPeerDeviceId(deviceId: string): Promise<void> {
-    try {
-      const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, deviceId);
-      await pasteboard.getSystemPasteboard().setData(data);
-      this.noteOwnClipboardWrite([textPrint(deviceId)]);
-    } catch (e) {
-      promptAction.showToast({ message: $r('app.string.toast_copy_failed') });
-    }
-  }
-
   // Recomputes the QR/manual pairing payload - called whenever ownDeviceId,
   // tailscaleIp or the device name changes, since the QR code needs to
   // reflect whichever is current rather than whatever was true when the
@@ -2728,7 +2766,12 @@ struct Index {
       await this.passphraseKeyStore.clearPassphrase(context);
       this.passcodeChanging = false;
       this.passphraseInput = '';
-      await this.refreshPassphraseState();
+      // On with no passcode means nothing: the switch goes off with it.
+      if (this.autoConnectOn) {
+        await this.applyAutoConnect(false);
+      } else {
+        await this.refreshPassphraseState();
+      }
     } catch (e) {
       const be = e as BusinessError;
       promptAction.showToast({ message: this.str($r('app.string.toast_passcode_clear_failed'), `${be.message ?? e}`), duration: 3000 });
@@ -2905,13 +2948,57 @@ struct Index {
       if (!stored) return; // cleared while deriving - the Clear stands
       this.passphraseInput = '';
       this.passcodeChanging = false;
-      await this.refreshPassphraseState();
+      // The passcode Auto connect asked for: now it can go on.
+      if (this.autoConnectAsking) {
+        this.autoConnectAsking = false;
+        await this.applyAutoConnect(true);
+      } else {
+        await this.refreshPassphraseState();
+      }
     } catch (e) {
       const be = e as BusinessError;
       promptAction.showToast({ message: this.str($r('app.string.toast_passcode_set_failed'), `${be.message ?? e}`), duration: 3000 });
     } finally {
       this.settingPassphrase = false;
     }
+  }
+
+  // Auto connect's switch flipped (see identity/AutoConnect.ets).
+  private onAutoConnectToggle(turnOn: boolean): void {
+    switch (autoConnectStep(turnOn, this.hasPassphrase)) {
+      case 'enable':
+        void this.applyAutoConnect(true);
+        break;
+      case 'ask-passcode':
+        this.passphraseInput = '';
+        this.autoConnectAsking = true;
+        break;
+      default:
+        this.endPasscodeEdit();
+        void this.applyAutoConnect(false);
+        break;
+    }
+  }
+
+  // Stores the switch and makes the proofs follow it: off, beacons and
+  // handshakes carry no proof and no beacon is auto-trusted.
+  private async applyAutoConnect(on: boolean): Promise<void> {
+    this.autoConnectOn = on;
+    this.passphraseKeyStore.enabled = on;
+    try {
+      await this.deviceSettings.setAutoConnect(getContext(this) as common.UIAbilityContext, on);
+    } catch (e) {
+      netLog(`auto connect: could not store ${on}: ${JSON.stringify(e)}`);
+    }
+    await this.refreshPassphraseState();
+  }
+
+  // Leaves a passcode being typed: a new one (Change) or the first one the
+  // switch asked for (which leaves the switch off).
+  private endPasscodeEdit(): void {
+    this.passcodeChanging = false;
+    this.autoConnectAsking = false;
+    this.passphraseInput = '';
   }
 
   // Mirrors Program.cs's auto-trust block in discovery.PeerDiscovered: if
@@ -2921,6 +3008,7 @@ struct Index {
   // for the same reason Windows does: UDP broadcasts loop back to the
   // sender on localhost.
   private async maybeAutoTrustViaPassphrase(beacon: PeerBeacon): Promise<void> {
+    if (!this.autoConnectOn) return; // Auto connect off: as if no passcode were set
     if (beacon.deviceId === this.ownDeviceId) return;
     if (this.isBlockedNow(beacon.deviceId)) return; // a blocked device is never auto-trusted
     if (beacon.proof === null) return;
@@ -3009,6 +3097,12 @@ struct Index {
     }
   }
 
+  // How a scan or a pairing link went (it used to be a line under the old
+  // tiles): a toast, as for Enter address.
+  private pairingToast(message: string): void {
+    promptAction.showToast({ message: message, duration: 3500 });
+  }
+
   async scanToPair(): Promise<void> {
     const context = getContext(this) as common.UIAbilityContext;
     try {
@@ -3020,7 +3114,7 @@ struct Index {
         // user canceled the scan - routine, not an error
         return;
       }
-      this.scanStatus = this.str($r('app.string.scan_failed'), `${be.message}`);
+      this.pairingToast(this.str($r('app.string.scan_failed'), `${be.message}`));
     }
   }
 
@@ -3039,7 +3133,7 @@ struct Index {
     const scannedKey: string = pairingInfo !== null && typeof pairingInfo.PublicKey === 'string' ? pairingInfo.PublicKey : '';
     const publicKey = scannedKey.length > 0 ? scannedKey : text;
     if (publicKey.length === 0) {
-      this.scanStatus = this.str($r('app.string.scan_empty'));
+      this.pairingToast(this.str($r('app.string.scan_empty')));
       return;
     }
     const address: string | undefined = pairingInfo !== null && typeof pairingInfo.Address === 'string' ? pairingInfo.Address : undefined;
@@ -3047,13 +3141,13 @@ struct Index {
     const sentName: string | undefined = pairingInfo !== null ? pairingInfo.Name : undefined;
     const scannedName: string | null = typeof sentName === 'string' ? normalizeDeviceName(sentName) : null;
     if (address === undefined) {
-      this.scanStatus = this.str($r('app.string.scan_no_address'), this.peerLabel(publicKey, scannedName));
+      this.pairingToast(this.str($r('app.string.scan_no_address'), this.peerLabel(publicKey, scannedName)));
       return;
     }
     const candidates = this.addressCandidatesFor(publicKey, address);
-    this.scanStatus = this.str($r('app.string.scan_connecting'), candidates[0]);
+    this.pairingToast(this.str($r('app.string.scan_connecting'), candidates[0]));
     const dial = await this.connectToFirstReachable(candidates, TCP_PORT);
-    this.scanStatus = this.pairingOutcomeMessage(dial);
+    this.pairingToast(this.pairingOutcomeMessage(dial));
   }
 
   // A scanner read another device's pairing QR code and opened ClipLink with
@@ -3065,13 +3159,11 @@ struct Index {
     if (this.ownDeviceId.length === 0) return;
     const link: string | null = takePendingPairingLink();
     if (link === null) return;
-    if (this.meScreen !== 'pairing') {
-      this.openPairingFromDevices();
-    }
+    this.openPairing();
     try {
       await this.pairFromScanned(link);
     } catch (e) {
-      this.scanStatus = this.str($r('app.string.scan_failed'), `${(e as BusinessError).message}`);
+      this.pairingToast(this.str($r('app.string.scan_failed'), `${(e as BusinessError).message}`));
     }
   }
 
@@ -3188,7 +3280,7 @@ struct Index {
     let uris: string[] = [];
     try {
       const options: picker.DocumentSelectOptions = new picker.DocumentSelectOptions();
-      options.maxSelectNumber = 50; // as for a share (module.json5)
+      options.maxSelectNumber = 100; // as for a share (module.json5), the history cap
       uris = await new picker.DocumentViewPicker(context).select(options);
     } catch (e) {
       this.log(`file picker: ${JSON.stringify(e)}`);
@@ -3359,7 +3451,6 @@ struct Index {
     const sent: Set<string> = new Set<string>();
     let files = 0;
     let texts = 0;
-    let tooLarge = 0;
     let folders = 0;
     let unreadable = 0;
     let own = 0;
@@ -3389,8 +3480,6 @@ struct Index {
             if (print !== null) sent.add(print);
           }
           files++;
-        } else if (shared.reason === 'too-large') {
-          tooLarge++;
         } else if (shared.reason === 'folder') {
           folders++;
         } else if (shared.reason === 'own') {
@@ -3420,35 +3509,20 @@ struct Index {
         unreadable++;
       }
     }
-    netLog(`share: files=${files} texts=${texts} tooLarge=${tooLarge} folders=${folders} unreadable=${unreadable} own=${own}`);
+    netLog(`share: files=${files} texts=${texts} folders=${folders} unreadable=${unreadable} own=${own}`);
     const count = this.syncManager?.connectionCount ?? 0;
     // The new cards are on screen (the Synced tab is shown, below), and the Devices
     // tab already says nobody is connected, so a plain success - connected or not -
     // needs no toast: only something skipped, or nothing shared, does.
-    if (files + texts === 0 || tooLarge + folders + unreadable + own > 0) {
+    if (files + texts === 0 || folders + unreadable + own > 0) {
       promptAction.showToast({
-        message: shareOutcomeMessage(getContext(this), files, texts, tooLarge, folders, unreadable, own, count),
+        message: shareOutcomeMessage(getContext(this), files, texts, folders, unreadable, own, count),
         duration: 3000,
       });
     }
     // Show where it went, unless that would pull the user out of pairing.
-    if (files + texts > 0 && this.meScreen !== 'pairing') {
+    if (files + texts > 0 && !this.pairingOpen) {
       this.currentTabIndex = 0;
-    }
-  }
-
-  async runSelfTest() {
-    try {
-      const identity = new DeviceIdentity();
-      await identity.getPublicKeyBase64();
-      const testBytes = new Uint8Array([1, 2, 3]);
-      await identity.sign(testBytes);
-      const context = getContext(this) as common.UIAbilityContext;
-      await this.trustStore.isTrusted(context, 'self-test-probe');
-      promptAction.showToast({ message: $r('app.string.toast_self_test_passed') });
-    } catch (e) {
-      const be = e as BusinessError;
-      promptAction.showToast({ message: this.str($r('app.string.toast_self_test_failed'), `${be.message ?? e}`) });
     }
   }
 
@@ -3745,19 +3819,7 @@ struct Index {
       const uris: Array<string> = await documentPicker.save({ newFileNames: [safeFileName(payload.FileName, 'file')] });
       if (uris.length === 0) return; // user canceled the picker
 
-      const srcFile = fs.openSync(fileStore.getPath(payload.FileHash), fs.OpenMode.READ_ONLY);
-      const destFile = fs.openSync(uris[0], fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
-      try {
-        const buffer = new ArrayBuffer(256 * 1024);
-        let bytesRead = fs.readSync(srcFile.fd, buffer);
-        while (bytesRead > 0) {
-          fs.writeSync(destFile.fd, buffer.slice(0, bytesRead) as ArrayBuffer);
-          bytesRead = fs.readSync(srcFile.fd, buffer);
-        }
-      } finally {
-        fs.closeSync(srcFile);
-        fs.closeSync(destFile);
-      }
+      await fileStore.saveCopyTo(payload.FileHash, uris[0]);
       // No toast: the file went through the system's picker.
     } catch (e) {
       promptAction.showToast({ message: $r('app.string.toast_save_file_failed') });
@@ -4571,7 +4633,7 @@ struct Index {
   }
 
   private abandonDeviceClose(): void {
-    this.abandonClose(this.deviceZoom, 'device', () => { if (this.devicesNavStack.size() > 1) this.devicesNavStack.pop(false); });
+    this.abandonClose(this.deviceZoom, 'device', () => { this.popDeviceDetail(); });
   }
 
   // Puts a zoom back at rest, with its pictures let go.
@@ -4605,20 +4667,11 @@ struct Index {
   // for why: that used to only "live update" incidentally, as a side
   // effect of being called inside the same @Builder that also reads
   // connectedCount.
-  // Every activity-log line goes through here so each one carries a
-  // wall-clock time to the second. The log was previously bare strings
-  // with no time at all, which made it useless for working out the order
-  // or spacing of events.
+  // Connection, trust and pairing events, for `hdc shell hilog` (there is no
+  // in-app activity log any more). Straight to hilog: this must never call
+  // this.log(), which would recurse forever.
   private log(message: string): void {
-    const d = new Date();
-    const hh = d.getHours().toString().padStart(2, '0');
-    const mm = d.getMinutes().toString().padStart(2, '0');
-    const ss = d.getSeconds().toString().padStart(2, '0');
-    // Writes syncLog DIRECTLY. This must never call this.log() - doing so
-    // recurses forever and every caller dies of a stack overflow, which is
-    // precisely what silently killed connection registration and the paste
-    // button when the timestamp rewrite accidentally replaced this line.
-    this.syncLog = [`${hh}:${mm}:${ss}  ${message}`, ...this.syncLog].slice(0, 30);
+    netLog(message);
   }
 
   // Opens the website in the browser. A failure (no browser) is only logged:
@@ -4768,7 +4821,7 @@ struct Index {
   }
 
   // The three dots on a card and on its detail screen: block it (or unblock
-  // it), and copy its id.
+  // it).
   private deviceMenuItems(deviceId: string): MenuElement[] {
     const blocked: boolean = this.liveRow(deviceId).blocked;
     const items: MenuElement[] = [];
@@ -4783,11 +4836,6 @@ struct Index {
           this.confirmBlockDevice(deviceId);
         }
       },
-    });
-    items.push({
-      value: $r('app.string.devices_copy_id'),
-      icon: $r('app.media.ic_menu_copy'),
-      action: () => { tapHaptic(); void this.copyPeerDeviceId(deviceId); },
     });
     return items;
   }
@@ -4810,8 +4858,12 @@ struct Index {
     // Set BEFORE the push: the destination's builder reads it the moment it mounts.
     this.openDeviceId = deviceId;
     // In the split the detail is already on screen: selecting is enough.
-    if (this.isSplitLayout()) return;
-    if (this.devicesNavStack.size() > 1) this.devicesNavStack.pop(false);
+    if (this.isSplitLayout()) {
+      // A device picked beside Pair a device: its detail takes the pane back.
+      this.closePairing();
+      return;
+    }
+    this.popDeviceDetail();
     // The same zoom as a Synced card's, with the device list behind blurred
     // and dimmed like the Synced list (see openItemDetail).
     this.prepareZoom(this.deviceZoom, 'device', this.deviceCardDomId(deviceId), DEVICES_PANE_DOM_ID,
@@ -4821,7 +4873,7 @@ struct Index {
   }
 
   closeDeviceDetail(): void {
-    if (this.devicesNavStack.size() <= 1) {
+    if (!this.deviceDetailShown()) {
       this.dropDeviceDetail();
       return;
     }
@@ -4829,11 +4881,22 @@ struct Index {
     this.closeZoom(this.deviceZoom, 'device', this.deviceCardDomId(this.openDeviceId), DEVICES_PANE_DOM_ID,
       this.devicesPaneWidthVp, this.devicesPaneHeightVp, null,
       (shown: number) => { this.deviceBackdrop = shown; },
-      () => { if (this.devicesNavStack.size() > 1) this.devicesNavStack.pop(false); });
+      () => { this.popDeviceDetail(); });
+  }
+
+  // Whether the one-column Devices stack has a device's detail on top (it can
+  // hold Pair a device instead).
+  private deviceDetailShown(): boolean {
+    const names: string[] = this.devicesNavStack.getAllPathName();
+    return names.length > 0 && names[names.length - 1] === 'deviceDetail';
+  }
+
+  private popDeviceDetail(): void {
+    if (this.deviceDetailShown()) this.devicesNavStack.pop(false);
   }
 
   private dropDeviceDetail(): void {
-    if (this.devicesNavStack.size() > 1) this.devicesNavStack.pop(false);
+    this.popDeviceDetail();
     this.deviceBackdrop = 0;
     this.endZoom(this.deviceZoom, 'device');
   }
@@ -4991,8 +5054,6 @@ struct Index {
   // is showing goes back to its main screen, as on the tab bar.
   private selectSidebarTab(index: number): void {
     if (index === SYNCED_TAB) this.selectDeviceFilter(ALL_DEVICES);
-    // Over Pair a device the sidebar shows the tab it came from; Me itself means Me, not a way back.
-    if (index === ME_TAB) this.pairingReturnTab = -1;
     if (index === this.lastShownTab) {
       this.returnTabToMain(index, true);
     } else {
@@ -5003,6 +5064,7 @@ struct Index {
   // ComponentContent slots do not follow a light/dark switch by themselves.
   onColorModeChanged(): void {
     this.deviceFilter.updateConfiguration();
+    this.pairingSlot?.updateConfiguration();
   }
 
   // ---- stacks: the items one history batch brought, as one card ----
@@ -5346,7 +5408,7 @@ struct Index {
   }
 
   // The list used to be filled only by live callbacks, so it came up empty
-  // after every restart even though up to 25 entries were saved (Android
+  // after every restart even though up to MAX_HISTORY_ITEMS (100) entries were saved (Android
   // rebuilds its list from history the same way). Needs ownDeviceId, to tell
   // this device's own entries from peers'.
   private async loadHistoryIntoList(): Promise<void> {
@@ -6674,6 +6736,12 @@ struct Index {
     return chips === null ? options : withBottomSlot(options, chips.bottom);
   }
 
+  // Pair a device's title, with the Nearby | This device switch under it.
+  private pairingTitleBar(): HdsNavigationTitleBarOptions {
+    const options: HdsNavigationTitleBarOptions = this.hdsTitleBar($r('app.string.me_qr_scan'), false, []);
+    return this.pairingSlot === null ? options : withBottomSlot(options, this.pairingSlot.bottom);
+  }
+
   // Synced's title: the device it is narrowed to, else Synced.
   private syncedTitle(): ResourceStr {
     const filterId: string = this.activeDeviceFilter();
@@ -7475,7 +7543,6 @@ struct Index {
           // From the id, so it is the same on every device that shows it: a
           // name is whatever the device calls itself, a fingerprint cannot be copied.
           this.deviceFact($r('app.string.device_detail_fingerprint'), deviceFingerprint(deviceId), deviceId)
-          this.deviceFact($r('app.string.device_detail_id'), deviceId, deviceId)
         }
         .width('100%')
         .alignItems(HorizontalAlign.Start)
@@ -7509,12 +7576,6 @@ struct Index {
             .backgroundColor($r('sys.color.comp_background_tertiary'))
             .onClick(() => { tapHaptic(); this.confirmBlockDevice(deviceId); })
           }
-          Button() {
-            iconLabel({ icon: $r('sys.symbol.rectangle_on_rectangle'), label: $r('app.string.devices_copy_id'), color: $r('sys.color.font_secondary') })
-          }
-          .height(40)
-          .backgroundColor($r('sys.color.comp_background_tertiary'))
-          .onClick(() => { tapHaptic(); void this.copyPeerDeviceId(deviceId); })
         }
         .width('100%')
       }
@@ -7550,7 +7611,7 @@ struct Index {
   }
 
   // "Get ClipLink on your other devices": the website's address, a tap opens
-  // it in the browser. On the Devices tab and the pairing screen, where it
+  // it in the browser. On the Devices tab, where it
   // comes up that the other device does not have ClipLink yet.
   @Builder
   websiteLinkCard() {
@@ -7669,7 +7730,7 @@ struct Index {
       .height(56)
       .backgroundColor(this.accent())
       .accessibilityText($r('app.string.devices_add'))
-      .onClick(() => { tapHaptic(); setTimeout(() => { this.openPairingFromDevices(); }, 50); })
+      .onClick(() => { tapHaptic(); setTimeout(() => { this.openPairing(); }, 50); })
     }
     .width('100%')
     .height('100%')
@@ -7719,7 +7780,40 @@ struct Index {
       // 'itemDetail' destination).
       .mode(NavDestinationMode.DIALOG)
       .backgroundColor(Color.Transparent)
+    } else if (name === 'pairing') {
+      this.pairingDestination()
+    } else if (name === 'autoconnect') {
+      this.autoConnectOverPairingDestination()
     }
+  }
+
+  // Pair a device, pushed on whichever Devices stack the layout shows (see
+  // openPairing). Its own back button and the system back both close it.
+  @Builder
+  pairingDestination() {
+    HdsNavDestination() {
+      this.pairingScreenContent()
+    }
+    .titleBar(this.pairingTitleBar())
+    .titleMode(HdsNavDestinationTitleMode.MINI)
+    .bindToScrollable([this.nearbyScroller, this.pairingQrScroller])
+    .hideBackButton(false)
+    .onBackPressed(() => { this.closePairing(); return true; })
+    .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
+  }
+
+  // Auto connect opened from the pairing page's button, over it.
+  @Builder
+  autoConnectOverPairingDestination() {
+    HdsNavDestination() {
+      this.autoConnectContent(this.autoConnectPairScroller)
+    }
+    .titleBar(this.hdsTitleBar($r('app.string.me_auto_connect'), false, []))
+    .titleMode(HdsNavDestinationTitleMode.MINI)
+    .bindToScrollable([this.autoConnectPairScroller])
+    .hideBackButton(false)
+    .onBackPressed(() => { this.closeAutoConnectOverPairing(); return true; })
+    .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
   }
 
   @Builder
@@ -7764,6 +7858,10 @@ struct Index {
       .bindToScrollable([this.deviceDetailScroller])
       .hideBackButton(true)
       .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
+    } else if (name === 'pairing') {
+      this.pairingDestination()
+    } else if (name === 'autoconnect') {
+      this.autoConnectOverPairingDestination()
     }
   }
 
@@ -8038,29 +8136,18 @@ struct Index {
       .bindToScrollable([this.meMainScroller])
       .hideBackButton(true)
       .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
-    } else if (name === 'pairing') {
+    } else if (name === 'autoconnect') {
       // Sub-screens use the HDS bar's own back button. Its tap and the
       // system back gesture both land in onBackPressed, which routes
-      // through setMeScreen so meScreen stays in step with the stack (a
-      // default pop would leave it on 'pairing').
+      // through setMeScreen so meScreen stays in step with the stack.
       HdsNavDestination() {
-        this.pairingScreenContent()
+        this.autoConnectContent(this.autoConnectMeScroller)
       }
-      .titleBar(this.hdsTitleBar($r('app.string.me_qr_scan'), false, []))
+      .titleBar(this.hdsTitleBar($r('app.string.me_auto_connect'), false, []))
       .titleMode(HdsNavDestinationTitleMode.MINI)
-      .bindToScrollable([this.pairingScroller])
+      .bindToScrollable([this.autoConnectMeScroller])
       .hideBackButton(false)
       .onBackPressed(() => { this.setMeScreen('main'); return true; })
-      .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
-    } else if (name === 'passcode') {
-      HdsNavDestination() {
-        this.passcodeScreenContent()
-      }
-      .titleBar(this.hdsTitleBar($r('app.string.me_passcode_auto_trust'), false, []))
-      .titleMode(HdsNavDestinationTitleMode.MINI)
-      .bindToScrollable([this.passcodeScroller])
-      .hideBackButton(false)
-      .onBackPressed(() => { this.setMeScreen(this.passcodeOverPairing ? 'pairing' : 'main'); return true; })
       .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
     } else if (name === 'network') {
       HdsNavDestination() {
@@ -8082,33 +8169,12 @@ struct Index {
       .hideBackButton(false)
       .onBackPressed(() => { this.setMeScreen('main'); return true; })
       .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
-    } else if (name === 'diagnostics') {
-      HdsNavDestination() {
-        this.diagnosticsScreenContent()
-      }
-      .titleBar(this.hdsTitleBar($r('app.string.me_diagnostics'), false, []))
-      .titleMode(HdsNavDestinationTitleMode.MINI)
-      .bindToScrollable([this.diagnosticsScroller])
-      .hideBackButton(false)
-      .onBackPressed(() => { this.setMeScreen('main'); return true; })
-      .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
-    } else if (name === 'log') {
-      HdsNavDestination() {
-        this.activityLogScreenContent()
-      }
-      .titleBar(this.hdsTitleBar($r('app.string.me_activity_log'), false, []))
-      .titleMode(HdsNavDestinationTitleMode.MINI)
-      .bindToScrollable([this.logScroller])
-      .hideBackButton(false)
-      .onBackPressed(() => { this.setMeScreen('main'); return true; })
-      .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
     }
   }
 
-  // Primary "Me" screen: identity + a real settings list, one row per
-  // section (pairing/QR, passcode, diagnostics, activity log), each
-  // navigating to its OWN separate screen - not one page with everything
-  // clumped together.
+  // Primary "Me" screen: identity + a real settings list, rows navigating
+  // to their OWN separate screens - not one page with everything clumped
+  // together. Pairing lives on the Devices tab (its + button).
   @Builder
   meMainContent() {
     if (this.meColumns() > 1) {
@@ -8129,9 +8195,7 @@ struct Index {
           this.meSectionDevice()
           this.meSectionSync()
           this.meSectionAppearance()
-          this.meSectionPairing()
           this.meSectionNetwork()
-          this.meSectionSupport()
           this.meSectionData()
         }
         .width('100%')
@@ -8269,49 +8333,14 @@ struct Index {
   // One section of the Me page (its header and its card), shared by the
   // one-column and the multi-column layouts.
   @Builder
-  meSectionPairing() {
-    Column({ space: 8 }) {
-      this.sectionHeader($r('app.string.me_section_pairing'))
-      Column() {
-        this.settingsRow({ title: $r('app.string.me_qr_scan'), value: '', navigates: true, icon: $r('app.media.ic_settings_qr'), onTap: () => { this.setMeScreen('pairing'); } })
-        Divider().color($r('sys.color.comp_divider'))
-        this.settingsRow({ title: $r('app.string.me_passcode_auto_trust'), value: this.hasPassphrase ? $r('app.string.common_on') : $r('app.string.common_off'), navigates: true, icon: $r('app.media.ic_settings_passcode'), onTap: () => { this.setMeScreen('passcode'); } })
-      }
-      .width('100%')
-      .borderRadius(SETTINGS_CARD_RADIUS_VP)
-      .backgroundColor(this.cardFill())
-    }
-    .width('100%')
-    .alignItems(HorizontalAlign.Start)
-  }
-
-  // One section of the Me page (its header and its card), shared by the
-  // one-column and the multi-column layouts.
-  @Builder
   meSectionNetwork() {
     Column({ space: 8 }) {
       this.sectionHeader($r('app.string.me_section_network'))
       Column() {
-        this.settingsRow({ title: $r('app.string.me_tailscale_ip'), value: this.tailscaleIp.length > 0 ? this.tailscaleIp : $r('app.string.me_not_set'), navigates: true, icon: $r('app.media.ic_settings_network'), onTap: () => { this.setMeScreen('network'); } })
-      }
-      .width('100%')
-      .borderRadius(SETTINGS_CARD_RADIUS_VP)
-      .backgroundColor(this.cardFill())
-    }
-    .width('100%')
-    .alignItems(HorizontalAlign.Start)
-  }
-
-  // One section of the Me page (its header and its card), shared by the
-  // one-column and the multi-column layouts.
-  @Builder
-  meSectionSupport() {
-    Column({ space: 8 }) {
-      this.sectionHeader($r('app.string.me_section_support'))
-      Column() {
-        this.settingsRow({ title: $r('app.string.me_diagnostics'), value: '', navigates: true, icon: $r('app.media.ic_settings_diagnostics'), onTap: () => { this.setMeScreen('diagnostics'); } })
+        // The passcode's auto-trust, with its switch (identity/AutoConnect.ets).
+        this.settingsRow({ title: $r('app.string.me_auto_connect'), value: autoConnectActive(this.autoConnectOn, this.hasPassphrase) ? $r('app.string.common_on') : $r('app.string.common_off'), navigates: true, icon: $r('app.media.ic_settings_passcode'), onTap: () => { this.setMeScreen('autoconnect'); } })
         Divider().color($r('sys.color.comp_divider'))
-        this.settingsRow({ title: $r('app.string.me_activity_log'), value: `${this.syncLog.length}`, navigates: true, icon: $r('app.media.ic_settings_log'), onTap: () => { this.setMeScreen('log'); } })
+        this.settingsRow({ title: $r('app.string.me_tailscale_ip'), value: this.tailscaleIp.length > 0 ? this.tailscaleIp : $r('app.string.me_not_set'), navigates: true, icon: $r('app.media.ic_settings_network'), onTap: () => { this.setMeScreen('network'); } })
       }
       .width('100%')
       .borderRadius(SETTINGS_CARD_RADIUS_VP)
@@ -8357,9 +8386,7 @@ struct Index {
       FlowItem() { this.meSectionDevice() }.width('100%')
       FlowItem() { this.meSectionSync() }.width('100%')
       FlowItem() { this.meSectionAppearance() }.width('100%')
-      FlowItem() { this.meSectionPairing() }.width('100%')
       FlowItem() { this.meSectionNetwork() }.width('100%')
-      FlowItem() { this.meSectionSupport() }.width('100%')
       FlowItem() { this.meSectionData() }.width('100%')
     }
     .width(LayoutPolicy.matchParent)
@@ -8381,188 +8408,127 @@ struct Index {
     .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
   }
 
-  // Pair a device: this device's QR card, then the ways to pair from here
-  // (Nearby, Scan QR code, Enter address) and the passcode. Side by side on a
-  // wide window, stacked on a narrow one. The parts are in ui/pairing; this
-  // only hands them the page's state and actions.
+  // Pair a device: the view the title bar's switch names (the nearby devices,
+  // or this device's QR card) with the other ways to pair floating at the
+  // bottom centre. The parts are in ui/pairing; this only hands them the
+  // page's state and actions.
   @Builder
   pairingScreenContent() {
-    Scroll(this.pairingScroller) {
+    Stack({ alignContent: Alignment.Bottom }) {
+      if (this.pairingView === PAIRING_NEARBY) {
+        NearbyList({
+          peers: this.nearbyPeers(),
+          accent: this.accent(),
+          surface: this.cardFill(),
+          tint: this.accentTint(),
+          topClearance: this.pairingTopClearance(),
+          bottomClearance: this.pairingBottomClearance(),
+          maxContentWidth: PAIRING_MAX_WIDTH_VP,
+          scroller: this.nearbyScroller,
+          onPair: (deviceId: string) => { tapHaptic(); this.pairWithNearby(deviceId); },
+        })
+      } else {
+        this.pairingQrView()
+      }
+      PairingActions({
+        accent: this.accent(),
+        address: this.pairByAddressInput,
+        busy: this.pairingInProgress,
+        haptic: () => { tapHaptic(); },
+        onScan: () => { void this.scanToPair(); },
+        onAddressChange: (value: string) => { this.pairByAddressInput = value; },
+        onConnect: (): Promise<void> => this.pairByAddress(),
+        onAutoConnect: () => { this.openAutoConnectFromPairing(); },
+      })
+        .margin({ bottom: this.bottomInsetVp + this.tabPillClearance() })
+    }
+    .width('100%')
+    .height('100%')
+    .transition(TransitionEffect.OPACITY.combine(TransitionEffect.move(TransitionEdge.END)))
+    .backgroundColor($r('sys.color.background_secondary'))
+    .linearGradient(this.bottomGlow())
+    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+    .onAreaChange((oldValue: Area, newValue: Area) => {
+      const width: number = Math.round(Number(newValue.width));
+      if (width !== this.pairingWidthVp) this.pairingWidthVp = width;
+    })
+  }
+
+  // The pairing page's width: the whole content, or the split's right pane.
+  @State pairingWidthVp: number = 0;
+
+  // Under the floating title bar and its switch.
+  private pairingTopClearance(): number {
+    return this.topInsetVp + this.TITLE_BAR_HEIGHT + PAIRING_SWITCH_SLOT_HEIGHT + 8;
+  }
+
+  // Over the floating buttons, which sit over the tab pill.
+  private pairingBottomClearance(): number {
+    return this.bottomInsetVp + this.tabPillClearance() + PAIRING_ACTIONS_HEIGHT + 16;
+  }
+
+  // This device: its QR card, centred. The QR is a link to the website's /pair
+  // page with the pairing info in it: the system scanner opens ClipLink, or
+  // the website when it is not installed (see networking/PairingLink.ets).
+  // Copy still copies the bare info, which is what another device types into
+  // its own address field.
+  @Builder
+  pairingQrView() {
+    Scroll(this.pairingQrScroller) {
       Column() {
-        if (pairingWide(this.contentWidthVp())) {
-          Row({ space: 24 }) {
-            Column() {
-              this.pairingQrCard(false)
-            }
-            .layoutWeight(1)
-            Column({ space: 20 }) {
-              this.pairingWays(false)
-            }
-            .layoutWeight(1)
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Top)
-        } else {
-          Column({ space: 12 }) {
-            this.pairingQrCard(true)
-            this.pairingWays(true)
-          }
-          .width('100%')
-        }
+        PairingQrCard({
+          deviceName: this.ownDeviceName() ?? $r('app.string.synced_this_device'),
+          link: this.myPairingPayload.length > 0 ? wrapPairingLink(this.myPairingPayload) : '',
+          fingerprint: this.ownDeviceId.length > 0 ? deviceFingerprint(this.ownDeviceId) : '',
+          compact: pairingQrCompact(this.pairingWidthVp),
+          accent: this.accent(),
+          tint: this.accentTint(),
+          surface: this.cardFill(),
+          onCopy: () => { tapHaptic(); void this.copyPairingPayload(); },
+          onShare: () => { tapHaptic(); void this.sharePairingLink(); },
+        })
       }
       .width('100%')
-      // topInsetVp + a fixed offset here: the HDS title bar floats over
-      // this content rather than reserving space for it, so this
-      // padding is what keeps the initial view starting below the bar
-      // instead of hidden under it - scrolling still passes content
-      // behind it afterward, which is the point of STACK over STANDARD.
-      .padding({ left: 16, right: 16, top: this.topInsetVp + this.TITLE_BAR_HEIGHT + 8, bottom: this.bottomInsetVp + this.tabPillClearance() + this.ME_END_GAP })
-      .constraintSize({ maxWidth: pairingWide(this.contentWidthVp()) ? PAIRING_MAX_WIDTH_VP : PAIRING_NARROW_MAX_WIDTH_VP })
+      .padding({ left: 16, right: 16, top: this.pairingTopClearance(), bottom: this.pairingBottomClearance() })
+      .constraintSize({ maxWidth: PAIRING_QR_MAX_WIDTH_VP })
     }
     .width('100%')
     .height('100%')
     .align(Alignment.Top)
     .edgeEffect(EdgeEffect.Spring)
-    .transition(TransitionEffect.OPACITY.combine(TransitionEffect.move(TransitionEdge.END)))
-    .backgroundColor($r('sys.color.background_secondary'))
-    .linearGradient(this.bottomGlow())
-    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
   }
 
-  // The QR is a link to the website's /pair page with the pairing info in it:
-  // the system scanner opens ClipLink, or the website when it is not installed
-  // (see networking/PairingLink.ets). Copy still copies the bare info, which
-  // is what another device types into its own address field.
+  // Auto connect: the passcode's auto-trust with its switch. The page is
+  // ui/AutoConnectPage.ets; this hands it the state. One builder for Me's
+  // page and the one over pairing, each with its own scroller.
   @Builder
-  pairingQrCard(compact: boolean) {
-    PairingQrCard({
-      deviceName: this.ownDeviceName() ?? $r('app.string.synced_this_device'),
-      link: this.myPairingPayload.length > 0 ? wrapPairingLink(this.myPairingPayload) : '',
-      fingerprint: this.ownDeviceId.length > 0 ? deviceFingerprint(this.ownDeviceId) : '',
-      compact: compact,
+  autoConnectContent(scroller: Scroller) {
+    AutoConnectPage({
+      switchOn: this.autoConnectOn || this.autoConnectAsking,
+      hasPasscode: this.hasPassphrase,
+      editing: this.passcodeChanging || this.autoConnectAsking,
+      setting: this.settingPassphrase,
+      input: this.passphraseInput,
       accent: this.accent(),
       tint: this.accentTint(),
       surface: this.cardFill(),
-      onCopy: () => { tapHaptic(); void this.copyPairingPayload(); },
-      onShare: () => { tapHaptic(); void this.sharePairingLink(); },
-    })
-  }
-
-  // Enter address covers Windows, which has no camera to scan the QR with,
-  // and any cross-network (Tailscale) case. Every way here only FINDS the
-  // peer; accept/reject still decides whether it is trusted.
-  @Builder
-  pairingWays(compact: boolean) {
-    NearbyCard({
-      peers: this.nearbyPeers(),
-      compact: compact,
-      accent: this.accent(),
-      surface: this.cardFill(),
-      onPair: (deviceId: string) => { tapHaptic(); this.pairWithNearby(deviceId); },
-    })
-    PairTiles({
-      compact: compact,
-      accent: this.accent(),
-      surface: this.cardFill(),
-      address: this.pairByAddressInput,
-      busy: this.pairingInProgress,
-      status: this.scanStatus,
+      topClearance: this.topInsetVp + this.TITLE_BAR_HEIGHT + 8,
+      bottomClearance: this.bottomInsetVp + this.tabPillClearance() + this.ME_END_GAP,
+      scroller: scroller,
       haptic: () => { tapHaptic(); },
-      onScan: () => { void this.scanToPair(); },
-      onAddressChange: (value: string) => { this.pairByAddressInput = value; },
-      onConnect: () => { void this.pairByAddress(); },
+      onToggle: (isOn: boolean) => { this.onAutoConnectToggle(isOn); },
+      onInput: (value: string) => { this.passphraseInput = value; },
+      onSet: () => { void this.setPassphrase(); },
+      onCancel: () => { this.endPasscodeEdit(); },
+      onChangePasscode: () => { this.passphraseInput = ''; this.passcodeChanging = true; },
+      onClearPasscode: () => { this.confirmClearPassphrase(); },
     })
-    Column() {
-      this.settingsRow({ title: $r('app.string.me_passcode_auto_trust'), value: this.hasPassphrase ? $r('app.string.common_on') : $r('app.string.common_off'), navigates: true, icon: $r('app.media.ic_settings_passcode'), onTap: () => { this.setMeScreen('passcode'); } })
-    }
-    .width('100%')
-    .borderRadius(compact ? 22 : 24)
-    .backgroundColor(this.cardFill())
-    this.websiteLinkCard()
-  }
-
-  // Passcode auto-trust: mirrors Windows's PasscodeForm/PassphraseAuth -
-  // any device that later enters the same passcode auto-trusts this one
-  // over the LAN beacon, no QR needed. Back header moved to
-  // subScreenDestination's .title() - see pairingScreenContent's comment.
-  @Builder
-  passcodeScreenContent() {
-    Scroll(this.passcodeScroller) {
-      Column({ space: 16 }) {
-        Column({ space: 10 }) {
-          if (this.hasPassphrase && !this.passcodeChanging) {
-            Text($r('app.string.passcode_is_set')).fontSize(15).fontColor($r('sys.color.confirm'))
-            // Change and Clear, as on Android. Clearing only stops this
-            // device proving the passcode to new devices - ones it already
-            // auto-trusted stay trusted. Both wait for a Set still deriving
-            // (leaving this screen mid-Set shows them again) - see
-            // passphraseClearGen.
-            Row({ space: 10 }) {
-              Button() {
-                iconLabel({ icon: $r('sys.symbol.square_and_pencil'), label: $r('app.string.passcode_change'), color: this.accent() })
-              }
-              .height(40)
-              .backgroundColor(this.accentTint())
-              .systemMaterial(this.buttonMaterial())
-              .enabled(!this.settingPassphrase)
-              .onClick(() => { tapHaptic(); this.passphraseInput = ''; this.passcodeChanging = true; })
-              Button() {
-                iconLabel({ icon: $r('sys.symbol.trash'), label: $r('app.string.passcode_clear'), color: $r('sys.color.warning') })
-              }
-              .height(40)
-              .backgroundColor($r('sys.color.comp_background_tertiary'))
-              .enabled(!this.settingPassphrase)
-              .onClick(() => { tapHaptic(); this.confirmClearPassphrase(); })
-            }
-          } else {
-            TextInput({ placeholder: this.hasPassphrase ? $r('app.string.passcode_placeholder_new') : $r('app.string.passcode_placeholder'), text: this.passphraseInput })
-              .type(InputType.Password)
-              .fontSize(15)
-              .enabled(!this.settingPassphrase)
-              .onChange((value: string) => { this.passphraseInput = value; })
-            Row({ space: 10 }) {
-              Button() {
-                iconLabel({
-                  icon: $r('sys.symbol.checkmark'),
-                  label: this.settingPassphrase ? $r('app.string.passcode_setting') : $r('app.string.passcode_set'),
-                  color: $r('sys.color.font_on_primary'),
-                })
-              }
-              .height(40)
-              .backgroundColor(this.accent())
-              .enabled(!this.settingPassphrase)
-              .onClick(() => { tapHaptic(); void this.setPassphrase(); })
-              if (this.passcodeChanging) {
-                Button() {
-                  iconLabel({ icon: $r('sys.symbol.xmark'), label: $r('app.string.common_cancel'), color: $r('sys.color.font_secondary') })
-                }
-                .height(40)
-                .backgroundColor($r('sys.color.comp_background_tertiary'))
-                .enabled(!this.settingPassphrase)
-                .onClick(() => { tapHaptic(); this.passphraseInput = ''; this.passcodeChanging = false; })
-              }
-            }
-          }
-        }
-        .width('100%')
-        .padding(16)
-        .borderRadius(SETTINGS_CARD_RADIUS_VP)
-        .backgroundColor(this.cardFill())
-        .alignItems(HorizontalAlign.Start)
-      }
       .width('100%')
-      // No topInsetVp compensation - see pairingScreenContent's comment.
-      .padding({ left: 16, right: 16, top: this.topInsetVp + this.TITLE_BAR_HEIGHT + 8, bottom: this.bottomInsetVp + this.tabPillClearance() + this.ME_END_GAP })
-      .constraintSize({ maxWidth: SUB_SCREEN_MAX_WIDTH_VP })
-      .alignItems(HorizontalAlign.Start)
-    }
-    .width('100%')
-    .height('100%')
-    .align(Alignment.Top)
-    .edgeEffect(EdgeEffect.Spring)    .transition(TransitionEffect.OPACITY.combine(TransitionEffect.move(TransitionEdge.END)))
-    .backgroundColor($r('sys.color.background_secondary'))
-    .linearGradient(this.bottomGlow())
-    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+      .height('100%')
+      .transition(TransitionEffect.OPACITY.combine(TransitionEffect.move(TransitionEdge.END)))
+      .backgroundColor($r('sys.color.background_secondary'))
+      .linearGradient(this.bottomGlow())
+      .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
   }
 
   // HarmonyOS has no sandboxed way to ask the Tailscale app for this
@@ -8664,74 +8630,6 @@ struct Index {
     .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
   }
 
-  // Back header moved to subScreenDestination's .title() - see
-  // pairingScreenContent's comment.
-  @Builder
-  diagnosticsScreenContent() {
-    Scroll(this.diagnosticsScroller) {
-      Column({ space: 16 }) {
-        Column() {
-          this.settingsRow({ title: $r('app.string.diag_run_self_test'), value: '', navigates: false, icon: $r('app.media.ic_settings_diagnostics'), onTap: () => { void this.runSelfTest(); } })
-          Divider().color($r('sys.color.comp_divider'))
-          this.settingsRow({ title: $r('app.string.diag_immersive_material'), value: this.immersiveSupported ? $r('app.string.diag_supported') : $r('app.string.diag_not_supported'), navigates: false, icon: $r('app.media.ic_settings_diagnostics'), onTap: () => {} })
-        }
-        .width('100%')
-        .borderRadius(SETTINGS_CARD_RADIUS_VP)
-        .backgroundColor(this.cardFill())
-      }
-      .width('100%')
-      // No topInsetVp compensation - see pairingScreenContent's comment.
-      .padding({ left: 16, right: 16, top: this.topInsetVp + this.TITLE_BAR_HEIGHT + 8, bottom: this.bottomInsetVp + this.tabPillClearance() + this.ME_END_GAP })
-      .constraintSize({ maxWidth: SUB_SCREEN_MAX_WIDTH_VP })
-      .alignItems(HorizontalAlign.Start)
-    }
-    .width('100%')
-    .height('100%')
-    .align(Alignment.Top)
-    .edgeEffect(EdgeEffect.Spring)    .transition(TransitionEffect.OPACITY.combine(TransitionEffect.move(TransitionEdge.END)))
-    .backgroundColor($r('sys.color.background_secondary'))
-    .linearGradient(this.bottomGlow())
-    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
-  }
-
-  // syncLog is where every connect/disconnect/trust/untrust/auto-trust
-  // event gets recorded (see e.g. untrustDevice, connectToBeacon,
-  // maybeAutoTrustViaPassphrase). Back header moved to
-  // subScreenDestination's .title() - see pairingScreenContent's comment.
-  @Builder
-  activityLogScreenContent() {
-    Scroll(this.logScroller) {
-      Column({ space: 16 }) {
-        if (this.syncLog.length === 0) {
-          Text($r('app.string.log_empty')).fontSize(12).fontColor($r('sys.color.font_secondary'))
-        } else {
-          Column({ space: 6 }) {
-            ForEach(this.syncLog, (line: string, index: number) => {
-              Text(line).fontSize(12).fontColor($r('sys.color.font_secondary'))
-            }, (line: string, index: number) => `${index}-${line}`)
-          }
-          .width('100%')
-          .padding(16)
-          .borderRadius(SETTINGS_CARD_RADIUS_VP)
-          .backgroundColor(this.cardFill())
-          .alignItems(HorizontalAlign.Start)
-        }
-      }
-      .width('100%')
-      // No topInsetVp compensation - see pairingScreenContent's comment.
-      .padding({ left: 16, right: 16, top: this.topInsetVp + this.TITLE_BAR_HEIGHT + 8, bottom: this.bottomInsetVp + this.tabPillClearance() + this.ME_END_GAP })
-      .constraintSize({ maxWidth: SUB_SCREEN_MAX_WIDTH_VP })
-      .alignItems(HorizontalAlign.Start)
-    }
-    .width('100%')
-    .height('100%')
-    .align(Alignment.Top)
-    .edgeEffect(EdgeEffect.Spring)    .transition(TransitionEffect.OPACITY.combine(TransitionEffect.move(TransitionEdge.END)))
-    .backgroundColor($r('sys.color.background_secondary'))
-    .linearGradient(this.bottomGlow())
-    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
-  }
-
   // The three root tabs. The floating tab bar shows below the sidebar width;
   // beside the sidebar it is hidden and the sidebar's rows switch the tab.
   @Builder
@@ -8775,11 +8673,7 @@ struct Index {
       const left: number = this.lastShownTab;
       this.lastShownTab = index;
       this.currentTabIndex = index;
-      // The hand-off to Pairing (openPairingFromDevices) keeps the tab it
-      // came from as it was, so backing out of Pairing returns to where it
-      // started.
-      const toPairing: boolean = index === 2 && left === this.pairingReturnTab;
-      if (left !== index && !toPairing) this.returnTabToMain(left);
+      if (left !== index) this.returnTabToMain(left);
     })
     // Tapping the tab that is already showing, while it is on a sub-screen,
     // goes back to its main screen. (Tapping another tab only switches; the
@@ -8798,8 +8692,7 @@ struct Index {
       // in the width left beside it (contentWidthVp).
       SideBarContainer(SideBarContainerType.Embed) {
         ShellSidebar({
-          // Pair a device lives in Me's stack; opened from Devices, the sidebar keeps Devices lit.
-          tab: this.pairingReturnTab >= 0 ? this.pairingReturnTab : this.currentTabIndex,
+          tab: this.currentTabIndex,
           topInset: this.topInsetVp,
           bottomInset: this.bottomInsetVp,
           choices: this.deviceFilter.choices,
@@ -8821,8 +8714,8 @@ struct Index {
       // Mounted as a sibling of Tabs, not inside a tab's content: it has to
       // sit above the floating tab pill in z-order and be positioned
       // against the real screen bottom, and only the root Stack spans
-      // that. The Devices tab's add button.
-      if (this.currentTabIndex === 1) {
+      // that. The Devices tab's add button, hidden over Pair a device.
+      if (this.currentTabIndex === DEVICES_TAB && !this.pairingOpen) {
         this.addDeviceFab()
       }
     }
