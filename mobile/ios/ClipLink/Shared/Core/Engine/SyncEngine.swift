@@ -26,6 +26,19 @@ public protocol SyncEngineDelegate: AnyObject {
     func syncEngine(_ engine: SyncEngine, didReceive entry: ClipboardEntry, fileURL: URL?)
     /// A short user-facing message (a toast).
     func syncEngine(_ engine: SyncEngine, notice: String)
+    /// Items copied together on a peer (see EntryBatch), every one of them
+    /// ready (files with their bytes), in the order they were copied: they
+    /// belong on the clipboard in ONE write. Always two or more.
+    func syncEngine(_ engine: SyncEngine, didReceiveGroup members: [ReceivedMember])
+}
+
+public extension SyncEngineDelegate {
+    /// A delegate that writes one item at a time gets the last one, which is
+    /// what one-by-one writes left on the clipboard before.
+    func syncEngine(_ engine: SyncEngine, didReceiveGroup members: [ReceivedMember]) {
+        guard let last = members.last else { return }
+        syncEngine(engine, didReceive: last.entry, fileURL: last.fileURL)
+    }
 }
 
 public struct EngineConfig {
@@ -179,6 +192,9 @@ public final class SyncEngine {
     /// one history batch or sync (memory only; see BatchGroupTracker). Pruned
     /// against history whenever a snapshot is built.
     var batchGroups = BatchGroupTracker()
+    /// Live items copied together, collected until the whole group can go on
+    /// the clipboard at once (see SyncEngine+ReceivedBatches). Memory only.
+    var receivedBatches = ReceivedBatches()
     /// Each version 2 connection's requests in flight and last head (see
     /// SyncEngine+HistorySync).
     var peerSyncs: [ObjectIdentifier: PeerSync] = [:]
@@ -1060,7 +1076,7 @@ public final class SyncEngine {
         s.ownDeviceId = ownId
         let ordered = history.newestFirst
         let alive = Set(ordered.map(HistoryStore.identity(of:)))
-        // Deleted, cleared or cut by the 25-item cap: a block shrinks with its members.
+        // Deleted, cleared or cut by the 100-item cap: a block shrinks with its members.
         if !batchGroups.blocks.isEmpty { batchGroups.prune(keeping: alive) }
         if contentKeys.count > alive.count { contentKeys = contentKeys.filter { alive.contains($0.key) } }
         if entryFacts.count > alive.count { entryFacts = entryFacts.filter { alive.contains($0.key) } }

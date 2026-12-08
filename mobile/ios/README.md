@@ -110,15 +110,17 @@ the app, unless you copied something else meanwhile.
 Keychain identity, so it *is* this iPhone on the network. It sends
 immediately; devices it can't reach get the items from history on the next
 connection. It takes text, a link, or files of any kind, several at once (it is
-offered for up to 50 and sends the first 25 - all the history holds - saying
-how many it left out). As on the other platforms, whatever the system hands
+offered for up to 100 and sends them all - all the history holds - saying
+how many it left out past that). Several items shared at once carry the same
+`Batch` (docs/protocol.md, "Items copied together"), so a receiver puts them on
+its clipboard in one write. As on the other platforms, whatever the system hands
 over as a file - from Files, Photos, Mail - is synced as that file, with its
 own bytes and name (a photo arrives as `IMG_0001.HEIC`, say); only an image
 with no file behind it (a screenshot being marked up) goes inline as a
 picture (past 16 MB of those in one share, the rest go as `Image.png` files),
 and text or a link only when nothing else came with it - all of it as one
-text, so a caption and the link an app passes beside it both arrive. Files over
-1 GB and folders are left out, and nothing goes on this device's clipboard.
+text, so a caption and the link an app passes beside it both arrive. Files of
+any size go; folders are left out, and nothing goes on this device's clipboard.
 "Open in ClipLink" from Files sends the file as a file too. The extension's
 node is a sender only: it never takes, or asks for, file bytes.
 
@@ -127,10 +129,10 @@ node is a sender only: it never takes, or asks for, file bytes.
 longer swaps whole histories: each side sends a `history_head` (the keys of its
 history, newest first, with their times, and the keys it deleted), works out
 which keys it is missing - leaving out the ones it deleted, the ones it is
-already asking another connection for, and the ones older than its 25 newest
-(except the newest missing one) - and sends two `history_request`s back to back:
-the newest missing key alone, then the rest. Each is answered with one
-`history_batch`, in order. Only the first answer's newest new item (the
+already asking another connection for, and the ones older than its 100 newest
+- and sends `history_request`s back to back: the newest missing key alone, then
+the rest, a few keys to a request (at most 20). Each is answered with one
+`history_batch`, in order, and all the answers to one head fill ONE stack. Only the first answer's newest new item (the
 "convenience item", C) goes on the clipboard, even if it is older than what is
 already here; the rest is just added. When several peers connect in one
 reconnect, each head asks for its own convenience item, but the clipboard changes
@@ -142,8 +144,9 @@ its late answer is stored quietly (nothing on the clipboard, no stack) and the
 marker leaves with it or with the connection. When a connection closes its keys
 are asked of the other connections (as a convenience request only if the closed
 one still owed C). With
-an older peer (no `Protocol`) nothing changes: head and the whole batch, and a
-batch puts its newest NEW item on the clipboard. The code is in
+an older peer (no `Protocol`) nothing changes: head and a batch of the newest
+25 items (all an older build keeps), and a batch puts its newest NEW item on
+the clipboard. The code is in
 `SyncEngine+HistorySync.swift`.
 
 **Where things show.** What arrived since the app started is on top of Synced,
@@ -151,7 +154,7 @@ the last arrival first: a live item (or your own copy) is a block of one, a
 reconnect is one block - a stack card with C in front, which opens into its
 items right under C, above every older card, whatever their timestamps. Below
 come all other items by time. Nothing of this is saved: after a restart the
-list is the plain timeline. History keeps 25 items and drops the oldest by time,
+list is the plain timeline. History keeps 100 items and drops the oldest by time,
 except the item that went to the clipboard as C, which is spared until a newer
 convenience item goes there.
 

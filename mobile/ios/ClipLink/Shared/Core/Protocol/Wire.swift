@@ -42,8 +42,15 @@ public enum Wire {
     /// Raw bytes per `file_chunk` (before base64) - 256 KiB everywhere.
     public static let fileChunkSize = 256 * 1024
 
-    /// History cap with oldest-first eviction - HistoryAccess.cs uses 25.
-    public static let historyCap = 25
+    /// History cap with oldest-first eviction - HistoryAccess.cs uses 100.
+    /// A history_head lists at most this many keys, and a received one is cut
+    /// to its newest this many.
+    public static let historyCap = 100
+
+    /// At most this many entries, the newest, go to a version 1 peer as this
+    /// device's history: an old build keeps 25 anyway, and its line caps were
+    /// sized for that.
+    public static let v1HistoryLimit = 25
 
     /// The sync version this build speaks, sent in the handshake as `Protocol`.
     /// 1 is every build before it (the whole history on every connect); 2 sends
@@ -82,7 +89,4 @@ public enum Wire {
             (0x30...0x39).contains($0) || (0x41...0x46).contains($0) || (0x61...0x66).contains($0)
         }
     }
-
-    /// Ceiling on a file this node will receive or send - Windows' own limit.
-    public static let maxFileBytes: Int64 = 1024 * 1024 * 1024
 }

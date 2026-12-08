@@ -88,16 +88,16 @@ final class AppModel: ObservableObject {
     /// The UIKit background task of the latest trip to the background.
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
     private var changeCountAtBackground: Int?
-    /// A received item that arrived while we were in the background: it lands
-    /// on the clipboard when the app opens, unless the user copied something
-    /// else in the meantime.
-    private var heldForForeground: (ClipboardEntry, URL?)?
+    /// A received item (or items copied together) that arrived while we were
+    /// in the background: it lands on the clipboard when the app opens, unless
+    /// the user copied something else in the meantime.
+    private var heldForForeground: [ReceivedMember]?
     private var lastSentImage: (ImageFingerprint, Date)?
     /// Reads of the clipboard in flight. A received item waits for them
     /// (`applyAfterCapture`, the latest wins): written meanwhile it would
     /// replace the copy being read, which then never goes out.
     private var capturesInFlight = 0
-    private var applyAfterCapture: (ClipboardEntry, URL?)?
+    private var applyAfterCapture: [ReceivedMember]?
     /// How often the user changed the clipboard themselves (copied in another
     /// app, or tapped Copy here), for the engine: a file that lands later must
     /// not replace what they chose meanwhile (see SyncEngine.clipboardGeneration).
@@ -255,10 +255,10 @@ final class AppModel: ObservableObject {
         clipboard.discardStaleCounts()
         // A received item that arrived while we were away lands now, unless
         // the user copied something else in the meantime.
-        var held: (ClipboardEntry, URL?)?
-        if let (entry, url) = heldForForeground {
+        var held: [ReceivedMember]?
+        if let members = heldForForeground {
             heldForForeground = nil
-            if settings.autoApply, clipboard.changeCount == changeCountAtBackground { held = (entry, url) }
+            if settings.autoApply, clipboard.changeCount == changeCountAtBackground { held = members }
         }
         if let before = changeCountAtBackground, before != clipboard.changeCount { noteUserClipboardChange() }
         changeCountAtBackground = nil
@@ -270,7 +270,7 @@ final class AppModel: ObservableObject {
             // Paste?" before they've seen the app. Paste still sends it.
             clipboard.markSeen()
             refreshClipboardHint()
-            if let (entry, url) = held { autoApply(entry, fileURL: url) }
+            if let held { autoApply(held) }
         } else if settings.autoCapture, clipboard.hasUnseenChange {
             // The one moment iOS lets an app pick up the clipboard on its own
             // (on iOS 16+ this asks first, unless paste is allowed in Settings).
@@ -278,8 +278,8 @@ final class AppModel: ObservableObject {
             // the held item replaces it.
             if let held { applyAfterCapture = held }
             captureFirst()
-        } else if let (entry, url) = held {
-            autoApply(entry, fileURL: url)
+        } else if let held {
+            autoApply(held)
         }
     }
 
@@ -448,9 +448,9 @@ final class AppModel: ObservableObject {
     /// The last read in flight is done: an item that arrived meanwhile lands now.
     private func endCapture() {
         capturesInFlight -= 1
-        guard capturesInFlight == 0, let (entry, url) = applyAfterCapture else { return }
+        guard capturesInFlight == 0, let members = applyAfterCapture else { return }
         applyAfterCapture = nil
-        autoApply(entry, fileURL: url)
+        autoApply(members)
     }
 
     /// Steps 2 to 5 of sync-dedupe-spec 1.3, once the clipboard has been read
@@ -641,7 +641,7 @@ final class AppModel: ObservableObject {
         let sent = lastSentImage.flatMap { Date().timeIntervalSince($0.1) < 30 ? $0.0 : nil }
         let wantsPrint = clipboard.lastWrite.prints.contains { $0.hasPrefix("i:") }
         guard entry.type == Wire.EntryType.image, sent != nil || wantsPrint else {
-            return handleReceived(entry, fileURL: fileURL, picturePrint: nil)
+            return handleReceived([ReceivedMember(entry: entry, fileURL: fileURL)], picturePrint: nil)
         }
         let order = receivedCount
         let content = entry.content
@@ -651,8 +651,14 @@ final class AppModel: ObservableObject {
             guard order == receivedCount else { return }
             // Windows re-encoding our own image and sending it back.
             if echo { return }
-            handleReceived(entry, fileURL: fileURL, picturePrint: print)
+            handleReceived([ReceivedMember(entry: entry, fileURL: fileURL)], picturePrint: print)
         }
+    }
+
+    /// Items copied together on a peer: they go on the clipboard in one write.
+    fileprivate func receivedGroup(_ members: [ReceivedMember]) {
+        receivedCount += 1
+        handleReceived(members, picturePrint: nil)
     }
 
     /// Whether a received picture looks like the one just sent (`sentRecently`),
@@ -666,27 +672,28 @@ final class AppModel: ObservableObject {
     }
 
     /// A received item, once a picture has been checked (`picturePrint`, see
-    /// `received`).
-    private func handleReceived(_ entry: ClipboardEntry, fileURL: URL?, picturePrint: String?) {
+    /// `received`), or items copied together (`members`, in order).
+    private func handleReceived(_ members: [ReceivedMember], picturePrint: String?) {
+        guard let first = members.first else { return }
         // What the clipboard already holds, as far as ClipLink knows - an older
         // peer echoing back what it was given, say: it is in Synced (as one card
         // with its twin), and is neither written there again nor announced.
-        guard !holdsAlready(entry, picturePrint: picturePrint) else { return }
+        guard members.count > 1 || !holdsAlready(first.entry, picturePrint: picturePrint) else { return }
         guard settings.autoApply else { return }
         guard isActive else {
-            heldForForeground = (entry, fileURL)
+            heldForForeground = members
             return
         }
         // Wait for a read in flight; and a copy the user made while ClipLink is
         // open (split view, Universal Clipboard) that it has not looked at yet
         // goes out first - written over, it would never be synced.
         if capturesInFlight > 0 {
-            applyAfterCapture = (entry, fileURL)
+            applyAfterCapture = members
         } else if settings.autoCapture, clipboard.hasUnseenChange {
-            applyAfterCapture = (entry, fileURL)
+            applyAfterCapture = members
             captureFirst()
         } else {
-            autoApply(entry, fileURL: fileURL)
+            autoApply(members)
         }
     }
 
@@ -708,6 +715,30 @@ final class AppModel: ObservableObject {
         let given = entry.type == Wire.EntryType.image ? picturePrint : nil
         guard let key = given ?? ContentPrint.key(of: entry) else { return false }
         return prints.contains(key)
+    }
+
+    /// One received item, or items copied together in one write.
+    private func autoApply(_ members: [ReceivedMember]) {
+        guard members.count > 1 else {
+            if let only = members.first { autoApply(only.entry, fileURL: only.fileURL) }
+            return
+        }
+        applyGroup(members)
+    }
+
+    /// Items copied together, in one write once they are read and decoded off
+    /// the main thread - unless something newer was meant for the clipboard
+    /// meanwhile, or the user put something there (as for `applyPicture`).
+    private func applyGroup(_ members: [ReceivedMember]) {
+        clipboardRequests += 1
+        let request = clipboardRequests
+        let generation = userClipboardGeneration
+        Task {
+            guard let group = await ClipboardGroup.make(members, maxFileBytes: ClipboardService.maxAutoApplyFileBytes) else { return }
+            guard request == clipboardRequests, generation == userClipboardGeneration else { return }
+            clipboard.apply(group)
+            refreshClipboardHint()
+        }
     }
 
     /// "Copy received items automatically", minus big files (see
@@ -1107,6 +1138,10 @@ extension AppModel: SyncEngineDelegate {
 
     nonisolated func syncEngine(_ engine: SyncEngine, didReceive entry: ClipboardEntry, fileURL: URL?) {
         MainActor.assumeIsolated { self.received(entry, fileURL: fileURL) }
+    }
+
+    nonisolated func syncEngine(_ engine: SyncEngine, didReceiveGroup members: [ReceivedMember]) {
+        MainActor.assumeIsolated { self.receivedGroup(members) }
     }
 
     nonisolated func syncEngine(_ engine: SyncEngine, notice: String) {

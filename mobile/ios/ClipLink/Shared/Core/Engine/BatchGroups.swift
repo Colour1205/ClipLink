@@ -194,7 +194,7 @@ public struct BatchGroupTracker: Equatable {
         return true
     }
 
-    /// Members that left history (deleted, cleared, cut by the 25-item cap)
+    /// Members that left history (deleted, cleared, cut by the 100-item cap)
     /// leave their block; a block with none left is gone, one down to a single
     /// member is a normal card (it keeps its place at the top). A provisional
     /// block may hold just its front card.

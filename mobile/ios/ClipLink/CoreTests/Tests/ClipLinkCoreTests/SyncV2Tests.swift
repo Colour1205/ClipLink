@@ -53,11 +53,12 @@ final class SyncV2Tests: XCTestCase {
 
     func testTheHeadIsCutToTheCapsAndMayBeEmpty() throws {
         let peer = SoftwareIdentity()
-        let many = Array(try signedBatch(30, from: peer).reversed())
+        let many = Array(try signedBatch(Wire.historyCap + 5, from: peer).reversed())
         let deleted = (0..<600).map { "gone-\($0)" }
         let head = HistoryHeadV2.make(newestFirst: many, deleted: deleted)
-        XCTAssertEqual(head.keys.count, 25)
-        XCTAssertEqual(head.times.count, 25)
+        XCTAssertEqual(head.keys.count, 100)
+        XCTAssertEqual(head.keys, many.prefix(100).map(key), "the newest 100")
+        XCTAssertEqual(head.times.count, 100)
         XCTAssertEqual(head.deleted.count, 500)
         XCTAssertEqual(head.deleted.first, "gone-0", "the most recently deleted come first")
 
@@ -106,15 +107,15 @@ final class SyncV2Tests: XCTestCase {
         XCTAssertEqual(HistoryHeadV2.parse(#"{"Keys":["a","b"],"Times":[5,4]}"#)?.keys, ["a", "b"], "the keys stay")
     }
 
-    func testAHeadKeepsAtMost25KeysAnd500DeletedAndSkipsBadKeys() {
-        let keys = (0..<30).map { "\"k\($0)\"" }.joined(separator: ",")
-        let times = (0..<30).map { String(1000 - $0) }.joined(separator: ",")
+    func testAHeadKeepsAtMost100KeysAnd500DeletedAndSkipsBadKeys() {
+        let keys = (0..<130).map { "\"k\($0)\"" }.joined(separator: ",")
+        let times = (0..<130).map { String(1000 - $0) }.joined(separator: ",")
         let deleted = (0..<600).map { "\"d\($0)\"" }.joined(separator: ",")
         let big = HistoryHeadV2.parse("{\"Keys\":[\(keys)],\"Times\":[\(times)],\"Deleted\":[\(deleted)]}")
-        XCTAssertEqual(big?.keys.count, 25, "the first 25")
-        XCTAssertEqual(big?.keys.last, "k24")
-        XCTAssertEqual(big?.times.count, 25, "and their times")
-        XCTAssertEqual(big?.times.last, 1000 - 24)
+        XCTAssertEqual(big?.keys.count, 100, "the first 100, the newest")
+        XCTAssertEqual(big?.keys.last, "k99")
+        XCTAssertEqual(big?.times.count, 100, "and their times")
+        XCTAssertEqual(big?.times.last, 1000 - 99)
         XCTAssertEqual(big?.deleted.count, 500)
         XCTAssertEqual(big?.deleted.last, "d499")
 
@@ -210,11 +211,11 @@ final class SyncV2Tests: XCTestCase {
     }
 
     func testOnlyWhatTheHistoryWouldKeepIsWorthAskingForNotEvenTheNewestMissingOne() {
-        // 25 entries here, at 1000, 1010 ... 1240 ms.
-        let local = (0..<25).map { ("local-\($0)", Int64(1000 + 10 * $0)) }
-        // Newest first as the sender lists them: m0 is the newest, m2 would land inside our 25, m1 would not.
-        let head = HistoryHeadV2(keys: ["m0", "m2", "m1"], times: [2000, 1105, 500], deleted: [])
-        XCTAssertEqual(wanted(head, local: local), ["m0", "m2"], "the 25 newest of ours and theirs: m1 is too old to keep")
+        // 100 entries here, at 1000, 1010 ... 1990 ms.
+        let local = (0..<100).map { ("local-\($0)", Int64(1000 + 10 * $0)) }
+        // Newest first as the sender lists them: m0 is the newest, m2 would land inside our 100, m1 would not.
+        let head = HistoryHeadV2(keys: ["m0", "m2", "m1"], times: [3000, 1105, 500], deleted: [])
+        XCTAssertEqual(wanted(head, local: local), ["m0", "m2"], "the 100 newest of ours and theirs: m1 is too old to keep")
 
         // Older than everything a full history here keeps: an item trimmed here, or
         // one a partly paired peer still holds, is not fetched again on every reconnect.
@@ -222,16 +223,16 @@ final class SyncV2Tests: XCTestCase {
         XCTAssertEqual(wanted(older, local: local), [], "not even the first one")
 
         // With room in the history, anything missing is worth having.
-        XCTAssertEqual(wanted(older, local: Array(local.prefix(23))), ["c", "d"])
-        XCTAssertEqual(wanted(older, local: Array(local.prefix(24))), ["c"], "one slot left: the newer of the two")
+        XCTAssertEqual(wanted(older, local: Array(local.prefix(98))), ["c", "d"])
+        XCTAssertEqual(wanted(older, local: Array(local.prefix(99))), ["c"], "one slot left: the newer of the two")
     }
 
-    func testWithoutUsableTimesEverythingMissingIsAskedForUpTo25() {
-        let keys = (0..<30).map { "k\($0)" }
+    func testWithoutUsableTimesEverythingMissingIsAskedForUpTo100() {
+        let keys = (0..<130).map { "k\($0)" }
         let noTimes = HistoryHeadV2(keys: keys, times: [], deleted: [])
-        XCTAssertEqual(wanted(noTimes), Array(keys.prefix(25)))
+        XCTAssertEqual(wanted(noTimes), Array(keys.prefix(100)))
         let wrongLength = HistoryHeadV2(keys: keys, times: [1, 2, 3], deleted: [])
-        XCTAssertEqual(wanted(wrongLength), Array(keys.prefix(25)))
+        XCTAssertEqual(wanted(wrongLength), Array(keys.prefix(100)))
         // ... of the ones that are missing.
         XCTAssertEqual(wanted(HistoryHeadV2(keys: ["a", "b", "c"], times: [], deleted: []), local: [("b", 1)]), ["a", "c"])
     }
@@ -276,7 +277,7 @@ final class SyncV2Tests: XCTestCase {
         let c = try sign("c", at: 1_600_000_000, by: peer)
         let added = store.add(contentsOf: [c], protecting: [HistoryStore.identity(of: c)])
         XCTAssertEqual(added, [c])
-        XCTAssertEqual(store.entries.count, Wire.historyCap, "the total stays 25")
+        XCTAssertEqual(store.entries.count, Wire.historyCap, "the total stays 100")
         XCTAssertTrue(store.contains(c))
         XCTAssertFalse(store.contains(base[0]))
         XCTAssertTrue(store.contains(base[1]))
@@ -645,7 +646,7 @@ final class SyncV2Tests: XCTestCase {
 
         answer(engine, [c], convenience: true, last: false, expected: 2, from: peer)
         var contents = snapshot(engine).items.map(\.entry.content)
-        XCTAssertEqual(contents.count, Wire.historyCap, "the total stays 25")
+        XCTAssertEqual(contents.count, Wire.historyCap, "the total stays 100")
         XCTAssertTrue(contents.contains("c"))
         XCTAssertFalse(contents.contains("base 0"), "the oldest item went")
         XCTAssertEqual(engine.queue.sync { engine.batchGroups.convenienceID }, HistoryStore.identity(of: c))
@@ -1121,7 +1122,7 @@ final class SyncV2Tests: XCTestCase {
         let export = try engine.files.exportCopy(hash: hash, fileName: "a.txt")
         XCTAssertTrue(FileManager.default.fileExists(atPath: export.path))
 
-        // 25 newer items push it out.
+        // 100 newer items push it out.
         engine.history.add(contentsOf: try signedBatch(Wire.historyCap, from: peer, start: 1_800_000_000))
         XCTAssertFalse(engine.files.exists(hash))
         XCTAssertFalse(FileManager.default.fileExists(atPath: export.path), "the copy held all the bytes")
@@ -1143,17 +1144,18 @@ final class SyncV2Tests: XCTestCase {
         XCTAssertEqual(head?.deleted, ["x"])
         XCTAssertEqual(KeysMessage.parse(#"{"Keys":["","k",""]}"#)?.keys, ["k"])
 
-        // An empty key does not use up one of the 25 slots.
-        let keys = (["\"\""] + (0..<25).map { "\"k\($0)\"" }).joined(separator: ",")
-        XCTAssertEqual(HistoryHeadV2.parse("{\"Keys\":[\(keys)]}")?.keys, (0..<25).map { "k\($0)" })
+        // An empty key does not use up one of the 100 slots.
+        let keys = (["\"\""] + (0..<100).map { "\"k\($0)\"" }).joined(separator: ",")
+        XCTAssertEqual(HistoryHeadV2.parse("{\"Keys\":[\(keys)]}")?.keys, (0..<100).map { "k\($0)" })
     }
 
-    func testTheWantedListIsTheNewest25InTheSendersOrderEvenWhenTheTimesAreOutOfOrder() {
-        // The first key is the oldest, the rest get newer down the list: the 25 newest
-        // by time are m5 ... m29, and the first key is not one of them.
-        let keys = ["c"] + (1...29).map { "m\($0)" }
-        let times = [Int64(1)] + (1...29).map { Int64(1000 + $0) }
+    func testTheWantedListIsTheNewest100InTheSendersOrderEvenWhenTheTimesAreOutOfOrder() {
+        // The first key is the oldest, the rest get newer down the list: the 100 newest
+        // by time are m5 ... m104, and the first key is not one of them. (A head holds
+        // at most 100 keys; this one is built directly.)
+        let keys = ["c"] + (1...104).map { "m\($0)" }
+        let times = [Int64(1)] + (1...104).map { Int64(1000 + $0) }
         let result = wanted(HistoryHeadV2(keys: keys, times: times, deleted: []))
-        XCTAssertEqual(result, (5...29).map { "m\($0)" })
+        XCTAssertEqual(result, (5...104).map { "m\($0)" })
     }
 }

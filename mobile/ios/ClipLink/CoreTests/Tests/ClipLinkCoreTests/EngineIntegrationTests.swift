@@ -1571,6 +1571,32 @@ final class EngineIntegrationTests: XCTestCase {
         XCTAssertEqual(a.engine.queue.sync { a.engine.badCopies[FileStore.key(payload.fileHash)]?[peer.identity.publicKeyBase64] }, SyncEngine.maxBadCopies)
     }
 
+    /// No fixed cap on a file's size any more: what stops a peer streaming
+    /// until the disk is full is the size its signed entry declared. A stream
+    /// longer than that is abandoned - even one whose bytes match the hash.
+    func testAStreamLongerThanTheDeclaredSizeIsAbandoned() throws {
+        let a = startedNode()
+        let peer = try connect(a, protocolVersion: nil)
+        waitRegistered(a)
+        let real = Data("the real bytes".utf8)
+        let payload = FilePayload(fileName: "short.txt", fileHash: ContentHash.sha256Hex(real).uppercased(), fileSize: 4)
+        let entry = try EntrySigning.sign(content: payload.jsonString(), type: Wire.EntryType.file, identity: peer.identity)
+        let inbox = peer.inbox
+        peer.link.onMessage = { link, text in
+            guard let envelope = Envelope.parse(text) else { return }
+            inbox.add(envelope)
+            guard envelope.type == Wire.MessageType.fileRequest else { return }
+            let chunk = FileChunkMessage(fileHash: payload.fileHash, chunkIndex: 0, isLast: true, dataBase64: real.base64EncodedString())
+            link.send(Envelope(type: Wire.MessageType.fileChunk, payload: chunk.jsonString()).jsonString())
+        }
+        peer.send(Wire.MessageType.entry, entry.jsonString())
+
+        wait("asked for the bytes") { inbox.messages(ofType: Wire.MessageType.fileRequest).count >= 1 }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertFalse(a.engine.files.exists(payload.fileHash), "14 bytes where 4 were declared")
+        XCTAssertNil(a.engine.queue.sync { a.engine.incoming[FileStore.key(payload.fileHash)] }, "the transfer was dropped")
+    }
+
     func testTheHandshakeSaysWhichSyncVersionEachSideSpeaks() throws {
         let a = startedNode()
         let newer = try connect(a, protocolVersion: Wire.protocolVersion)
@@ -1717,6 +1743,65 @@ final class EngineIntegrationTests: XCTestCase {
         // Markers are not counted again, and do not end anything a second time.
         a.engine.queue.sync { a.engine.expireHistoryRequests(now: Date().addingTimeInterval(2 * Wire.requestTimeout)) }
         XCTAssertEqual(a.engine.queue.sync { a.engine.peerSyncs.values.flatMap(\.requests).count }, 1)
+    }
+
+    /// The peer answers one request after another: each request's 90 seconds run
+    /// from the answer before it, so a long catch-up whose last answer comes well
+    /// over 90 seconds after the head still makes ONE stack.
+    func testSlowSerialAnswersStillJoinOneStack() throws {
+        let a = startedNode()
+        let peer = try connect(a, protocolVersion: Wire.protocolVersion)
+        waitRegistered(a)
+        let newestFirst = Array(try peer.batch(10).reversed())
+        peer.send(Wire.MessageType.historyHead, HistoryHeadV2.make(newestFirst: newestFirst, deleted: []).jsonString())
+        // C alone, then 4 + 4 + 1.
+        wait("four requests") { peer.inbox.messages(ofType: Wire.MessageType.historyRequest).count == 4 }
+        let link = try XCTUnwrap(a.engine.queue.sync { a.engine.peerSyncs.values.first?.link })
+        let start = Date()
+        func answer(_ entries: ArraySlice<ClipboardEntry>, after seconds: TimeInterval) {
+            a.engine.queue.sync { a.engine.handleHistoryAnswer(Array(entries), from: link, now: start.addingTimeInterval(seconds)) }
+        }
+        func expire(after seconds: TimeInterval) {
+            a.engine.queue.sync { a.engine.expireHistoryRequests(now: start.addingTimeInterval(seconds)) }
+        }
+
+        answer(newestFirst[0..<1], after: 0)
+        answer(newestFirst[1..<5], after: 80)
+        // 150 s after the requests went out, but only 70 s after the last answer.
+        expire(after: 150)
+        XCTAssertEqual(a.engine.queue.sync { a.engine.pendingKeys.count }, 5, "nothing given up on")
+        answer(newestFirst[5..<9], after: 160)
+        expire(after: 240)
+        answer(newestFirst[9..<10], after: 245)
+
+        let snap = a.engine.queue.sync { a.engine.buildSnapshot() }
+        XCTAssertEqual(snap.groups.count, 1)
+        XCTAssertEqual(snap.groups.first?.memberIDs.count, 10)
+        XCTAssertNil(snap.groups.first?.expectedSize)
+        XCTAssertTrue(a.engine.queue.sync { a.engine.pendingKeys.isEmpty && a.engine.peerSyncs.values.allSatisfy { $0.requests.isEmpty } })
+    }
+
+    /// A peer that stops answering: 90 seconds after its last answer every request
+    /// still waiting on it is given up on together, and the stack stops waiting.
+    func testAStalledPeerGivesUpEveryWaitingRequestTogether() throws {
+        let a = startedNode()
+        let peer = try connect(a, protocolVersion: Wire.protocolVersion)
+        waitRegistered(a)
+        let newestFirst = Array(try peer.batch(10).reversed())
+        peer.send(Wire.MessageType.historyHead, HistoryHeadV2.make(newestFirst: newestFirst, deleted: []).jsonString())
+        wait("four requests") { peer.inbox.messages(ofType: Wire.MessageType.historyRequest).count == 4 }
+        let link = try XCTUnwrap(a.engine.queue.sync { a.engine.peerSyncs.values.first?.link })
+        let start = Date()
+        a.engine.queue.sync { a.engine.handleHistoryAnswer([newestFirst[0]], from: link, now: start) }
+        a.engine.queue.sync { a.engine.handleHistoryAnswer(Array(newestFirst[1..<5]), from: link, now: start.addingTimeInterval(80)) }
+        XCTAssertEqual(a.engine.queue.sync { a.engine.buildSnapshot().groups.first?.expectedSize }, 10)
+
+        a.engine.queue.sync { a.engine.expireHistoryRequests(now: start.addingTimeInterval(80 + Wire.requestTimeout + 1)) }
+        XCTAssertTrue(a.engine.queue.sync { a.engine.pendingKeys.isEmpty })
+        XCTAssertEqual(a.engine.queue.sync { a.engine.peerSyncs.values.flatMap(\.requests).map(\.expired) }, [true, true])
+        let snap = a.engine.queue.sync { a.engine.buildSnapshot() }
+        XCTAssertEqual(snap.groups.first?.memberIDs.count, 5)
+        XCTAssertNil(snap.groups.first?.expectedSize, "the stack stopped waiting")
     }
 
     /// The answer that comes after the 90 seconds is not a version 1 batch: it pops
