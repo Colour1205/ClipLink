@@ -35,6 +35,18 @@ export class PairingSwitchParams {
 struct PairingSwitch {
   @ObjectLink params: PairingSwitchParams;
   @StorageProp(MATERIAL_KEY) material: boolean = false;
+  // Built once: a fresh style on each re-render (a pick) lost the label font.
+  private readonly nearbyBar: BottomTabBarStyle =
+    segment($r('sys.symbol.dot_radiowaves_left_and_right'), $r('app.string.pairing_nearby'));
+  private readonly thisDeviceBar: BottomTabBarStyle =
+    segment($r('sys.symbol.qrcode'), $r('app.string.pairing_this_device'));
+  // The tabs keep their own pick after the first: handing a pick back in
+  // rebuilt the bar with the default (10 fp) labels.
+  private startIndex: number = PAIRING_NEARBY;
+
+  aboutToAppear(): void {
+    this.startIndex = this.params.index;
+  }
 
   build() {
     Stack() {
@@ -47,13 +59,13 @@ struct PairingSwitch {
           .backgroundColor($r('sys.color.comp_background_primary'))
           .shadow(ShadowStyle.OUTER_DEFAULT_XS)
       }
-      HdsTabs({ barPosition: BarPosition.End, index: this.params.index }) {
+      HdsTabs({ barPosition: BarPosition.End, index: this.startIndex }) {
         TabContent() {
         }
-        .tabBar(this.segment($r('sys.symbol.dot_radiowaves_left_and_right'), $r('app.string.pairing_nearby')))
+        .tabBar(this.nearbyBar)
         TabContent() {
         }
-        .tabBar(this.segment($r('sys.symbol.qrcode'), $r('app.string.pairing_this_device')))
+        .tabBar(this.thisDeviceBar)
       }
       .scrollable(false)
       .barOverlap(true)
@@ -71,24 +83,24 @@ struct PairingSwitch {
     .height(BAR_H)
     .clip(false)
   }
+}
 
-  // A segment: a symbol beside its label, the picked one in the selected ink
-  // (as the root tab bar). A floating HdsTabs bar draws bottom-style tabs
-  // only: SubTabBarStyle labels did not show on it (tablet emulator).
-  private segment(icon: Resource, label: Resource): BottomTabBarStyle {
-    return BottomTabBarStyle.of({
-      normal: new SymbolGlyphModifier(icon).fontColor([$r('sys.color.font_secondary')]),
-      selected: new SymbolGlyphModifier(icon).fontColor([$r('app.color.nav_selected')])
-    }, label)
-      .layoutMode(LayoutMode.HORIZONTAL)
-      .labelStyle({
-        selectedColor: $r('app.color.nav_selected'),
-        unselectedColor: $r('sys.color.font_secondary'),
-        font: { size: 14, weight: FontWeight.Medium }
-      })
-      .iconStyle({ selectedColor: $r('app.color.nav_selected'), unselectedColor: $r('sys.color.font_secondary') })
-      .padding({ left: 8, right: 8 });
-  }
+// A segment: a symbol beside its label, the picked one in the selected ink
+// (as the root tab bar). A floating HdsTabs bar draws bottom-style tabs
+// only: SubTabBarStyle labels did not show on it (tablet emulator).
+function segment(icon: Resource, label: Resource): BottomTabBarStyle {
+  return BottomTabBarStyle.of({
+    normal: new SymbolGlyphModifier(icon).fontColor([$r('sys.color.font_secondary')]),
+    selected: new SymbolGlyphModifier(icon).fontColor([$r('app.color.nav_selected')])
+  }, label)
+    .layoutMode(LayoutMode.HORIZONTAL)
+    .labelStyle({
+      selectedColor: $r('app.color.nav_selected'),
+      unselectedColor: $r('sys.color.font_secondary'),
+      font: { size: 14, weight: FontWeight.Medium }
+    })
+    .iconStyle({ selectedColor: $r('app.color.nav_selected'), unselectedColor: $r('sys.color.font_secondary') })
+    .padding({ left: 8, right: 8 });
 }
 
 // The global builder HDS gets through ComponentContent (one root node).
