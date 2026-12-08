@@ -343,16 +343,57 @@
                 </Grid>
             </ItemContainer>
         </DataTemplate>
+        <!-- ==== A tile in the Files & media strip ==== -->
+        <!-- A picture fills its tile; anything else (a file, a picture whose
+             bytes haven't come) is its icon and name. A click shows it in
+             full, as a card's does. -->
+        <DataTemplate x:Key="MediaTile" x:DataType="local:HistoryCard">
+            <Button Width="120" Height="120" Padding="0"
+                    HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    CornerRadius="{StaticResource ControlCornerRadius}"
+                    AutomationProperties.Name="{x:Bind AutomationName, Mode=OneWay}"
+                    ToolTipService.ToolTip="{x:Bind Origin, Mode=OneWay}"
+                    Tag="{x:Bind}" Click="Tile_Click" ContextRequested="Cards_ContextRequested">
+                <Grid CanDrag="True" DragStarting="Card_DragStarting" DropCompleted="Item_DropCompleted">
+                    <Border CornerRadius="{StaticResource ControlCornerRadius}" Visibility="{x:Bind HasThumbnail, Mode=OneWay}">
+                        <Border.Background>
+                            <ImageBrush ImageSource="{x:Bind Thumbnail, Mode=OneWay}" Stretch="UniformToFill" />
+                        </Border.Background>
+                    </Border>
+                    <StackPanel Padding="10" Spacing="8" VerticalAlignment="Center" Visibility="{x:Bind ShowsTileName, Mode=OneWay}">
+                        <SymbolIcon Symbol="{x:Bind TileSymbol, Mode=OneWay}" HorizontalAlignment="Center"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <TextBlock Text="{x:Bind FileName, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}"
+                                   TextAlignment="Center" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxLines="2" />
+                    </StackPanel>
+                    <local:TransferBar Height="3" CornerRadius="1.5" Margin="10,0,10,8" VerticalAlignment="Bottom"
+                                       Value="{x:Bind TransferFraction, Mode=OneWay}"
+                                       Visibility="{x:Bind TransferShowsBar, Mode=OneWay}"
+                                       Background="{ThemeResource ControlStrokeColorDefaultBrush}"
+                                       Fill="{ThemeResource AccentFillColorDefaultBrush}" />
+                </Grid>
+            </Button>
+        </DataTemplate>
     </Page.Resources>
 
     <!-- Files, a picture or text dropped anywhere on the page go to your
          devices (a background, so the empty parts take a drop too). -->
+    <!-- Wide (WideLayout): a preview pane in the right column shows the
+         picked card, or the newest. Narrow: that column has no width and a
+         card opens in place (CardZoom). -->
     <Grid x:Name="PageRoot" Background="Transparent" AllowDrop="True"
           DragEnter="Page_DragOver" DragOver="Page_DragOver" DragLeave="Page_DragLeave" Drop="Page_Drop">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition x:Name="PaneColumn" Width="0" />
+        </Grid.ColumnDefinitions>
 
         <!-- Header: stays put while the list scrolls. -->
         <Grid Margin="{StaticResource PageMargin}">
@@ -365,7 +406,7 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock x:Name="ListTitle" Text="Synced" Style="{StaticResource TitleTextBlockStyle}" />
+                    <TextBlock x:Name="ListTitle" Text="{x:Bind host.SyncedTitle, Mode=OneWay}" Style="{StaticResource TitleTextBlockStyle}" TextTrimming="CharacterEllipsis" />
                     <!-- One item in full: "Synced > Text", Synced going back. -->
                     <BreadcrumbBar x:Name="DetailTitle" Style="{StaticResource PageBreadcrumb}" Visibility="Collapsed" ItemClicked="DetailTitle_ItemClicked" />
 
@@ -393,19 +434,6 @@
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="0,2,0,0"
                            Visibility="Collapsed" />
                 <InfoBar x:Name="StatusBanner" Margin="0,12,0,0" />
-                <!-- First run without a passcode: a nudge, not a nag (closable). -->
-                <InfoBar x:Name="PasscodeTip" IsOpen="False" IsClosable="True" Severity="Informational" Margin="0,12,0,0"
-                         Title="Pair automatically with a passcode"
-                         CloseButtonClick="PasscodeTip_Closed">
-                    <InfoBar.ActionButton>
-                        <Button Click="PasscodeTip_Action">
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <FontIcon Glyph="&#xE72E;" />
-                                <TextBlock Text="Set passcode" />
-                            </StackPanel>
-                        </Button>
-                    </InfoBar.ActionButton>
-                </InfoBar>
             </StackPanel>
         </Grid>
 
@@ -413,7 +441,20 @@
              keys between cards, Enter shows it in full, Shift+F10 its menu)
              and screen readers get a real list of items. Its layout and card
              template (list or grid) are set in code. -->
-        <ItemsView x:Name="Cards" Grid.Row="1"
+        <!-- Pictures and files, above the cards (hidden when there are none). -->
+        <StackPanel x:Name="MediaStrip" Grid.Row="1" Visibility="{x:Bind host.HasMedia, Mode=OneWay}" Margin="36,4,36,0">
+            <TextBlock Text="Files &amp; media" Style="{StaticResource SectionHeader}" Margin="1,4,0,8" />
+            <ScrollViewer x:Name="MediaScroller" HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Auto"
+                          VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled" Padding="0,0,0,12">
+                <ItemsRepeater x:Name="MediaTiles" ItemsSource="{x:Bind host.Media}" ItemTemplate="{StaticResource MediaTile}">
+                    <ItemsRepeater.Layout>
+                        <StackLayout Orientation="Horizontal" Spacing="8" />
+                    </ItemsRepeater.Layout>
+                </ItemsRepeater>
+            </ScrollViewer>
+        </StackPanel>
+
+        <ItemsView x:Name="Cards" Grid.Row="2"
                    Padding="36,12,36,32"
                    SelectionMode="None"
                    IsItemInvokedEnabled="True"
@@ -422,7 +463,7 @@
                    AutomationProperties.Name="Synced items" />
 
         <!-- Nothing yet. -->
-        <StackPanel x:Name="EmptyState" Grid.Row="1" Visibility="{x:Bind host.HistoryIsEmpty, Mode=OneWay}"
+        <StackPanel x:Name="EmptyState" Grid.Row="1" Grid.RowSpan="2" Visibility="{x:Bind host.HistoryIsEmpty, Mode=OneWay}"
                     HorizontalAlignment="Center" VerticalAlignment="Top" MaxWidth="380" Margin="0,56,0,0">
             <Border Style="{StaticResource EmptyStateDisc}">
                 <FontIcon Glyph="&#xE77F;" FontSize="34" />
@@ -435,14 +476,20 @@
              tapped card zooms into it, and it back onto the card (CardZoom):
              ListBackdrop draws the cards around it while it does, DetailCover
              holds the card's picture of itself. -->
-        <Border x:Name="ListBackdrop" Grid.Row="1" Visibility="Collapsed" IsHitTestVisible="False" />
-        <Grid x:Name="DetailZoom" Grid.Row="1" Visibility="Collapsed">
+        <Border x:Name="ListBackdrop" Grid.Row="1" Grid.RowSpan="2" Visibility="Collapsed" IsHitTestVisible="False" />
+        <Grid x:Name="DetailZoom" Grid.Row="1" Grid.RowSpan="2" Visibility="Collapsed">
             <ScrollViewer x:Name="DetailView" SizeChanged="DetailView_SizeChanged">
-                <Grid Margin="{StaticResource PageContentMargin}">
+                <Grid x:Name="DetailInner" Margin="{StaticResource PageContentMargin}">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" MaxWidth="{StaticResource PageMaxWidth}" />
                     </Grid.ColumnDefinitions>
                     <StackPanel>
+                        <!-- The preview pane's own heading (wide only; narrow,
+                             the page's header says what this is). -->
+                        <StackPanel x:Name="PaneHeading" Margin="0,0,0,16" Visibility="Collapsed">
+                            <TextBlock x:Name="PaneKind" Style="{StaticResource SubtitleTextBlockStyle}" />
+                            <TextBlock x:Name="PaneOrigin" Style="{StaticResource CaptionSecondary}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
+                        </StackPanel>
                         <controls:WrapPanel Orientation="Horizontal" HorizontalSpacing="8" VerticalSpacing="8">
                             <Button x:Name="DetailCopy" Style="{StaticResource AccentButtonStyle}" MinWidth="96"
                                     ToolTipService.ToolTip="Copy" Click="DetailCopy_Click">
@@ -503,13 +550,13 @@
 
         <!-- A picture card's picture, flying between the card and its place in
              the full view (CardZoom). -->
-        <Canvas Grid.Row="1" IsHitTestVisible="False">
+        <Canvas Grid.Row="1" Grid.RowSpan="2" IsHitTestVisible="False">
             <Image x:Name="FlyingPicture" Stretch="Fill" Visibility="Collapsed" />
         </Canvas>
 
         <!-- While something is dragged over the page: the cards under
              Windows' own in-app acrylic, and what letting go does. -->
-        <Grid x:Name="DropHint" Grid.Row="1" Visibility="Collapsed" IsHitTestVisible="False"
+        <Grid x:Name="DropHint" Grid.Row="1" Grid.RowSpan="2" Grid.ColumnSpan="2" Visibility="Collapsed" IsHitTestVisible="False"
               Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}">
             <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
                 <SymbolIcon Symbol="Send" HorizontalAlignment="Center"
