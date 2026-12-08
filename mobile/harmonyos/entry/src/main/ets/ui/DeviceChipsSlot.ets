@@ -6,10 +6,12 @@ import { TitleBarSlot } from './TitleBarSlot';
 // and less than this cut the glass pills' shadow off in a straight line
 // (AnyWallet, SGT-AL10).
 const SLOT_BOTTOM: number = 12;
+// Room above the chips, so they sit a little below the title.
+const SLOT_TOP: number = 8;
 
-// The slot's fixed height: the chips row and the room under it. The Synced
+// The slot's fixed height: the chips row and the room above and under it. The Synced
 // list starts this much lower whenever the chips show (see syncedTopClearance).
-export const DEVICE_CHIPS_SLOT_HEIGHT: number = CHIP_HEIGHT + SLOT_BOTTOM;
+export const DEVICE_CHIPS_SLOT_HEIGHT: number = SLOT_TOP + CHIP_HEIGHT + SLOT_BOTTOM;
 
 // What the slot's own builder gets: the shared device choices.
 export class DeviceChipsParams {
@@ -28,7 +30,7 @@ function deviceChipsSlotContent(params: DeviceChipsParams) {
   }
   .width('100%')
   .height(DEVICE_CHIPS_SLOT_HEIGHT)
-  .padding({ bottom: SLOT_BOTTOM })
+  .padding({ top: SLOT_TOP, bottom: SLOT_BOTTOM })
   .clip(false)
 }
 
