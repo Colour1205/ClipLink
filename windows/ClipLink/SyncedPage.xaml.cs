@@ -45,10 +45,6 @@ public sealed partial class SyncedPage : Page
         Cards.ItemsSource = host.History;
         EngineBanner.Track(StatusBanner, host);
         WheelScroll.Attach(DetailView);
-        host.PropertyChanged += (_, e) =>
-        {
-            if (e.PropertyName == nameof(EngineHost.HasPasscode)) UpdatePasscodeTip();
-        };
         // Deleted (here or by "Clear synced history"), trimmed away or
         // filtered out while it's open: back to the list (or, wide, the newest).
         host.History.CollectionChanged += (_, _) =>
@@ -91,7 +87,6 @@ public sealed partial class SyncedPage : Page
             wheelAttached = true;
         };
         ShowAsGrid(App.Settings.SyncedGridView);
-        UpdatePasscodeTip();
     }
 
     // Escape, Alt+Left or the mouse's back button: from one item back to
@@ -133,18 +128,6 @@ public sealed partial class SyncedPage : Page
         ShowAsGrid(grid);
         App.Settings.SyncedGridView = grid;
         App.Settings.Save();
-    }
-
-    private void UpdatePasscodeTip() =>
-        PasscodeTip.IsOpen = !(host.HasPasscode || App.Settings.PasscodeTipDismissed);
-
-    private void PasscodeTip_Action(object sender, RoutedEventArgs e) => App.MainAppWindow.OpenAutoConnect();
-
-    private void PasscodeTip_Closed(InfoBar sender, object args)
-    {
-        App.Settings.PasscodeTipDismissed = true;
-        App.Settings.Save();
-        UpdatePasscodeTip();
     }
 
     // The grid's thumbnail: as wide as the card, as high as the image is, so
@@ -468,7 +451,7 @@ public sealed partial class SyncedPage : Page
 
         // The header is the item's at once (nothing slides in). The cards stay
         // on screen behind the card that grows, until the full view covers them.
-        ListTitle.Visibility = ListSubtitle.Visibility = ViewSwitch.Visibility = PasscodeTip.Visibility = MediaStrip.Visibility = Visibility.Collapsed;
+        ListTitle.Visibility = ListSubtitle.Visibility = ViewSwitch.Visibility = MediaStrip.Visibility = Visibility.Collapsed;
         EmptyState.Visibility = Visibility.Collapsed;
         DetailTitle.Visibility = DetailOrigin.Visibility = DetailZoom.Visibility = Visibility.Visible;
         DetailView.ChangeView(null, 0, null, disableAnimation: true);
@@ -537,7 +520,7 @@ public sealed partial class SyncedPage : Page
     private void ShowListChrome()
     {
         DetailTitle.Visibility = DetailOrigin.Visibility = Visibility.Collapsed;
-        ListTitle.Visibility = ListSubtitle.Visibility = ViewSwitch.Visibility = Cards.Visibility = PasscodeTip.Visibility = Visibility.Visible;
+        ListTitle.Visibility = ListSubtitle.Visibility = ViewSwitch.Visibility = Cards.Visibility = Visibility.Visible;
         MediaStrip.Visibility = host.HasMedia ? Visibility.Visible : Visibility.Collapsed;
         CardZoom.Nudge(Cards, Vector2.Zero);
         EmptyState.Visibility = host.HistoryIsEmpty ? Visibility.Visible : Visibility.Collapsed;

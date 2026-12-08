@@ -93,7 +93,11 @@ public sealed partial class DevicesPage : Page
             DeviceList.Visibility = ListTitle.Visibility = AddDeviceButton.Visibility = open ? Visibility.Collapsed : Visibility.Visible;
             PairView.Visibility = PairTitle.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
             // Wide, the detail pane steps aside for the pairing view and comes back after it.
-            if (wide) DetailZoom.Visibility = open || detailKey == null ? Visibility.Collapsed : Visibility.Visible;
+            if (wide)
+            {
+                DetailZoom.Visibility = open || detailKey == null ? Visibility.Collapsed : Visibility.Visible;
+                SizePane();
+            }
             if (open)
             {
                 host.Engine.LiftRequestQuiet();

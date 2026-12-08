@@ -57,7 +57,11 @@ public class PassphraseKeyStore
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            // Chosen but unreadable now (a passing lock): follow the passcode
+            // for this run, and leave the saved choice as it is.
             Console.WriteLine($"Could not read the auto connect setting ({ex.Message}) — following the passcode.");
+            autoConnect = key != null;
+            return;
         }
         // Not chosen yet: on exactly when a passcode is stored, as before the switch existed.
         autoConnect = key != null;

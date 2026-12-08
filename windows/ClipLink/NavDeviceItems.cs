@@ -64,8 +64,11 @@ internal sealed class NavDeviceItems
             int at = navigation.MenuItems.IndexOf(item);
             if (at != first + i)
             {
+                // Taking it out clears the selection: a moved device stays picked.
+                bool picked = ReferenceEquals(navigation.SelectedItem, item);
                 navigation.MenuItems.RemoveAt(at);
                 navigation.MenuItems.Insert(first + i, item);
+                if (picked) navigation.SelectedItem = item;
             }
         }
         separator.Visibility = rows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;

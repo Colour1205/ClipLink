@@ -434,19 +434,6 @@
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="0,2,0,0"
                            Visibility="Collapsed" />
                 <InfoBar x:Name="StatusBanner" Margin="0,12,0,0" />
-                <!-- First run without a passcode: a nudge, not a nag (closable). -->
-                <InfoBar x:Name="PasscodeTip" IsOpen="False" IsClosable="True" Severity="Informational" Margin="0,12,0,0"
-                         Title="Pair automatically with a passcode"
-                         CloseButtonClick="PasscodeTip_Closed">
-                    <InfoBar.ActionButton>
-                        <Button Click="PasscodeTip_Action">
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <FontIcon Glyph="&#xE72E;" />
-                                <TextBlock Text="Set passcode" />
-                            </StackPanel>
-                        </Button>
-                    </InfoBar.ActionButton>
-                </InfoBar>
             </StackPanel>
         </Grid>
 

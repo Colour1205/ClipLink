@@ -104,4 +104,22 @@ public class AutoConnectStoreTests
         Assert.False(store.AutoConnect);
         Assert.Equal("off", File.ReadAllText(PathOf($"autoconnect{label}.txt")));
     });
+
+    [Fact]
+    public void A_locked_choice_is_not_overwritten() => With("aclocked", label =>
+    {
+        var store = new PassphraseKeyStore(label);
+        store.SetPassphrase("secret");
+        store.SetAutoConnect(false);
+        string path = PathOf($"autoconnect{label}.txt");
+
+        // Unreadable but writable for a moment (antivirus, sync): this run follows the
+        // passcode, the saved "off" stays.
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Write))
+        {
+            Assert.True(new PassphraseKeyStore(label).AutoConnect);
+        }
+        Assert.Equal("off", File.ReadAllText(path));
+        Assert.False(new PassphraseKeyStore(label).AutoConnect);
+    });
 }

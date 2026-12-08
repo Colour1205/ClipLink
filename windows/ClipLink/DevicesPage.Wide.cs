@@ -23,9 +23,14 @@ public sealed partial class DevicesPage
             else LeaveWide();
         }
         if (!wide) return;
-        PaneColumn.Width = new GridLength(WideLayout.PaneWidth(ActualWidth));
         if (detailKey == null && !pairViewOpen) FollowFirst();
+        SizePane();
     }
+
+    // Wide, the pane takes its column only while it shows a device: with none,
+    // the list has the whole page.
+    private void SizePane() =>
+        PaneColumn.Width = new GridLength(wide && DetailZoom.Visibility == Visibility.Visible ? WideLayout.PaneWidth(ActualWidth) : 0);
 
     private void EnterWide()
     {
@@ -72,6 +77,7 @@ public sealed partial class DevicesPage
             DetailView.ChangeView(null, 0, null, disableAnimation: true);
         }
         DetailZoom.Visibility = pairViewOpen ? Visibility.Collapsed : Visibility.Visible;
+        SizePane();
     }
 
     private void ClearPane()
@@ -80,6 +86,7 @@ public sealed partial class DevicesPage
         if (detailRow != null) detailRow.PropertyChanged -= DetailRow_Changed;
         detailRow = null;
         DetailZoom.Visibility = Visibility.Collapsed;
+        SizePane();
     }
 
     // Nothing picked: the first device (paired, else blocked), if any.
