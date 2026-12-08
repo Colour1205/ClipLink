@@ -10,6 +10,20 @@ public static class HistoryBatch
     // uses the same number.)
     public const int GroupMinItems = 2;
 
+    // The most entries a history_batch to a version 1 peer holds: that peer
+    // keeps 25 anyway, and its line caps were sized for 25.
+    public const int Version1MaxItems = 25;
+
+    // What a version 1 peer is sent on connect: the newest Version1MaxItems
+    // of history, in the order history lists them.
+    public static List<ClipboardEntry> ForVersion1(IReadOnlyList<ClipboardEntry> history)
+    {
+        if (history.Count <= Version1MaxItems) return history.ToList();
+        var newest = history.OrderByDescending(entry => entry.Timestamp).Take(Version1MaxItems)
+            .ToHashSet<ClipboardEntry>(ReferenceEqualityComparer.Instance);
+        return history.Where(newest.Contains).ToList();
+    }
+
     // What merging a batch into a history did. Added: the entries that are new
     // and are still in history afterwards, in the order the batch listed them.
     // Evicted: everything the cap pushed out (old entries, or new ones that

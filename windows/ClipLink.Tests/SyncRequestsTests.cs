@@ -12,6 +12,9 @@ public class SyncRequestsTests
 
     private static readonly Func<string, bool> Nothing = _ => false;
 
+    // The history's cap, which is also the most keys a head lists.
+    private const int Cap = HistoryHead.MaxKeys;
+
     private static List<string> Keys(params int[] numbers) => numbers.Select(n => $"k{n}").ToList();
 
     // The head of a peer with these entries, newest first; entry n was made at time n.
@@ -59,13 +62,14 @@ public class SyncRequestsTests
     }
 
     [Fact]
-    public void Without_times_every_missing_key_is_wanted_up_to_25()
+    public void Without_times_every_missing_key_is_wanted_up_to_the_cap()
     {
-        var keys = Enumerable.Range(1, 30).Select(n => $"k{n}").ToList();
+        var keys = Enumerable.Range(1, Cap + 30).Select(n => $"k{n}").ToList();
 
         var wanted = SyncRequests.Wanted(keys, null, Nothing, Nothing, Nothing, new long[] { 1000, 2000, 3000 });
 
-        Assert.Equal(keys.Take(25), wanted);
+        Assert.Equal(100, Cap);
+        Assert.Equal(keys.Take(Cap), wanted);
     }
 
     [Fact]
@@ -77,19 +81,19 @@ public class SyncRequestsTests
     }
 
     [Fact]
-    public void Only_the_25_newest_of_what_this_pc_has_and_lacks_are_wanted()
+    public void Only_the_cap_newest_of_what_this_pc_has_and_lacks_are_wanted()
     {
-        // This PC has 20 entries at times 101..120. The peer has 10 at times 1..10 and
-        // 10 at times 111..120+: of all of them only the 25 newest fit.
-        var local = Enumerable.Range(101, 20).Select(t => (long)t).ToList();
+        // This PC has 95 entries at times 101..195. The peer has 10 at times 1..10 and
+        // 10 at times 201..210: of all of them only the 100 newest fit.
+        var local = Enumerable.Range(101, Cap - 5).Select(t => (long)t).ToList();
         var keys = new List<string>();
         var times = new List<long>();
-        for (int t = 130; t >= 121; t--) { keys.Add($"new{t}"); times.Add(t); } // 10 newer than all local ones
+        for (int t = 210; t >= 201; t--) { keys.Add($"new{t}"); times.Add(t); } // 10 newer than all local ones
         for (int t = 10; t >= 1; t--) { keys.Add($"old{t}"); times.Add(t); }    // 10 older than all
 
         var wanted = SyncRequests.Wanted(keys, times, Nothing, Nothing, Nothing, local);
 
-        // 10 new + 20 local = 30 > 25: of the 25 newest, 10 are new ones and 15 local; no old one fits.
+        // 10 new + 95 local = 105 > 100: of the 100 newest, 10 are new ones and 90 local; no old one fits.
         // The first missing key is wanted anyway, as the others of the new ones are.
         Assert.Equal(keys.Take(10), wanted);
     }
@@ -97,7 +101,7 @@ public class SyncRequestsTests
     [Fact]
     public void Missing_keys_older_than_a_full_history_are_not_downloaded()
     {
-        var local = Enumerable.Range(100, 25).Select(t => (long)t).ToList();
+        var local = Enumerable.Range(100, Cap).Select(t => (long)t).ToList();
 
         var wanted = SyncRequests.Wanted(Keys(5, 4, 3), new long[] { 5, 4, 3 }, Nothing, Nothing, Nothing, local);
 
@@ -109,7 +113,7 @@ public class SyncRequestsTests
     [Fact]
     public void The_first_missing_key_is_not_wanted_when_it_is_older_than_the_whole_history()
     {
-        var local = Enumerable.Range(100, 25).Select(t => (long)t).ToList();
+        var local = Enumerable.Range(100, Cap).Select(t => (long)t).ToList();
 
         var wanted = SyncRequests.Wanted(Keys(7), new long[] { 7 }, Nothing, Nothing, Nothing, local);
 
@@ -119,7 +123,7 @@ public class SyncRequestsTests
     [Fact]
     public void The_first_missing_key_is_wanted_when_it_fits_the_history()
     {
-        var local = Enumerable.Range(100, 24).Select(t => (long)t).ToList(); // room for one
+        var local = Enumerable.Range(100, Cap - 1).Select(t => (long)t).ToList(); // room for one
 
         var wanted = SyncRequests.Wanted(Keys(7, 6), new long[] { 7, 6 }, Nothing, Nothing, Nothing, local);
 
@@ -129,7 +133,7 @@ public class SyncRequestsTests
     [Fact]
     public void Missing_keys_that_fit_the_history_are_all_wanted_in_order()
     {
-        var local = Enumerable.Range(100, 10).Select(t => (long)t).ToList(); // room for 15 more
+        var local = Enumerable.Range(100, 10).Select(t => (long)t).ToList(); // room for 90 more
 
         var wanted = SyncRequests.Wanted(Keys(5, 4, 3, 2, 1), new long[] { 5, 4, 3, 2, 1 }, Nothing, Nothing, Nothing, local);
 
@@ -140,7 +144,7 @@ public class SyncRequestsTests
     public void The_convenience_item_is_the_first_missing_key_not_the_first_key()
     {
         // The first KEY is known here: the first MISSING one (k4) is the convenience item.
-        var wanted = SyncRequests.Wanted(Keys(5, 4, 3), new long[] { 5, 4, 3 }, Set(5), Nothing, Nothing, Enumerable.Range(100, 24).Select(t => (long)t).ToList());
+        var wanted = SyncRequests.Wanted(Keys(5, 4, 3), new long[] { 5, 4, 3 }, Set(5), Nothing, Nothing, Enumerable.Range(100, Cap - 1).Select(t => (long)t).ToList());
 
         Assert.Equal(Keys(4), wanted);
     }
@@ -172,6 +176,66 @@ public class SyncRequestsTests
         Assert.True(requests.IsPending("k5"));
         Assert.True(requests.IsPending("k1"));
         Assert.False(requests.IsPending("k2"));
+    }
+
+    [Fact]
+    public void The_rest_is_split_newest_first_into_requests_of_at_most_20_keys()
+    {
+        var requests = new SyncRequests();
+        int[] newestFirst = Enumerable.Range(1, 46).Reverse().ToArray(); // k46 .. k1
+
+        var plan = requests.Reserve(None, Head(newestFirst), Nothing, Nothing, Array.Empty<long>(), nowMs: 7);
+
+        Assert.Equal(46, plan.Wanted);
+        Assert.Equal(new[] { 1, 20, 20, 5 }, plan.Requests.Select(request => request.Keys.Count));
+        Assert.Equal(new[] { true, false, false, false }, plan.Requests.Select(request => request.Convenience));
+        Assert.Equal(Keys(newestFirst), plan.Requests.SelectMany(request => request.Keys));
+        Assert.All(plan.Requests, request => Assert.True(request.Keys.Count <= SyncRequests.MaxKeysPerRequest));
+        Assert.Equal(4, requests.Open(None));
+    }
+
+    [Fact]
+    public void A_full_history_of_100_missing_is_one_convenience_request_and_five_more()
+    {
+        var requests = new SyncRequests();
+        int[] newestFirst = Enumerable.Range(1, Cap).Reverse().ToArray();
+
+        var plan = requests.Reserve(None, Head(newestFirst), Nothing, Nothing, Array.Empty<long>(), nowMs: 0);
+
+        Assert.Equal(new[] { 1, 20, 20, 20, 20, 19 }, plan.Requests.Select(request => request.Keys.Count));
+    }
+
+    [Fact]
+    public void Asking_again_without_the_convenience_item_is_split_too()
+    {
+        var requests = new SyncRequests();
+        int[] newestFirst = Enumerable.Range(1, 45).Reverse().ToArray();
+
+        var plan = requests.Reserve(None, Head(newestFirst), Nothing, Nothing, Array.Empty<long>(), nowMs: 0, allowConvenience: false);
+
+        Assert.Equal(new[] { 20, 20, 5 }, plan.Requests.Select(request => request.Keys.Count));
+        Assert.All(plan.Requests, request => Assert.False(request.Convenience));
+        Assert.Equal(Keys(newestFirst), plan.Requests.SelectMany(request => request.Keys));
+    }
+
+    [Fact]
+    public void Split_requests_are_answered_in_order_and_only_the_last_leaves_none_open()
+    {
+        var requests = new SyncRequests();
+        requests.Reserve(None, Head(Enumerable.Range(1, 30).Reverse().ToArray()), Nothing, Nothing, Array.Empty<long>(), nowMs: 0);
+
+        var opens = new List<int>();
+        var sizes = new List<int>();
+        while (requests.Answered(None, out int open) is { } request)
+        {
+            opens.Add(open);
+            sizes.Add(request.Keys.Count);
+            requests.Done(None, request);
+        }
+
+        Assert.Equal(new[] { 1, 20, 9 }, sizes);
+        Assert.Equal(new[] { 2, 1, 0 }, opens);
+        Assert.False(requests.IsPending("k1"));
     }
 
     [Fact]
@@ -372,31 +436,32 @@ public class SyncRequestsTests
     // ---- the cap of what is wanted ----
 
     [Fact]
-    public void Times_that_are_not_in_order_never_make_more_than_25_wanted()
+    public void Times_that_are_not_in_order_never_make_more_than_the_cap_wanted()
     {
-        // The first key is the oldest of 30; the other 29 are newer, newest first.
-        var keys = Enumerable.Range(1, 30).Select(n => $"k{n}").ToList();
+        // The first key is the oldest of 130; the other 129 are newer, newest first.
+        var keys = Enumerable.Range(1, Cap + 30).Select(n => $"k{n}").ToList();
         var times = new List<long> { 1 };
-        times.AddRange(Enumerable.Range(1, 29).Select(i => 1000L - i));
+        times.AddRange(Enumerable.Range(1, Cap + 29).Select(i => 1000L - i));
 
         var wanted = SyncRequests.Wanted(keys, times, Nothing, Nothing, Nothing, Array.Empty<long>());
 
-        Assert.Equal(25, wanted.Count);
-        Assert.Equal(keys.Skip(1).Take(25), wanted); // the newest 25: the first key is not among them
+        Assert.Equal(Cap, wanted.Count);
+        Assert.Equal(keys.Skip(1).Take(Cap), wanted); // the newest 100: the first key is not among them
     }
 
     [Fact]
-    public void Times_in_no_order_with_this_pcs_own_items_still_make_at_most_25_wanted()
+    public void Times_in_no_order_with_this_pcs_own_items_still_make_at_most_the_cap_wanted()
     {
-        var keys = Enumerable.Range(1, 30).Select(n => $"k{n}").ToList();
-        var times = Enumerable.Range(1, 30).Select(i => (long)((i * 7) % 30 + 1)).ToList(); // a shuffle
+        int count = Cap + 30;
+        var keys = Enumerable.Range(1, count).Select(n => $"k{n}").ToList();
+        var times = Enumerable.Range(1, count).Select(i => (long)((i * 7) % count + 1)).ToList(); // a shuffle
         var local = Enumerable.Range(1, 10).Select(i => (long)(i * 3)).ToList();
 
         var wanted = SyncRequests.Wanted(keys, times, Nothing, Nothing, Nothing, local);
 
-        Assert.True(wanted.Count <= 25);
-        // Only ones among the 25 newest of everything, this PC's own items included.
-        long cutoff = local.Concat(times).OrderByDescending(t => t).ElementAt(24);
+        Assert.True(wanted.Count <= Cap);
+        // Only ones among the 100 newest of everything, this PC's own items included.
+        long cutoff = local.Concat(times).OrderByDescending(t => t).ElementAt(Cap - 1);
         Assert.All(wanted, key => Assert.True(times[keys.IndexOf(key)] >= cutoff));
     }
 

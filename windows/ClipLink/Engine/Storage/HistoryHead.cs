@@ -22,7 +22,7 @@ public static class HistoryHead
 {
     // How many keys a version 2 head lists (the history's cap), and how many
     // deleted keys (the most recent tombstones).
-    public const int MaxKeys = 25;
+    public const int MaxKeys = 100;
     public const int MaxDeleted = 500;
 
     // The version 1 payload. Newest: the sender's most recent entry, signed

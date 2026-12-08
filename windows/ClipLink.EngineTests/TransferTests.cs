@@ -468,6 +468,81 @@ public class TransferTests
     }
 
     [Fact]
+    public void A_file_that_would_leave_less_than_256_MB_free_is_refused_at_its_start()
+    {
+        Assert.True(DiskRoom.Fits(100, DiskRoom.MinFreeBytes + 100));
+        Assert.False(DiskRoom.Fits(101, DiskRoom.MinFreeBytes + 100));
+        Assert.False(DiskRoom.Fits(0, DiskRoom.MinFreeBytes - 1));
+        Assert.True(DiskRoom.Fits(long.MaxValue / 2, null)); // free space unknown: let in
+
+        string label = TestData.NewLabel("diskfull");
+        try
+        {
+            var store = new FileStore(label);
+            byte[] data = RandomNumberGenerator.GetBytes(1000);
+            string hash = Convert.ToHexString(SHA256.HashData(data));
+            long free = DiskRoom.MinFreeBytes + 999;
+            var incoming = new IncomingFiles(store, asked => asked == hash ? data.Length : null, () => free);
+            var owner = new object();
+
+            var refused = incoming.Receive(owner, new FileChunkMessage(hash, 0, true, ""), data);
+
+            Assert.Equal(IncomingFiles.Outcome.Failed, refused.Outcome);
+            Assert.False(incoming.IsReceiving(hash));
+            Assert.False(store.Exists(hash));
+            Assert.Empty(Partials(store, hash));
+
+            // With room, the same stream is stored.
+            free = DiskRoom.MinFreeBytes + 1000;
+            var stored = incoming.Receive(owner, new FileChunkMessage(hash, 0, true, ""), data);
+            Assert.Equal(IncomingFiles.Outcome.Stored, stored.Outcome);
+        }
+        finally
+        {
+            TestData.Delete(label);
+        }
+    }
+
+    [Fact]
+    public async Task A_stream_that_brings_more_bytes_than_its_entry_declared_fails_at_once()
+    {
+        string label = TestData.NewLabel("oversize");
+        try
+        {
+            var store = new FileStore(label);
+            byte[] data = RandomNumberGenerator.GetBytes(3 * Chunk);
+            string hash = Convert.ToHexString(SHA256.HashData(data));
+            // Its entry says the file is two chunks long.
+            var incoming = new IncomingFiles(store, asked => asked == hash ? 2L * Chunk : null);
+            var ends = new List<IncomingFiles.Result>();
+            var ended = new TaskCompletionSource();
+            incoming.Completed += (_, _, result) =>
+            {
+                lock (ends) ends.Add(result);
+                ended.TrySetResult();
+            };
+            var owner = new object();
+            var pieces = data.Chunk(Chunk).ToList();
+
+            for (int i = 0; i < pieces.Count; i++)
+            {
+                await incoming.ReceiveAsync(owner, hash, i, i == pieces.Count - 1, ChunkData.Of(pieces[i]));
+            }
+            await ended.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+            var end = Assert.Single(ends);
+            Assert.Equal(IncomingFiles.Outcome.Failed, end.Outcome);
+            Assert.Contains("declared", end.Reason!);
+            Assert.False(store.Exists(hash));
+            Assert.True(await Wait.Until(() => Partials(store, hash).Count == 0));
+        }
+        finally
+        {
+            TestData.Delete(label);
+        }
+    }
+
+    [Fact]
     public async Task Progress_is_what_was_written_of_the_size_its_entry_gave_and_starts_over_with_its_stream()
     {
         string label = TestData.NewLabel("progress");

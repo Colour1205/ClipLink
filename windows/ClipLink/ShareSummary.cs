@@ -11,7 +11,7 @@ internal sealed record ShareSummary(string Title, string Message, bool IsError)
     // The likely ones first.
     private static readonly FileSkipReason[] ReasonOrder =
     {
-        FileSkipReason.Folder, FileSkipReason.TooLarge, FileSkipReason.NotFound, FileSkipReason.Unreadable,
+        FileSkipReason.Folder, FileSkipReason.NotFound, FileSkipReason.Unreadable,
         FileSkipReason.Changed, FileSkipReason.NotStored,
     };
 
@@ -41,9 +41,6 @@ internal sealed record ShareSummary(string Title, string Message, bool IsError)
                 FileSkipReason.Folder => count == 1
                     ? $"Skipped the folder {name} - only files can be shared."
                     : $"Skipped {count} folders - only files can be shared.",
-                FileSkipReason.TooLarge => count == 1
-                    ? $"{name} is over {Format.Size(LocalFiles.MaxFileBytes)}, too big to share."
-                    : $"{count} files are over {Format.Size(LocalFiles.MaxFileBytes)}, too big to share.",
                 FileSkipReason.NotFound => count == 1 ? $"Couldn't find {name}." : $"Couldn't find {count} files.",
                 FileSkipReason.Changed => count == 1
                     ? $"{name} changed while it was being shared - share it again once it's saved."

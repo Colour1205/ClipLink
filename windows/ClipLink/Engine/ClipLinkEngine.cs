@@ -174,8 +174,8 @@ public sealed partial class ClipLinkEngine : IDisposable
 
     // What was copied on this PC is published from here, one copy at a time
     // in the order they were made - not on the clipboard watcher's thread,
-    // which raises them: signing a picture, caching a file in FileStore (up
-    // to 1 GB, from a USB stick or a share) and adding it to history held
+    // which raises them: signing a picture, caching a file in FileStore (of
+    // any size, from a USB stick or a share) and adding it to history held
     // that thread, so no peer's item could reach the clipboard meanwhile
     // and nothing copied next was seen.
     private readonly Channel<Action> localCopies = Channel.CreateUnbounded<Action>(new UnboundedChannelOptions { SingleReader = true });

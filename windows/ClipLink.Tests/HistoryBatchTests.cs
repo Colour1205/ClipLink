@@ -22,6 +22,28 @@ public class HistoryBatchTests
         Func<ClipboardEntry, bool>? isDeleted = null, int max = 25) =>
         HistoryBatch.Merge(history, incoming, isDeleted ?? (_ => false), max);
 
+    // ---- what a version 1 peer is sent ----
+
+    [Fact]
+    public void A_version_1_peer_gets_only_the_newest_25_in_history_order()
+    {
+        // Listed oldest first here, with one old item out of place at the end.
+        var history = Entries(Enumerable.Range(10, 99).Append(1).ToArray());
+
+        var sent = HistoryBatch.ForVersion1(history);
+
+        Assert.Equal(25, sent.Count);
+        Assert.Equal(Keys(Entries(Enumerable.Range(84, 25).ToArray())), Keys(sent));
+    }
+
+    [Fact]
+    public void A_version_1_peer_gets_a_short_history_whole()
+    {
+        var history = Entries(3, 1, 2);
+
+        Assert.Equal(Keys(history), Keys(HistoryBatch.ForVersion1(history)));
+    }
+
     // ---- the merge ----
 
     [Fact]

@@ -123,6 +123,25 @@ public class SyncEngineTests
     }
 
     [Fact]
+    public async Task A_version_1_peer_gets_only_the_newest_25_items()
+    {
+        using var node = new TestNode("a");
+        node.SeedHistory(Enumerable.Range(1, 40).Select(n => node.Make($"n{n}", n)).ToArray());
+        node.Start();
+        using var peer = new RawPeer("old");
+        node.Trust(peer.Id);
+
+        await peer.ConnectAsync(node, protocol: 1);
+        var batches = await peer.WaitForAsync("history_batch", 1);
+
+        var batch = JsonSerializer.Deserialize<List<ClipboardEntry>>(Assert.Single(batches).Payload)!;
+        Assert.Equal(25, batch.Count);
+        Assert.Equal(Enumerable.Range(16, 25).Select(n => $"n{n}").ToHashSet(), batch.Select(e => e.Content).ToHashSet());
+        using var head = JsonDocument.Parse(Assert.Single(peer.Received("history_head")).Payload);
+        Assert.Equal(25, head.RootElement.GetProperty("Keys").GetArrayLength());
+    }
+
+    [Fact]
     public async Task A_version_1_peers_head_and_batch_older_than_the_own_newest_are_stored_quietly()
     {
         using var node = new TestNode("a");
@@ -214,6 +233,43 @@ public class SyncEngineTests
     }
 
     [Fact]
+    public async Task Many_missing_items_are_asked_for_in_requests_of_at_most_20_and_make_one_stack()
+    {
+        using var node = new TestNode("a");
+        node.SeedHistory(node.Make("own", 0));
+        node.Start();
+        using var peer = new RawPeer("p");
+        node.Trust(peer.Id);
+        await peer.ConnectAsync(node);
+        var theirs = Enumerable.Range(1, 46).Select(n => peer.Make($"r{n}", n)).ToArray();
+        var newestFirst = theirs.Reverse().ToArray();
+
+        await peer.SendHeadAsync(theirs);
+        var requests = await peer.WaitForAsync("history_request", 4);
+
+        // The newest alone, then the rest newest first, at most 20 to a request.
+        Assert.Equal(new[] { 1, 20, 20, 5 }, requests.Select(request => RawPeer.KeysOf(request).Count));
+        Assert.Equal(Keys(newestFirst), requests.SelectMany(RawPeer.KeysOf));
+
+        // Each answered by its own batch, in order: one stack of all 46, the newest in front.
+        int at = 0;
+        foreach (var request in requests)
+        {
+            int count = RawPeer.KeysOf(request).Count;
+            await peer.SendBatchAsync(newestFirst.Skip(at).Take(count).ToArray());
+            at += count;
+        }
+        Assert.True(await Wait.Until(() => node.Texts.Count == 47));
+        Assert.Equal(new[] { "r46" }, node.Applied);
+        var shown = node.Engine!.GetHistory();
+        Assert.Equal("r46", shown[0].TextPreview);
+        Assert.Single(shown.Take(46).Select(i => i.BatchId).Distinct());
+        Assert.NotNull(shown[0].BatchId);
+        Assert.All(shown.Take(46), item => Assert.Null(item.BatchExpected));
+        Assert.Null(shown[46].BatchId);
+    }
+
+    [Fact]
     public async Task Items_already_here_or_deleted_here_are_not_asked_for()
     {
         using var node = new TestNode("a");
@@ -253,10 +309,10 @@ public class SyncEngineTests
     }
 
     [Fact]
-    public async Task Only_the_25_newest_are_worth_asking_for_even_the_first_missing()
+    public async Task Only_the_newest_history_cap_are_worth_asking_for_even_the_first_missing()
     {
         using var node = new TestNode("a");
-        node.SeedHistory(Enumerable.Range(100, 25).Select(n => node.Make($"own {n}", n)).ToArray());
+        node.SeedHistory(Enumerable.Range(100, HistoryAccess.MaxHistoryItems).Select(n => node.Make($"own {n}", n)).ToArray());
         node.Start();
         using var peer = new RawPeer("p");
         node.Trust(peer.Id);
@@ -271,8 +327,8 @@ public class SyncEngineTests
         // goes on the clipboard, and the history stays what it was.
         Assert.Empty(peer.Received("history_request"));
         Assert.Empty(node.Applied);
-        Assert.Equal(25, node.Texts.Count);
-        Assert.Equal("own 124", node.Texts[0]);
+        Assert.Equal(HistoryAccess.MaxHistoryItems, node.Texts.Count);
+        Assert.Equal($"own {99 + HistoryAccess.MaxHistoryItems}", node.Texts[0]);
     }
 
     [Fact]
@@ -572,8 +628,8 @@ public class SyncEngineTests
     public async Task Clearing_a_big_history_is_sent_in_messages_of_at_most_100_keys()
     {
         using var node = new TestNode("a");
-        // (The history keeps 25, so a clear is at most 25 keys: one message.)
-        node.SeedHistory(Enumerable.Range(1, 25).Select(n => node.Make($"n{n}", n)).ToArray());
+        // (The history keeps 100, so a clear is at most 100 keys: one message.)
+        node.SeedHistory(Enumerable.Range(1, HistoryAccess.MaxHistoryItems).Select(n => node.Make($"n{n}", n)).ToArray());
         node.Start();
         using var peer = new RawPeer("p");
         node.Trust(peer.Id);
@@ -583,7 +639,7 @@ public class SyncEngineTests
         node.Engine!.ClearHistory();
 
         var deletes = await peer.WaitForAsync("delete", 1);
-        Assert.Equal(25, RawPeer.KeysOf(deletes[0]).Count);
+        Assert.Equal(HistoryAccess.MaxHistoryItems, RawPeer.KeysOf(deletes[0]).Count);
     }
 
     [Fact]

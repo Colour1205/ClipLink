@@ -14,7 +14,7 @@ namespace ClipboardDaemon.Storage;
 public sealed record BatchTag(string Id, int Index, int Count)
 {
     public const int MinCount = 2;
-    public const int MaxCount = 50;
+    public const int MaxCount = 100; // at least the history cap (HistoryAccess.MaxHistoryItems)
     public const int MaxIdChars = 64;
 
     public bool IsValid =>
@@ -26,14 +26,14 @@ public sealed record BatchTag(string Id, int Index, int Count)
     // they go out. Only the last kept of them are tagged, all with the same
     // fresh Id: a receiver keeps only its newest history items (pass
     // HistoryAccess.MaxHistoryItems), and a member it has trimmed can't go on
-    // its clipboard, so a Count above that could never be met. Nulls for the
-    // rest, and for all of them when count is above MaxCount or fewer than
-    // MinCount would be tagged.
+    // its clipboard, so a Count above that could never be met. Never more
+    // than MaxCount are tagged. Nulls for the rest, and for all of them when
+    // fewer than MinCount would be tagged.
     public static IReadOnlyList<BatchTag?> For(int count, int kept = MaxCount)
     {
         var tags = new BatchTag?[Math.Max(count, 0)];
-        int tagged = Math.Min(count, kept);
-        if (count > MaxCount || tagged < MinCount) return tags;
+        int tagged = Math.Min(count, Math.Min(kept, MaxCount));
+        if (tagged < MinCount) return tags;
         string id = Convert.ToBase64String(RandomNumberGenerator.GetBytes(16));
         for (int index = 0; index < tagged; index++) tags[count - tagged + index] = new BatchTag(id, index, tagged);
         return tags;

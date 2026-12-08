@@ -6,7 +6,7 @@ namespace ClipboardDaemon.Storage;
 
 public class HistoryAccess
 {
-    public const int MaxHistoryItems = 25;
+    public const int MaxHistoryItems = 100;
 
     private List<ClipboardEntry> inMemoryHistory = new List<ClipboardEntry>();
     private string history_path;

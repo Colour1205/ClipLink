@@ -51,7 +51,7 @@ daemon process, so the iOS interop harness and old notes still line up.
   one card per content (`HistoryAccess.GetHistoryWithBatches`), deleting all of
   its entries. Nothing on the wire changes.
   `Storage/LocalFiles.cs` is the per-file check and payload (name, size,
-  streamed SHA-256, 1 GB cap) shared by copied files and shared ones, and
+  streamed SHA-256, no size cap) shared by copied files and shared ones, and
   their copy into the FileStore, which refuses a file changed since it was
   hashed.
   Several items sent by one action carry an optional, unsigned `Batch` tag
