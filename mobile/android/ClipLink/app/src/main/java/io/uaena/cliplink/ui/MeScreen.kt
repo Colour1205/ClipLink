@@ -2,15 +2,12 @@ package io.uaena.cliplink.ui
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -26,9 +23,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import io.uaena.cliplink.engine.LogLine
 import io.uaena.cliplink.engine.fingerprintOf
 import io.uaena.cliplink.ui.icons.Icons
+import io.uaena.cliplink.ui.icons.filled.ChevronRight
 import io.uaena.cliplink.ui.icons.outlined.DeleteOutline
 
 data class MeState(
@@ -36,21 +33,17 @@ data class MeState(
     /** What the user typed as this device's name; empty means [defaultDeviceName]. */
     val deviceNameOverride: String,
     val defaultDeviceName: String,
-    val hasPassphrase: Boolean,
-    /** A new passcode's key is still being derived; Change and Clear wait for it. */
-    val passphraseBusy: Boolean,
+    /** Auto connect is on and has a passcode to connect with. */
+    val autoConnectOn: Boolean,
     val tailscaleIp: String,
     val keepAlive: Boolean,
     val autoApply: Boolean,
     val autoCapture: Boolean,
     val dynamicColor: Boolean,
     val localAddresses: List<String>,
-    val log: List<LogLine>,
 )
 
 data class MeActions(
-    val onSetPassphrase: (String) -> Unit,
-    val onClearPassphrase: () -> Unit,
     val onSaveTailscaleIp: (String) -> Unit,
     val onSaveDeviceName: (String) -> Unit,
     val onKeepAliveChange: (Boolean) -> Unit,
@@ -65,12 +58,12 @@ fun MeScreen(
     state: MeState,
     actions: MeActions,
     contentPadding: PaddingValues,
+    onOpenAutoConnect: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var tailscale by rememberSaveable(state.tailscaleIp) { mutableStateOf(state.tailscaleIp) }
     var deviceName by rememberSaveable(state.deviceNameOverride) { mutableStateOf(state.deviceNameOverride) }
     var confirmingClear by rememberSaveable { mutableStateOf(false) }
-    var confirmingClearPassphrase by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val version = remember { appVersionDetail(context) }
 
@@ -111,19 +104,16 @@ fun MeScreen(
             }
         }
 
-        item { SectionHeader("Pairing") }
-        item {
-            PasscodeGroup(
-                hasPassphrase = state.hasPassphrase,
-                busy = state.passphraseBusy,
-                onSet = actions.onSetPassphrase,
-                onClear = { confirmingClearPassphrase = true },
-            )
-        }
-
         item { SectionHeader("Network") }
         item {
             SettingsGroup {
+                LinkRow(
+                    label = "Auto connect",
+                    trailingIcon = Icons.Filled.ChevronRight,
+                    onClick = onOpenAutoConnect,
+                    value = if (state.autoConnectOn) "On" else "Off",
+                )
+                SettingsDivider()
                 SavableField(
                     value = tailscale,
                     onValueChange = { tailscale = it },
@@ -141,8 +131,6 @@ fun MeScreen(
             }
         }
 
-        // Data and About sit above the activity log: it runs to sixty lines,
-        // and nobody would scroll past them to find these.
         item { SectionHeader("Data") }
         item {
             SettingsGroup {
@@ -159,13 +147,6 @@ fun MeScreen(
             item { SectionHeader("About") }
             item { SettingsGroup { InfoRow("Version", version) } }
         }
-
-        item { SectionHeader("Activity log") }
-        if (state.log.isEmpty()) {
-            item { SettingsGroup { InfoRow("No activity yet", "") } }
-        } else {
-            items(state.log, key = { it.id }) { line -> LogRow(line) }
-        }
     }
 
     if (confirmingClear) {
@@ -178,19 +159,6 @@ fun MeScreen(
                 actions.onClearHistory()
             },
             onDismiss = { confirmingClear = false },
-        )
-    }
-
-    if (confirmingClearPassphrase) {
-        ConfirmDialog(
-            title = "Clear passcode?",
-            message = null,
-            confirmLabel = "Clear",
-            onConfirm = {
-                confirmingClearPassphrase = false
-                actions.onClearPassphrase()
-            },
-            onDismiss = { confirmingClearPassphrase = false },
         )
     }
 }
@@ -233,27 +201,5 @@ private fun DeviceHero(state: MeState) {
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun LogRow(line: LogLine) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 3.dp),
-    ) {
-        Text(
-            line.time,
-            style = MaterialTheme.typography.labelSmall,
-            fontFamily = FontFamily.Monospace,
-            color = MaterialTheme.colorScheme.primary,
-        )
-        Spacer(Modifier.width(10.dp))
-        Text(
-            line.message,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }

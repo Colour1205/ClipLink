@@ -87,11 +87,22 @@ fun ActionRow(label: String, icon: ImageVector, onClick: () -> Unit, destructive
     }
 }
 
-/** A label, and a trailing icon that says where a tap goes (e.g. out to the browser). */
+/**
+ * A label, and a trailing icon that says where a tap goes (e.g. out to the
+ * browser, or on to a page); [value], when given, is the setting's state.
+ */
 @Composable
-fun LinkRow(label: String, trailingIcon: ImageVector, onClick: () -> Unit) {
+fun LinkRow(label: String, trailingIcon: ImageVector, onClick: () -> Unit, value: String? = null) {
     RowFrame(Modifier.clickable(role = Role.Button, onClick = onClick)) {
         RowLabel(label, Modifier.weight(1f))
+        if (value != null) {
+            Text(
+                value,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+        }
         Icon(
             trailingIcon,
             contentDescription = null,
