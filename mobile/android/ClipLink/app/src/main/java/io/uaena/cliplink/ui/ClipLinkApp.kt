@@ -54,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.uaena.cliplink.engine.DeviceRow
 import io.uaena.cliplink.engine.DeviceSources
+import io.uaena.cliplink.engine.listedDevices
 import io.uaena.cliplink.engine.nearbyDevices
 import io.uaena.cliplink.engine.PairingRequest
 import io.uaena.cliplink.engine.SyncedItem
@@ -162,19 +163,7 @@ fun ClipLinkApp(
     val deviceNames = remember(state.devices) { state.devices.associate { it.deviceId to it.name } }
     val items = remember(state.items) { keyedItems(state.items) }
     val ownName = state.deviceNameOverride.ifBlank { state.defaultDeviceName }
-    val deviceSources = remember(state.items, state.ownDeviceId, state.devices) {
-        DeviceSources.sources(
-            state.items.map { it.entry.deviceId },
-            state.ownDeviceId,
-            state.devices.map { DeviceSources.Known(it.deviceId, it.name, it.trusted) },
-        )
-    }
-    // The filter in effect: All once its device is no longer a source.
-    val activeFilter = DeviceSources.resolve(deviceFilter, deviceSources)
-    val shownItems = remember(items, activeFilter) { DeviceSources.filter(items, activeFilter) { it.item.entry.deviceId } }
-    val deviceChoices = remember(deviceSources, ownName, state.devices) {
-        if (DeviceSources.offersChoice(deviceSources)) deviceChoices(deviceSources, state.ownDeviceId, ownName, state.devices) else emptyList()
-    }
+    val synced = rememberSyncedFilter(items, deviceFilter, state.ownDeviceId, ownName, state.devices)
     val detail = detailKey?.let { key -> items.firstOrNull { it.key == key } }
     val deviceDetail = deviceDetailId?.let { id -> state.devices.firstOrNull { it.deviceId == id } }
 
@@ -314,6 +303,7 @@ fun ClipLinkApp(
     // covered (and blurred on the way): taking it away would move the list
     // under the card as it opens.
     val tabBarShown = !pairing && !scanning && !autoConnectOpen
+    val pairingShown = pairing && !scanning && !autoConnectOpen
     var tabBarHeight by remember { mutableIntStateOf(0) }
 
     // The page the open views zoom over. The snackbar is above them all: a
@@ -426,7 +416,7 @@ fun ClipLinkApp(
                                 )
 
                                 Screen.Synced -> SyncedScreen(
-                                    items = shownItems,
+                                    items = synced.items,
                                     deviceNames = deviceNames,
                                     connectedCount = state.connectedCount,
                                     discovering = state.discovering,
@@ -439,10 +429,10 @@ fun ClipLinkApp(
                                         onSyncedLayoutChange(it)
                                     },
                                     deviceFilter = {
-                                        if (deviceChoices.isNotEmpty()) {
+                                        if (synced.choices.isNotEmpty()) {
                                             DeviceFilterChips(
-                                                choices = deviceChoices,
-                                                selected = activeFilter,
+                                                choices = synced.choices,
+                                                selected = synced.active,
                                                 onSelect = { deviceFilter = it },
                                                 modifier = Modifier.padding(bottom = 8.dp),
                                             )
@@ -451,7 +441,7 @@ fun ClipLinkApp(
                                 )
 
                                 Screen.Devices -> DevicesScreen(
-                                    devices = state.devices,
+                                    devices = remember(state.devices) { listedDevices(state.devices) },
                                     contentPadding = padding,
                                     onOpen = ::openDevice,
                                     onTrust = actions.onTrust,
@@ -542,6 +532,11 @@ fun ClipLinkApp(
                 .then(
                     if (tabBarShown && !viewOpen) {
                         Modifier.padding(bottom = with(density) { tabBarHeight.toDp() })
+                    } else if (pairingShown && !viewOpen) {
+                        // Above the pairing page's floating toolbar, so an answer never covers its buttons.
+                        Modifier
+                            .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+                            .padding(bottom = PAIR_TOOLBAR_CLEARANCE)
                     } else {
                         Modifier.windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
                     },

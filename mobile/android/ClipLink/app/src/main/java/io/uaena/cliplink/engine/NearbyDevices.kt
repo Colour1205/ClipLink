@@ -7,3 +7,10 @@ package io.uaena.cliplink.engine
  */
 fun nearbyDevices(devices: List<DeviceRow>): List<DeviceRow> =
     devices.filter { it.online && !it.trusted && !it.blocked }
+
+/**
+ * The devices the Devices page lists: paired or blocked here. Nearby ones
+ * that are neither live on the pairing page instead (see [nearbyDevices]).
+ */
+fun listedDevices(devices: List<DeviceRow>): List<DeviceRow> =
+    devices.filter { it.trusted || it.blocked }

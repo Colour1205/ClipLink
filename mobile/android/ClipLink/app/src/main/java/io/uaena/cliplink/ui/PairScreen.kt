@@ -80,7 +80,7 @@ fun PairScreen(
             SideSwitch(side, onChange = { side = it })
             Spacer(Modifier.height(16.dp))
             // Room at the bottom for the floating toolbar, so the last row clears it.
-            val clearToolbar = PaddingValues(bottom = bottom + TOOLBAR_CLEARANCE)
+            val clearToolbar = PaddingValues(bottom = bottom + PAIR_TOOLBAR_CLEARANCE)
             when (side) {
                 PairSide.Nearby -> NearbyList(nearby, clearToolbar, onPair = onPairDevice)
                 PairSide.ThisDevice -> Column(
@@ -157,5 +157,5 @@ private fun ToolbarAction(icon: ImageVector, label: String, onClick: () -> Unit)
     }
 }
 
-/** The floating toolbar's height and the gap under it, which a list's last row has to clear. */
-private val TOOLBAR_CLEARANCE = 96.dp
+/** The floating toolbar's height and the gap under it, which a list's last row and the snackbar have to clear. */
+internal val PAIR_TOOLBAR_CLEARANCE = 96.dp

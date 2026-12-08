@@ -1,6 +1,7 @@
 package io.uaena.cliplink.ui
 
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
@@ -35,6 +36,12 @@ fun AddressDialog(
     LaunchedEffect(connecting, dialled) {
         if (dialled && !connecting) onDismiss()
     }
+    val canConnect = typed.isNotBlank() && !connecting
+    fun submit() {
+        if (!canConnect) return
+        dialled = true
+        onConnect(typed)
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Enter address") },
@@ -50,16 +57,14 @@ fun AddressDialog(
                     autoCorrectEnabled = false,
                     imeAction = ImeAction.Go,
                 ),
+                keyboardActions = KeyboardActions(onGo = { submit() }),
                 modifier = Modifier.fillMaxWidth(),
             )
         },
         confirmButton = {
             TextButton(
-                onClick = {
-                    dialled = true
-                    onConnect(typed)
-                },
-                enabled = typed.isNotBlank() && !connecting,
+                onClick = { submit() },
+                enabled = canConnect,
             ) {
                 IconLabel(Icons.Outlined.Link, if (connecting) "Connecting…" else "Connect")
             }
