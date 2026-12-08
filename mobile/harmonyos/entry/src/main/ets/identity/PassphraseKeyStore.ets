@@ -21,7 +21,7 @@ import { preferences } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
 import { taskpool, util } from '@kit.ArkTS';
-import { pbkdf2Sha256Manual } from '../crypto/Pbkdf2';
+import { nativePbkdf2Works, pbkdf2Sha256Native, pbkdf2Sha256Sync } from '../crypto/Pbkdf2';
 
 const PREFERENCES_NAME = 'cliplink_passphrase_key';
 const KEY_KEY = 'derived_key_base64';
@@ -55,24 +55,31 @@ function fixedTimeEquals(a: Uint8Array, b: Uint8Array): boolean {
   return diff === 0;
 }
 
-// The derivation, run in a TaskPool worker: its 210,000 rounds of HMAC are
-// synchronous calls (see Pbkdf2.ets), and on the UI thread they froze the app
-// for seconds - the "setting passcode" state could not even paint, and a block
-// that long risks the system's app-freeze kill. Same function, salt and
-// rounds, so the key is byte-for-byte the one every other platform derives.
+// The fallback derivation, run in a TaskPool worker: 210,000 synchronous
+// HMAC rounds froze the UI thread for seconds when run there. Same salt and
+// rounds as the system PBKDF2 and every other platform.
 @Concurrent
-async function deriveKeyOffThread(password: Uint8Array, salt: Uint8Array, iterations: number, keyLenBytes: number): Promise<Uint8Array> {
-  return pbkdf2Sha256Manual(password, salt, iterations, keyLenBytes);
+function deriveKeyOffThread(password: Uint8Array, salt: Uint8Array, iterations: number, keyLenBytes: number): Uint8Array {
+  return pbkdf2Sha256Sync(password, salt, iterations, keyLenBytes);
 }
 
 async function deriveKey(passphrase: string): Promise<Uint8Array> {
   const password: Uint8Array = stringToBytes(passphrase);
   const salt: Uint8Array = stringToBytes(FIXED_SALT);
+  if (await nativePbkdf2Works()) {
+    try {
+      return await pbkdf2Sha256Native(password, salt, ITERATIONS, KEY_LEN_BYTES);
+    } catch (e) {
+      // Fall back below.
+    }
+  }
   try {
-    return await taskpool.execute(deriveKeyOffThread, password, salt, ITERATIONS, KEY_LEN_BYTES) as Uint8Array;
+    // Copies: TaskPool moves the buffers it is handed, which left these
+    // empty for the fallback below ("convert sym key failed").
+    return await taskpool.execute(deriveKeyOffThread, password.slice(), salt.slice(), ITERATIONS, KEY_LEN_BYTES) as Uint8Array;
   } catch (e) {
-    // No worker to run it on: here, as before, rather than not at all.
-    return pbkdf2Sha256Manual(password, salt, ITERATIONS, KEY_LEN_BYTES);
+    // No worker to run it on: here rather than not at all.
+    return pbkdf2Sha256Sync(password, salt, ITERATIONS, KEY_LEN_BYTES);
   }
 }
 
