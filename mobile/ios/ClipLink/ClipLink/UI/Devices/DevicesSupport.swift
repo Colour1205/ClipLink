@@ -250,12 +250,6 @@ struct DeviceActions {
         model.unblock(row)
     }
 
-    func copyDeviceID(_ row: DeviceRow) {
-        Haptics.tap(haptics)
-        model.clipboard.copyText(row.deviceId)
-        model.showToast("Device ID copied.")
-    }
-
     func copyAddress(_ address: String) {
         Haptics.tap(haptics)
         model.clipboard.copyText(address)
@@ -304,11 +298,6 @@ struct DeviceMenuItems: View {
             } label: {
                 Label("Trust", systemImage: "checkmark.shield")
             }
-        }
-        Button {
-            actions.copyDeviceID(row)
-        } label: {
-            Label("Copy device ID", systemImage: "doc.on.doc")
         }
         if row.connected, let address = row.connectionAddress {
             Button {

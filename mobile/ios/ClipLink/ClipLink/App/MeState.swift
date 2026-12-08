@@ -13,6 +13,7 @@ struct MeSnapshot: Equatable {
     var network = NetworkStatus()
     var sweeping = false
     var hasPassphrase = false
+    var autoConnect = false
     var hasItems = false
     var hardwareBacked = false
 }
@@ -31,6 +32,7 @@ final class MeStore: ObservableObject {
         next.network = snapshot.network
         next.sweeping = snapshot.sweeping
         next.hasPassphrase = snapshot.hasPassphrase
+        next.autoConnect = snapshot.autoConnect
         next.hasItems = !snapshot.items.isEmpty
         apply(next)
     }
@@ -46,17 +48,6 @@ final class MeStore: ObservableObject {
     }
 }
 
-/// The activity log's length, on its own: it grows with every engine event and
-/// only a small badge in the Me list shows it, so only that badge redraws.
-@MainActor
-final class LogCountStore: ObservableObject {
-    @Published private(set) var count = 0
-
-    func update(_ count: Int) {
-        if count != self.count { self.count = count }
-    }
-}
-
 /// What the Synced tab lists. The tab watches this instead of the whole app
 /// model, as the Me tab does (see MeStore): a snapshot comes with every beacon
 /// heard, every log line and four times a second during a transfer, and each
@@ -67,6 +58,8 @@ struct SyncedState: Equatable {
     var blocks: [BatchGroup] = []
     var connectedCount = 0
     var network = NetworkStatus()
+    /// The device chips (see DeviceSources); empty when there is nothing to choose.
+    var deviceChoices: [DeviceChoice] = []
 }
 
 @MainActor
@@ -74,7 +67,8 @@ final class SyncedStore: ObservableObject {
     @Published private(set) var value = SyncedState()
 
     func update(from snapshot: EngineSnapshot) {
-        let next = SyncedState(items: snapshot.items, blocks: snapshot.blocks, connectedCount: snapshot.connectedCount, network: snapshot.network)
+        let next = SyncedState(items: snapshot.items, blocks: snapshot.blocks, connectedCount: snapshot.connectedCount,
+                               network: snapshot.network, deviceChoices: DeviceSources.choices(for: snapshot))
         if next != value { value = next }
     }
 }

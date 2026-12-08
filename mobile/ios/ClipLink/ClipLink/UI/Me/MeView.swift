@@ -3,8 +3,8 @@ import SwiftUI
 import UIKit
 import UserNotifications
 
-/// The Me tab: this iPhone's identity, every setting, pairing extras,
-/// network status, support screens and data - Settings-app style.
+/// The Me tab: this iPhone's identity, every setting, Auto connect, network
+/// status and data - Settings-app style. Pairing lives on the Devices tab.
 struct MeView: View {
     /// Not observed: the Me list redraws for the few fields in `me` (and for
     /// settings), not for every engine update - see MeState.swift.
@@ -27,9 +27,7 @@ struct MeView: View {
                 syncSection
                 backgroundSection
                 appearanceSection
-                pairingSection
                 networkSection
-                supportSection
                 dataSection
                 aboutSection
             }
@@ -293,46 +291,20 @@ struct MeView: View {
         )
     }
 
-    // MARK: - Pairing
-
-    private var pairingSection: some View {
-        Section {
-            Group {
-                Button {
-                    model.pairingPresented = true
-                } label: {
-                    HStack(spacing: 12) {
-                        MeRowLabel(title: "Pair a device", systemImage: "qrcode.viewfinder", tint: .blue, titleColor: .primary)
-                        Spacer(minLength: 8)
-                        Image(systemName: "chevron.right")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundColor(Color(UIColor.tertiaryLabel))
-                            .accessibilityHidden(true)
-                    }
-                }
-                .accessibilityHint("Opens the pairing screen.")
-
-                NavigationLink(destination: MePasscodeView()) {
-                    HStack(spacing: 12) {
-                        MeRowLabel(title: "Passcode", systemImage: "ellipsis.rectangle.fill", tint: .green)
-                        Spacer(minLength: 8)
-                        Text(me.value.hasPassphrase ? "On" : "Off")
-                            .foregroundColor(.secondary)
-                    }
-                    .accessibilityElement(children: .combine)
-                }
-            }
-            .meRow(transparency: transparency)
-        } header: {
-            Text("Pairing")
-        }
-    }
-
     // MARK: - Network
 
     private var networkSection: some View {
         Section {
             Group {
+                NavigationLink(destination: MeAutoConnectView()) {
+                    HStack(spacing: 12) {
+                        MeRowLabel(title: "Auto connect", systemImage: "bolt.horizontal.circle.fill", tint: .green)
+                        Spacer(minLength: 8)
+                        Text(me.value.autoConnect ? "On" : "Off")
+                            .foregroundColor(.secondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
                 MeValueRow(
                     title: "Local network",
                     systemImage: "network",
@@ -410,29 +382,6 @@ struct MeView: View {
         case .available: return "Broadcast"
         case .unavailable: return "Direct"
         case .unknown: return "Starting…"
-        }
-    }
-
-    // MARK: - Support
-
-    private var supportSection: some View {
-        Section {
-            Group {
-                NavigationLink(destination: MeDiagnosticsView()) {
-                    MeRowLabel(title: "Diagnostics", systemImage: "waveform.path.ecg", tint: Color(UIColor.systemGray))
-                }
-                NavigationLink(destination: MeActivityLogView()) {
-                    HStack(spacing: 12) {
-                        MeRowLabel(title: "Activity log", systemImage: "list.bullet.rectangle.fill", tint: Color(UIColor.systemGray))
-                        Spacer(minLength: 8)
-                        MeLogCountBadge()
-                    }
-                    .accessibilityElement(children: .combine)
-                }
-            }
-            .meRow(transparency: transparency)
-        } header: {
-            Text("Support")
         }
     }
 
@@ -517,18 +466,5 @@ struct MeThemeSwatch: View {
         .buttonStyle(.borderless)
         .accessibilityLabel(theme.name)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-}
-
-
-/// The activity log's length - the one thing in the Me list that changes with
-/// every engine event, so it redraws by itself.
-private struct MeLogCountBadge: View {
-    @ObservedObject private var counter = AppModel.shared.logCount
-
-    var body: some View {
-        Text("\(counter.count)")
-            .font(.body.monospacedDigit())
-            .foregroundColor(.secondary)
     }
 }

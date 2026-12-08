@@ -40,20 +40,31 @@ struct SyncedView: View {
     @State private var revealHidden: Set<String> = []
     /// Which cards just came in: they grow in.
     @State private var arrivals = SyncedArrivals()
+    /// The device chip picked (see DeviceSources); this session only.
+    @State private var deviceFilter = DeviceSources.all
     @Namespace private var cardZoom
 
     /// For the actions only, not watched.
     private var model: AppModel { AppModel.shared }
-    private var items: [SyncedItem] { store.value.items }
+    /// The device the list is narrowed to: the chip picked while it is still
+    /// there, else All.
+    private var filterID: String {
+        DeviceSources.resolve(deviceFilter, in: store.value.deviceChoices.map(\.id))
+    }
+    private var items: [SyncedItem] { DeviceSources.filter(store.value.items, by: filterID) }
     /// What arrived since the app started on top, the last arrival first, then
     /// everything else by time (see StackPlanner).
     private var rows: [SyncedRow] {
-        StackPlanner.rows(items: items, groups: store.value.blocks, expanded: expandedGroups)
+        let items = self.items
+        let filterID = self.filterID
+        let blocks = filterID == DeviceSources.all ? store.value.blocks : DeviceSources.blocks(store.value.blocks, keeping: items)
+        return StackPlanner.rows(items: items, groups: blocks, expanded: expandedGroups)
     }
-    /// Changes when items come in or go (not when a stack opens, which
-    /// animates itself): the cards then move to their new places.
+    /// Changes when items come in or go, or another device is picked (not
+    /// when a stack opens, which animates itself): the cards then move to
+    /// their new places.
     private var arrivalKey: [String] {
-        store.value.items.map(\.id) + store.value.blocks.map(\.id)
+        [filterID] + store.value.items.map(\.id) + store.value.blocks.map(\.id)
     }
     private var actions: SyncedItemActions { SyncedItemActions(model: model, haptics: settings.haptics) }
     /// The list goes soft behind the detail screen while it is open, from the
@@ -64,6 +75,9 @@ struct SyncedView: View {
         NavigationView {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    if !store.value.deviceChoices.isEmpty {
+                        SyncedDeviceChips(choices: store.value.deviceChoices, selection: $deviceFilter)
+                    }
                     ConnectionPill(connectedCount: store.value.connectedCount, network: store.value.network)
                         .animation(.easeInOut(duration: 0.2), value: store.value.connectedCount)
                     content
@@ -98,6 +112,7 @@ struct SyncedView: View {
                     EmptyView()
                 }
             )
+            .onChange(of: deviceFilter) { _ in dropReveal() }
             .onChange(of: detailActive) { active in
                 guard !active, let next = queuedID else { return }
                 queuedID = nil
@@ -289,6 +304,16 @@ struct SyncedView: View {
     /// ordinary cards: one deleted and sent again later comes in like any other.
     private func finishReveal() {
         reveal.reset()
+        fanIndex = [:]
+    }
+
+    /// Another device was picked: a stack half opened may not be in the list
+    /// any more, so nothing waits to slide out. Its timers stop here.
+    private func dropReveal() {
+        reveal.reset()
+        reveal.serial += 1
+        revealPlaces = [:]
+        revealHidden = []
         fanIndex = [:]
     }
 

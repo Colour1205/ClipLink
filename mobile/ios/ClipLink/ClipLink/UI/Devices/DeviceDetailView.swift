@@ -92,24 +92,6 @@ struct DeviceDetailView: View {
                 DeviceInfoRow(title: "Fingerprint", value: DeviceLabel.fingerprint(row.deviceId), digits: .monospaced)
                     .meRow(transparency: transparency)
                     .debugScrollID("debug.identity")
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Device ID")
-                        .font(.subheadline)
-                        .foregroundColor(.secondary)
-                    Text(row.deviceId)
-                        .font(.system(.caption, design: .monospaced))
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.vertical, 2)
-                .accessibilityElement(children: .combine)
-                .meRow(transparency: transparency)
-                Button {
-                    actions.copyDeviceID(row)
-                } label: {
-                    Label("Copy device ID", systemImage: "doc.on.doc")
-                }
-                .meRow(transparency: transparency)
             }
 
             Section(header: Text("Actions")) {

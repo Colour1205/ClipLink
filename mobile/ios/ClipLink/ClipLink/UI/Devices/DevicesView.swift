@@ -245,7 +245,7 @@ struct DevicesView: View {
 // MARK: - Refresh
 
 @MainActor
-private enum DevicesRefresh {
+enum DevicesRefresh {
     /// Kicks off discovery and keeps the refresh spinner up while the sweep
     /// runs (at least briefly, at most a few seconds).
     static func run(_ model: AppModel) async {

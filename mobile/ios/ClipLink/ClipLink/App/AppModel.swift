@@ -29,7 +29,6 @@ final class AppModel: ObservableObject {
     }
     /// What the Me tab watches instead of `snapshot` (see MeState.swift).
     let me = MeStore()
-    let logCount = LogCountStore()
     /// What the Synced tab watches, and the transfers its file cards show.
     let synced = SyncedStore()
     let transfers = TransfersStore()
@@ -209,7 +208,6 @@ final class AppModel: ObservableObject {
     /// Each store republishes only when its own part changed.
     private func updateStores() {
         me.update(from: snapshot)
-        logCount.update(snapshot.log.count)
         synced.update(from: snapshot)
         transfers.update(snapshot.transfers)
         devices.update(from: snapshot)
@@ -1052,6 +1050,12 @@ final class AppModel: ObservableObject {
         engine?.clearPassphrase()
     }
 
+    /// Me › Auto connect. The passcode stays either way; turning it on needs
+    /// one stored (the screen asks for it first).
+    func setAutoConnect(_ on: Bool) {
+        engine?.setAutoConnect(on)
+    }
+
     /// Me › Device Name. Empty goes back to the OS default.
     func setDeviceName(_ name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1069,20 +1073,6 @@ final class AppModel: ObservableObject {
 
     /// iOS can see the Tailscale VPN interface, unlike the other platforms.
     var detectedTailscaleIP: String? { NetworkInterfaces.tailscale() }
-
-    /// Identity, signing and storage all working (HarmonyOS' Diagnostics).
-    func runSelfTest() -> String {
-        guard let engine else { return "Self-test failed: \(startupError ?? "engine not running")" }
-        do {
-            let identity = try KeychainIdentity.loadOrCreate()
-            guard identity.publicKeyBase64 == engine.ownId else { return "Self-test failed: identity changed." }
-            let entry = try EntrySigning.sign(content: "self-test", type: Wire.EntryType.text, identity: identity)
-            guard EntrySigning.verified(entry) != nil else { return "Self-test failed: signature didn't verify." }
-            return "Self-test passed."
-        } catch {
-            return "Self-test failed: \(error)"
-        }
-    }
 
     // MARK: - Toasts
 
