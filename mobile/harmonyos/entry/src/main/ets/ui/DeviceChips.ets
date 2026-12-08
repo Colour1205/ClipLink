@@ -5,14 +5,14 @@ import { DeviceChoice, DeviceKind, choiceKey } from '../synced/DeviceChoiceModel
 import { DeviceGlyph } from './DeviceGlyph';
 
 // The pills' sizes (AnyWallet's category pills).
-export const CHIP_HEIGHT: number = 32;
+export const CHIP_HEIGHT: number = 36;
 const CHIP_GAP: number = 6;
-const CHIP_SIDE_PADDING: number = 12;
-const CHIP_ICON_SIZE: number = 14;
+const CHIP_SIDE_PADDING: number = 13;
+const CHIP_ICON_SIZE: number = 15;
 const CHIP_ICON_GAP: number = 5;
 const CHIP_DOT: number = 6;
 const ROW_GUTTER: number = 16;
-const CHIP_FONT_SIZE: number = 13;
+const CHIP_FONT_SIZE: number = 14;
 
 // One device pill: its own glass capsule with a small symbol, the name and,
 // for another device, a dot that says whether it is online. Selected, it is a

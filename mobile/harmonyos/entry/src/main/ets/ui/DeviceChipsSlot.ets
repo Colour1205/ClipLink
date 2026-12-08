@@ -7,7 +7,7 @@ import { TitleBarSlot } from './TitleBarSlot';
 // (AnyWallet, SGT-AL10).
 const SLOT_BOTTOM: number = 12;
 // Room above the chips, so they sit a little below the title.
-const SLOT_TOP: number = 8;
+const SLOT_TOP: number = 6;
 
 // The slot's fixed height: the chips row and the room above and under it. The Synced
 // list starts this much lower whenever the chips show (see syncedTopClearance).
