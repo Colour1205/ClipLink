@@ -25,6 +25,7 @@ import shellLayoutTest from './ShellLayout.test';
 import filesMediaTest from './FilesMedia.test';
 import pairingModelTest from './PairingModel.test';
 import rootTabsTest from './RootTabs.test';
+import beaconRepliesTest from './BeaconReplies.test';
 
 export default function testsuite() {
   localUnitTest();
@@ -54,4 +55,5 @@ export default function testsuite() {
   filesMediaTest();
   pairingModelTest();
   rootTabsTest();
+  beaconRepliesTest();
 }

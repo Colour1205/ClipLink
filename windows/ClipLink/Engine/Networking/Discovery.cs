@@ -91,6 +91,10 @@ public class Discovery
                     if (!TryParseBeacon(result.message, out Beacon beacon)) continue; // malformed/old-format beacon, or not a beacon
 
                     PeerDiscovered?.Invoke(beacon.DeviceId, sender, beacon.TcpPort, beacon.Proof, beacon.Address, beacon.Name);
+                    if (beacon.DeviceId != deviceID && replies.ShouldReply(sender, Environment.TickCount64))
+                    {
+                        await Reply(client, sender, EncodeBeacon(tcpPort, deviceID, getProof?.Invoke(), ownAddress, getName?.Invoke()));
+                    }
                 }
                 catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
                 {
@@ -165,6 +169,23 @@ public class Discovery
         catch (Exception ex) when (ex is FormatException or ArgumentException) // DecoderFallbackException is an ArgumentException
         {
             return null;
+        }
+    }
+
+    // Each sender heard gets this PC's beacon back by unicast (see BeaconReplies).
+    private readonly BeaconReplies replies = new();
+
+    private async Task Reply(UdpClient client, IPAddress sender, string message)
+    {
+        byte[] data = strToByte(message);
+        try
+        {
+            await client.SendAsync(data, data.Length, new IPEndPoint(sender, PORT));
+        }
+        catch (SocketException ex)
+        {
+            // The broadcasts still go out; this was only the extra path.
+            Console.WriteLine($"[discovery] reply to {sender} failed: {ex.Message}");
         }
     }
 

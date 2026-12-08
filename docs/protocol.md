@@ -67,6 +67,8 @@ All four apps (Windows, Android, HarmonyOS and iOS) follow this page, which is w
 
 **When broadcast is blocked.** iOS often does not allow broadcast. The iPhone app also sends beacons straight to the addresses around its own on the local network, and the other apps hear them like any other beacon.
 
+**When broadcast works one way only.** A Wi-Fi router or a phone saving power can drop one device's broadcasts while the other device's get through. So the Windows, Android and HarmonyOS apps answer each beacon they hear: they send their own beacon straight back to the sender's address, on port 49000, at most once every 10 seconds per sender. Then two devices find each other as long as either one hears the other. The answer is an ordinary beacon, so older builds read it like any other.
+
 **Off the local network.** Beacons do not cross networks. A device that knows another device's address (typed in, in a pairing code, or sent in the beacon of a device it trusts) can connect to it directly. The Windows app retries a trusted device's saved address every 30 seconds.
 
 ## Connecting
