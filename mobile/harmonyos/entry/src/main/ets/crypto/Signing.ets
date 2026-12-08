@@ -30,6 +30,7 @@
 
 import { util } from '@kit.ArkTS';
 import { DeviceIdentity, verifyRawSignature } from '../identity/DeviceIdentity';
+import { EntryBatch, validEntryBatch } from './EntryBatch';
 
 const base64Helper = new util.Base64Helper();
 
@@ -49,6 +50,9 @@ export interface ClipboardEntry {
   // safe last part (storage/PictureNames.ets) before it names a file. Builds
   // that do not know it ignore it.
   Name?: string;
+  // Set when one action sent this entry together with others; see
+  // EntryBatch.ets. Unsigned like Name, and read through validEntryBatch.
+  Batch?: EntryBatch;
 }
 
 // A Name longer than this is cut to it when an entry is stored. A real one is
@@ -104,9 +108,10 @@ export function withoutLoneSurrogates(text: string): string {
 
 // The copy of a received entry that is stored, applied and relayed: the five
 // signed fields with `timestamp` as its Timestamp, plus its Name when
-// entryNameOf keeps one. Fields this build does not know are left out, so a
-// peer cannot store anything else here from now on; Windows, which reads an
-// entry into a class, never relayed them either. (History that a 2.2 build
+// entryNameOf keeps one and its Batch when validEntryBatch keeps one. Fields
+// this build does not know are left out, so a peer cannot store anything
+// else here from now on; Windows, which reads an entry into a class, never
+// relayed them either. (History that a 2.2 build
 // stored kept each entry as it was parsed, so an entry from then can still
 // carry a field of its own until it leaves the history. That is harmless:
 // every build ignores fields it does not know.)
@@ -120,6 +125,8 @@ export function storedEntry(entry: ClipboardEntry, timestamp: string): Clipboard
   };
   const name: string | null = entryNameOf(entry);
   if (name !== null) stored.Name = name;
+  const batch: EntryBatch | null = validEntryBatch(entry.Batch);
+  if (batch !== null) stored.Batch = batch;
   return stored;
 }
 
@@ -174,8 +181,8 @@ export function canonicalTimestamp(timestamp: string): string {
   return paddedDotNetTimestamp(timestamp) ?? timestamp;
 }
 
-// The text an entry's signature is over. Name is not part of it, so an entry
-// signs and verifies the same with or without one.
+// The text an entry's signature is over. Name and Batch are not part of it,
+// so an entry signs and verifies the same with or without them.
 export function signedText(entry: ClipboardEntry): string {
   return `${entry.Content}:${entry.Type}:${entry.DeviceId}:${entry.Timestamp}`;
 }

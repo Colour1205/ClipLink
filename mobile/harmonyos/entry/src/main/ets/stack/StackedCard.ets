@@ -216,9 +216,16 @@ export struct StackedCard {
     return (1 - Math.min(1, this.progress * 1.5)) * (1 - this.fade);
   }
 
+  // The handle's name. It counts what the handle shows (shownBehind): while a
+  // finger holds a stack that has just popped, `behind` is already 0 but the
+  // handle is still drawn.
   private expandName(): string {
     void this.language;
-    return resCount(getContext(this) as common.Context, $r('app.plural.stack_expand_name'), this.behind);
+    // The host context of this component's UI, not getContext(this), which
+    // can fall back to another context while the page is coming up.
+    const context: Context | undefined = this.getUIContext().getHostContext();
+    if (context === undefined) return '';
+    return resCount(context as common.Context, $r('app.plural.stack_expand_name'), this.shownBehind());
   }
 
   // The bottom edge of one layer, as it slides: y from the card's bottom.

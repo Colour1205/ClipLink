@@ -15,6 +15,7 @@ import socket from '@ohos.net.socket';
 import { util } from '@kit.ArkTS';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { normalizeDeviceName } from '../identity/DeviceName';
+import { BeaconReplies } from './BeaconReplies';
 
 const PORT = 49000;
 const BROADCAST_ADDRESS = '255.255.255.255';
@@ -123,6 +124,8 @@ export class Discovery {
   private turn: Promise<void> = Promise.resolve();
   // Sends one beacon now, for as long as the socket it belongs to is up.
   private sendNow: (() => void) | null = null;
+  // Each sender heard gets this device's beacon back by unicast (see BeaconReplies).
+  private replies: BeaconReplies = new BeaconReplies();
 
   onPeerDiscovered(callback: (beacon: PeerBeacon) => void): void {
     this.peerCallback = callback;
@@ -174,11 +177,19 @@ export class Discovery {
     const udp = socket.constructUDPSocketInstance();
     this.udp = udp;
 
+    const beaconText = (): string => encodeBeacon(tcpPort, deviceId, getProof(), getOwnAddress(), getOwnName());
+
     udp.on('message', (info: socket.SocketMessageInfo) => {
       const text = this.decoder.decodeToString(new Uint8Array(info.message));
       const beacon: PeerBeacon | null = parseBeacon(text, info.remoteInfo.address);
       if (beacon === null) return;
       this.peerCallback?.(beacon);
+      if (beacon.deviceId === deviceId || this.udp !== udp) return;
+      if (!this.replies.shouldReply(beacon.senderIp, Date.now())) return;
+      udp.send({ data: beaconText(), address: { address: beacon.senderIp, port: PORT } })
+        .catch((e: BusinessError) => {
+          this.errorCallback?.('reply', e);
+        });
     });
 
     try {
@@ -199,8 +210,7 @@ export class Discovery {
     const send = (): void => {
       // A beacon after a stop (a late follow-up below) is not sent.
       if (this.udp !== udp) return;
-      const message = encodeBeacon(tcpPort, deviceId, getProof(), getOwnAddress(), getOwnName());
-      udp.send({ data: message, address: { address: BROADCAST_ADDRESS, port: PORT } })
+      udp.send({ data: beaconText(), address: { address: BROADCAST_ADDRESS, port: PORT } })
         .catch((e: BusinessError) => {
           this.errorCallback?.('send', e);
         });
@@ -221,6 +231,7 @@ export class Discovery {
       this.sendTimerId = -1;
     }
     this.sendNow = null;
+    this.replies.clear();
     const udp = this.udp;
     this.udp = null;
     if (udp !== null) {

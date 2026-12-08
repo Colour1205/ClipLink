@@ -16,7 +16,7 @@ namespace ClipboardDaemon.Storage;
 public static class ReceivedFiles
 {
     private const string ImagePrefix = "ClipLink image ";
-    private const int MaxImages = 50;
+    private const int MaxImages = 100;
 
     // The names SaveImage writes: the hash, and " (n)" if a different file
     // already had that name. Nothing else counts as a received image - not
@@ -129,19 +129,20 @@ public static class ReceivedFiles
     }
 
     // "Clear synced history": every image `label` received goes too - but
-    // keep, the one the clipboard refers to now (ClipboardSync.
-    // ImageFileOnClipboard): a clear leaves the clipboard alone, and pasting
-    // it into a folder needs the file. Trimmed like any other later. Best
+    // keep, the ones the clipboard refers to now (ClipboardSync.
+    // ImageFilesOnClipboard): a clear leaves the clipboard alone, and pasting
+    // them into a folder needs the files. Trimmed like any other later. Best
     // effort - one an app still has open stays.
-    public static void DeleteImages(string label, string? keep)
+    public static void DeleteImages(string label, IReadOnlyCollection<string> keep)
     {
         string dir = ImagesPath(label);
         try
         {
             if (!Directory.Exists(dir)) return;
+            var kept = keep.Select(Path.GetFullPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
             foreach (var file in Images(dir).ToList())
             {
-                if (keep != null && string.Equals(file.FullName, Path.GetFullPath(keep), StringComparison.OrdinalIgnoreCase)) continue;
+                if (kept.Contains(file.FullName)) continue;
                 TryDelete(file.FullName);
             }
         }

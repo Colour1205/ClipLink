@@ -17,18 +17,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.uaena.cliplink.service.ClipLinkService
 import io.uaena.cliplink.share.ShareOutcome
+import io.uaena.cliplink.ui.rememberSlowWork
 import io.uaena.cliplink.ui.theme.ClipLinkTheme
-import kotlinx.coroutines.delay
 
 /**
  * "Share to ClipLink" from any app's share sheet: text, one file or many.
@@ -43,7 +38,7 @@ import kotlinx.coroutines.delay
  * (the system's share sheet has to be able to start it), so ANY app on this
  * phone can fire a SEND intent at it, and whatever it carries is signed with
  * this phone's key and sent to every paired device - where, with "Copy
- * received items automatically" on, it also lands on the clipboard - with no
+ * received items" on, it also lands on the clipboard - with no
  * confirmation here. That is the same reach every share target (a messenger,
  * a notes app) gives every other app, and a prompt on each share would defeat
  * the one-tap "share to ClipLink" this screen exists for. It is a documented
@@ -80,18 +75,12 @@ class ShareReceiverActivity : ComponentActivity() {
         // is touching - so after a moment it says what it's doing.
         setContent {
             ClipLinkTheme(dynamicColor = engine.deviceSettings.dynamicColor) {
-                var showProgress by remember { mutableStateOf(false) }
-                LaunchedEffect(Unit) {
-                    delay(PROGRESS_DELAY_MS)
-                    showProgress = true
-                }
-                if (showProgress) SendingCard()
+                if (rememberSlowWork()) SendingCard()
             }
         }
 
         engine.shareIn(text, uris) { outcome ->
-            val problems = outcome.failed || outcome.unreadable > 0 || outcome.tooLarge.isNotEmpty() ||
-                outcome.skipped > 0
+            val problems = outcome.failed || outcome.unreadable > 0 || outcome.skipped > 0
             finishWith(outcome.message, if (problems) Toast.LENGTH_LONG else Toast.LENGTH_SHORT)
         }
     }
@@ -103,10 +92,6 @@ class ShareReceiverActivity : ComponentActivity() {
     private fun finishWith(message: String, duration: Int) {
         Toast.makeText(applicationContext, message, duration).show()
         finish()
-    }
-
-    private companion object {
-        const val PROGRESS_DELAY_MS = 500L
     }
 }
 

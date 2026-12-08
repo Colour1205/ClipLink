@@ -57,6 +57,7 @@ import com.google.zxing.common.HybridBinarizer
 import io.uaena.cliplink.ui.icons.Icons
 import io.uaena.cliplink.ui.icons.automirrored.filled.ArrowBack
 import io.uaena.cliplink.ui.icons.filled.CameraAlt
+import io.uaena.cliplink.ui.icons.outlined.Settings
 import java.util.concurrent.Executors
 
 // Reused across frames rather than allocated per-frame - safe because
@@ -123,7 +124,7 @@ fun ScanScreen(
             }
             Spacer(Modifier.width(4.dp))
             Text(
-                "Scan a device's code",
+                "Scan QR code",
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
@@ -133,18 +134,9 @@ fun ScanScreen(
         Spacer(Modifier.height(20.dp))
 
         if (!hasCamera) {
-            UnavailableCard(
-                "This device has no camera to scan with. Go back and use \"Pair by address\" instead.",
-            )
+            UnavailableCard("No camera on this device")
         } else if (hasPermission) {
             CameraPreview(onResult = onResult, onUnavailable = { onUnavailable(CAMERA_UNAVAILABLE_MESSAGE) })
-            Spacer(Modifier.height(16.dp))
-            Text(
-                "Point the camera at the other device's pairing code. A scan alone can't trust " +
-                    "it - each device still asks its owner to confirm.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         } else {
             Surface(
                 shape = RoundedCornerShape(28.dp),
@@ -162,21 +154,16 @@ fun ScanScreen(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        if (permanentlyDenied) {
-                            "Camera access is turned off for ClipLink. Turn it on in the app's " +
-                                "settings to scan a code."
-                        } else {
-                            "Camera access is needed to scan a code."
-                        },
+                        if (permanentlyDenied) "Camera access is off" else "Camera access needed",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Spacer(Modifier.height(16.dp))
                     if (permanentlyDenied) {
-                        Button(onClick = { openAppSettings(context) }) { Text("Open app settings") }
+                        Button(onClick = { openAppSettings(context) }) { IconLabel(Icons.Outlined.Settings, "Open settings") }
                     } else {
                         Button(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) {
-                            Text("Grant camera access")
+                            IconLabel(Icons.Filled.CameraAlt, "Allow camera")
                         }
                     }
                 }
@@ -186,7 +173,7 @@ fun ScanScreen(
 }
 
 private const val CAMERA_UNAVAILABLE_MESSAGE =
-    "The camera isn't available right now. You can still pair by address."
+    "Camera unavailable. Pair by address instead."
 
 @Composable
 private fun UnavailableCard(message: String) {

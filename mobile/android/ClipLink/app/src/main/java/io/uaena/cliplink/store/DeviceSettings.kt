@@ -120,7 +120,22 @@ class DeviceSettings(context: Context) {
             prefs.edit().putBoolean(DYNAMIC_COLOR_KEY, value).apply()
         }
 
+    /**
+     * The Auto connect switch, or null when nothing was ever stored (a build
+     * from before the switch): see [io.uaena.cliplink.engine.AutoConnect.resolve]
+     * for what that reads as. commit(), not apply(): the engine reads it back
+     * on another thread right after it is written.
+     */
+    var autoConnect: Boolean?
+        get() = if (prefs.contains(AUTO_CONNECT_KEY)) prefs.getBoolean(AUTO_CONNECT_KEY, false) else null
+        set(value) {
+            val edit = prefs.edit()
+            if (value == null) edit.remove(AUTO_CONNECT_KEY) else edit.putBoolean(AUTO_CONNECT_KEY, value)
+            edit.commit()
+        }
+
     private companion object {
+        const val AUTO_CONNECT_KEY = "auto_connect"
         const val DEVICE_NAME_KEY = "device_name"
         const val TAILSCALE_IP_KEY = "tailscale_ip"
         const val KEEP_ALIVE_KEY = "keep_alive"

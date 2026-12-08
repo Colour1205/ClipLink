@@ -6,44 +6,51 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media.Imaging;
-using QRCoder;
+using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage.Streams;
-using Windows.System;
 
 namespace ClipLink;
 
-// Paired and nearby devices (the engine's stable order), plus the pairing
-// view ("Add device"): this PC's QR code, its pairing info and pair by
-// address. Opening it ends any quiet time for devices whose requests were
+// Paired and blocked devices (the engine's stable order) - side by side with
+// the picked one's detail on a wide window (DevicesPage.Wide.cs) - plus the
+// pairing view ("Add device"): the devices nearby that aren't paired, or this
+// PC's QR code; and pasting pairing info, pairing by address and Auto
+// connect. Opening it ends any quiet time for devices whose requests were
 // ignored or removed (ClipLinkEngine.LiftRequestQuiet).
 public sealed partial class DevicesPage : Page
 {
     private readonly EngineHost host = App.Host;
     private bool pairViewOpen;
     private string? pairingPayload;
-    private bool pairing; // a pair-by-address is in progress
+    private bool pasting; // pasted pairing info is being paired with
+    private readonly DelayedIndicator qrBusy;
+    private readonly DelayedIndicator pasteBusy;
 
     public DevicesPage()
     {
         InitializeComponent();
+        qrBusy = new DelayedIndicator(QrProgress);
+        pasteBusy = new DelayedIndicator(PasteBusy);
         zoom = new CardZoom(DetailZoom, DetailView, DeviceList, ListBackdrop, DetailCover, null);
         EngineBanner.Track(StatusBanner, host);
         WheelScroll.Attach(DeviceList);
-        WheelScroll.Attach(PairView);
+        WheelScroll.Attach(NearbyView);
+        WheelScroll.Attach(ThisDeviceView);
         PairTitle.ItemsSource = new[] { "Devices", "Add a device" };
+        PairSwitch.SelectedIndex = 0;
+        SizeChanged += (_, _) => ApplyLayout();
         Loaded += (_, _) =>
         {
             // A device's detail view follows its row: renamed, connected,
             // blocked, gone.
             host.PairedDevices.CollectionChanged += Devices_Changed;
-            host.NearbyDevices.CollectionChanged += Devices_Changed;
             host.BlockedDevices.CollectionChanged += Devices_Changed;
+            ApplyLayout();
         };
         Unloaded += (_, _) =>
         {
             // Navigated to another page: back to the list.
             host.PairedDevices.CollectionChanged -= Devices_Changed;
-            host.NearbyDevices.CollectionChanged -= Devices_Changed;
             host.BlockedDevices.CollectionChanged -= Devices_Changed;
             CloseDetail();
             zoom.Finish(); // one still closing
@@ -52,9 +59,12 @@ public sealed partial class DevicesPage : Page
         QrCard.SizeChanged += (_, e) => LayOutQrCard(e.NewSize.Width);
     }
 
+    // The nearby list's quiet picture, while it is empty.
+    public Visibility NoNearby(bool any) => any ? Visibility.Collapsed : Visibility.Visible;
+
     private void Escape_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        if (detailKey != null)
+        if (detailKey != null && !wide)
         {
             CloseDetail(animate: true);
             args.Handled = true;
@@ -82,31 +92,44 @@ public sealed partial class DevicesPage : Page
             pairViewOpen = open;
             DeviceList.Visibility = ListTitle.Visibility = AddDeviceButton.Visibility = open ? Visibility.Collapsed : Visibility.Visible;
             PairView.Visibility = PairTitle.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            // Wide, the detail pane steps aside for the pairing view and comes back after it.
+            if (wide)
+            {
+                DetailZoom.Visibility = open || detailKey == null ? Visibility.Collapsed : Visibility.Visible;
+                SizePane();
+            }
             if (open)
             {
                 host.Engine.LiftRequestQuiet();
-                PairView.ChangeView(null, 0, null, disableAnimation: true);
+                NearbyView.ChangeView(null, 0, null, disableAnimation: true);
                 _ = LoadPairingInfoAsync();
-                // After the view has been laid out: a control that has only
-                // just become visible can't take focus yet.
                 DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
-                    () => AddressBox.Focus(FocusState.Programmatic));
+                    () => PairSwitch.Focus(FocusState.Programmatic));
             }
             else
             {
                 PairResult.IsOpen = false;
+                if (wide) FollowFirst();
             }
         }
+    }
+
+    // Nearby, or this PC's code.
+    private void PairSwitch_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        bool nearby = PairSwitch.SelectedIndex != 1;
+        NearbyView.Visibility = nearby ? Visibility.Visible : Visibility.Collapsed;
+        ThisDeviceView.Visibility = nearby ? Visibility.Collapsed : Visibility.Visible;
     }
 
     // ---- this PC's code ---------------------------------------------------
 
     private async Task LoadPairingInfoAsync()
     {
-        QrProgress.Visibility = Visibility.Visible;
+        qrBusy.Start();
         CopyPairingButton.IsEnabled = false;
         PairingName.Text = host.Engine.DeviceName;
-        _ = ShowOwnAddressesAsync();
+        PairingFingerprint.Text = $"Fingerprint: {DeviceLabel.Fingerprint(host.Engine.DeviceId)}";
         try
         {
             // Looks up the Tailscale address afresh (runs its CLI).
@@ -115,7 +138,7 @@ public sealed partial class DevicesPage : Page
             // info in it (see PairingLink): a phone's own scanner opens its
             // ClipLink app, or the website when it has none. Copy still copies
             // the bare info.
-            byte[] png = await Task.Run(() => MakeQr(PairingLink.Wrap(payload)));
+            byte[] png = await Task.Run(() => PairingCode.MakeQr(PairingLink.Wrap(payload)));
             using var stream = new InMemoryRandomAccessStream();
             await stream.WriteAsync(png.AsBuffer());
             stream.Seek(0);
@@ -132,62 +155,8 @@ public sealed partial class DevicesPage : Page
         }
         finally
         {
-            QrProgress.Visibility = Visibility.Collapsed;
+            qrBusy.Stop();
         }
-    }
-
-    // "This PC's address: ..." under Pair by address - what to type into
-    // the other device when pairing that way from there.
-    private async Task ShowOwnAddressesAsync()
-    {
-        var addresses = await Task.Run(LanAddresses);
-        if (host.Engine.TailscaleAddress is { } tailscale && !addresses.Contains(tailscale)) addresses.Add(tailscale);
-        OwnAddresses.Text = addresses.Count == 0 ? ""
-            : $"This PC's {(addresses.Count == 1 ? "address is" : "addresses are")} {string.Join(" · ", addresses)} - enter {(addresses.Count == 1 ? "it" : "one")} on the other device to pair from there.";
-        OwnAddresses.Visibility = addresses.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-    }
-
-    // This PC's IPv4 addresses on the networks it's really on: adapters that
-    // are up and have a default gateway (so not Hyper-V/WSL's internal
-    // switches or the loopback), link-local ones left out.
-    private static List<string> LanAddresses()
-    {
-        var found = new List<string>();
-        try
-        {
-            foreach (var nic in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
-            {
-                if (nic.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up
-                    || nic.NetworkInterfaceType == System.Net.NetworkInformation.NetworkInterfaceType.Loopback) continue;
-                var ip = nic.GetIPProperties();
-                if (!ip.GatewayAddresses.Any(g => g.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork
-                    && !g.Address.Equals(System.Net.IPAddress.Any))) continue;
-                foreach (var unicast in ip.UnicastAddresses)
-                {
-                    var address = unicast.Address;
-                    if (address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork) continue;
-                    byte[] b = address.GetAddressBytes();
-                    if (b[0] == 169 && b[1] == 254) continue;
-                    string text = address.ToString();
-                    if (!found.Contains(text)) found.Add(text);
-                }
-            }
-        }
-        catch (System.Net.NetworkInformation.NetworkInformationException ex)
-        {
-            Console.WriteLine($"[app] couldn't list this PC's addresses: {ex.Message}");
-        }
-        return found;
-    }
-
-    // QRCoder's PNG writer needs no System.Drawing. Error correction M, as
-    // on Android: the payload is long, and Q's denser code is harder for a
-    // phone to read off a screen.
-    private static byte[] MakeQr(string payload)
-    {
-        using var generator = new QRCodeGenerator();
-        using var data = generator.CreateQrCode(payload, QRCodeGenerator.ECCLevel.M);
-        return new PngByteQRCode(data).GetGraphic(8);
     }
 
     // Side by side when there's room, the text under the code when not.
@@ -203,95 +172,61 @@ public sealed partial class DevicesPage : Page
     private void CopyPairingInfo_Click(object sender, RoutedEventArgs e)
     {
         if (pairingPayload == null) return;
-        if (!host.CopyText(pairingPayload)) App.MainAppWindow.ToastError("Couldn't copy", "Another app is using the clipboard. Try again.");
+        if (!host.CopyText(pairingPayload)) App.MainAppWindow.ToastError("Couldn't copy", "Try again.");
     }
 
-    // ---- pair by address ----------------------------------------------------
+    // ---- the other ways to pair ----------------------------------------------
 
-    private void AddressBox_KeyDown(object sender, KeyRoutedEventArgs e)
+    // Pairing info (or a pairing link, or an address) copied on another
+    // device or from the website: paired with straight from the clipboard.
+    private async void PastePairing_Click(object sender, RoutedEventArgs e)
     {
-        if (e.Key == VirtualKey.Enter)
+        if (pasting) return;
+        string text;
+        try
         {
-            e.Handled = true;
-            Connect_Click(sender, e);
+            var content = Clipboard.GetContent();
+            text = content.Contains(StandardDataFormats.Text) ? (await content.GetTextAsync()).Trim() : "";
         }
-    }
-
-    private async void Connect_Click(object sender, RoutedEventArgs e)
-    {
-        if (pairing) return;
-        string address = AddressBox.Text.Trim();
-        if (address.Length == 0)
+        catch (Exception ex)
         {
-            ShowResult(InfoBarSeverity.Warning, "Enter an address first.", "The other device's IP address, or its pairing info.");
-            AddressBox.Focus(FocusState.Programmatic);
+            Console.WriteLine($"[app] couldn't read the clipboard: {ex.Message}");
+            text = "";
+        }
+        if (text.Length == 0)
+        {
+            PairOutcomeText.Show(PairResult, InfoBarSeverity.Warning, "Nothing to paste", "Copy the other device's pairing info first.");
             return;
         }
-        pairing = true;
-        ConnectButton.IsEnabled = false;
-        Connecting.Visibility = Visibility.Visible;
+        pasting = true;
+        PastePairingButton.IsEnabled = false;
         PairResult.IsOpen = false;
+        pasteBusy.Start();
         try
         {
             // Never throws; up to ~20 s when nothing answers.
-            var outcome = await host.Engine.PairByAddressAsync(address);
-            Console.WriteLine($"[app] pair by address: {outcome}");
-            var (severity, title, message) = Describe(outcome);
-            ShowResult(severity, title, message);
+            var outcome = await host.Engine.PairByAddressAsync(text);
+            Console.WriteLine($"[app] pair by pasted info: {outcome}");
+            PairOutcomeText.Show(PairResult, outcome);
         }
         finally
         {
-            pairing = false;
-            ConnectButton.IsEnabled = true;
-            Connecting.Visibility = Visibility.Collapsed;
+            pasting = false;
+            PastePairingButton.IsEnabled = true;
+            pasteBusy.Stop();
         }
     }
 
-    private static (InfoBarSeverity, string, string) Describe(PairOutcome outcome) => outcome switch
-    {
-        PairOutcome.Connected => (InfoBarSeverity.Success, "Connected.",
-            "That device was already paired - it's syncing now."),
-        PairOutcome.PairedByPasscode => (InfoBarSeverity.Success, "Paired.",
-            "Both devices have the same passcode, so they trust each other. Syncing now."),
-        PairOutcome.Pending => (InfoBarSeverity.Informational, "Found it.",
-            "Trust the pairing request here, and on the other device too."),
-        PairOutcome.Busy => (InfoBarSeverity.Warning, "Another request is waiting.",
-            "Trust or ignore that one first, then try again."),
-        PairOutcome.Refused => (InfoBarSeverity.Error, "The other device said no.",
-            "It may have blocked this PC. Otherwise try again, or give both devices the same passcode."),
-        PairOutcome.Unreachable => (InfoBarSeverity.Error, "Nothing answered.",
-            "Check the address, that ClipLink is running there, and that both devices are on the same network or on Tailscale."),
-        PairOutcome.InvalidAddress => (InfoBarSeverity.Error, "That isn't an address.",
-            "Enter an IP address or host name (a port after a colon if it isn't 49000), or paste the other device's pairing info."),
-        PairOutcome.ThisDevice => (InfoBarSeverity.Warning, "That's this PC.",
-            "Enter the other device's address."),
-        PairOutcome.Blocked => (InfoBarSeverity.Warning, "That device is blocked.",
-            "Unblock it on the Devices page first."),
-        _ => (InfoBarSeverity.Error, "ClipLink isn't syncing right now.",
-            "See the message at the top of the page."),
-    };
+    private async void EnterAddress_Click(object sender, RoutedEventArgs e) => await PairByAddressDialog.ShowAsync(host);
 
-    private void ShowResult(InfoBarSeverity severity, string title, string message)
-    {
-        PairResult.Severity = severity;
-        PairResult.Title = title;
-        PairResult.Message = message;
-        PairResult.IsOpen = true;
-        // It can be below the fold on a small window.
-        PairResult.StartBringIntoView();
-    }
+    private void AutoConnect_Click(object sender, RoutedEventArgs e) => App.MainAppWindow.OpenAutoConnect();
 
     // ---- device rows --------------------------------------------------------
 
     private static DeviceRow? RowOf(object sender) => (sender as FrameworkElement)?.DataContext as DeviceRow;
 
-    private void CopyId(DeviceRow row)
-    {
-        if (!host.CopyText(row.PublicKey)) App.MainAppWindow.ToastError("Couldn't copy", "Another app is using the clipboard. Try again.");
-    }
-
     // The menu on a card's three dots, and on its right-click: block it (or,
-    // for a blocked one, unblock it), and copy its id.
+    // for a blocked one, unblock it).
     private MenuFlyout MenuFor(DeviceRow row)
     {
         var flyout = new MenuFlyout();
@@ -307,10 +242,6 @@ public sealed partial class DevicesPage : Page
             block.Click += async (_, _) => await BlockAsync(row);
             flyout.Items.Add(block);
         }
-        flyout.Items.Add(new MenuFlyoutSeparator());
-        var copy = new MenuFlyoutItem { Text = "Copy device ID", Icon = new SymbolIcon(Symbol.Copy) };
-        copy.Click += (_, _) => CopyId(row);
-        flyout.Items.Add(copy);
         return flyout;
     }
 
@@ -353,7 +284,7 @@ public sealed partial class DevicesPage : Page
         if (row.Trusted)
         {
             bool confirmed = await App.MainAppWindow.ConfirmAsync($"Block {name}?",
-                $"{name} is removed from your paired devices and stops syncing with this PC. It can't ask to pair again, and nothing from it is shown, until you unblock it.",
+                "It stops syncing and can't ask to pair until you unblock it.",
                 "Block");
             if (!confirmed) return;
         }
@@ -371,11 +302,18 @@ public sealed partial class DevicesPage : Page
     private string? detailKey;
     private DeviceRow? detailRow;
 
+    // Only paired and blocked devices have a detail view (a nearby one is on
+    // the pairing view); one that becomes neither leaves it.
     private DeviceRow? FindRow(string key) =>
-        host.PairedDevices.Concat(host.NearbyDevices).Concat(host.BlockedDevices).FirstOrDefault(row => row.PublicKey == key);
+        host.PairedDevices.Concat(host.BlockedDevices).FirstOrDefault(row => row.PublicKey == key);
 
     private void ShowDetail(DeviceRow row)
     {
+        if (wide)
+        {
+            ShowInPane(row);
+            return;
+        }
         // Already open, or opening (a second click on it).
         if (detailKey == row.PublicKey) return;
         // One still closing is put away at once: the list takes taps while a
@@ -396,7 +334,7 @@ public sealed partial class DevicesPage : Page
         if (face == null || at is not { } from || !ZoomIn(face, from, listWas)) DeviceList.Visibility = Visibility.Collapsed;
         // Keyboard users land on the first action.
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
-            () => (DetailTrust.Visibility == Visibility.Visible ? DetailTrust : DetailBlock).Focus(FocusState.Programmatic));
+            () => (DetailRemove.Visibility == Visibility.Visible ? DetailRemove : DetailBlock).Focus(FocusState.Programmatic));
     }
 
     // Back to the list: the detail zooms back onto its card (not when it is
@@ -405,6 +343,11 @@ public sealed partial class DevicesPage : Page
     private void CloseDetail(bool animate = false)
     {
         if (detailKey is not { } key) return;
+        if (wide)
+        {
+            ClearPane();
+            return;
+        }
         bool zoomBack = animate && MotionPreference.Enabled && !pairViewOpen && DetailZoom.ActualWidth > 0;
         // (Before the list is shown: an open still running would put it away as it ends.)
         if (!zoomBack) zoom.Finish();
@@ -441,7 +384,7 @@ public sealed partial class DevicesPage : Page
     private FrameworkElement? CardOf(string key)
     {
         if (FindRow(key) is not { } row) return null;
-        foreach (var list in new[] { PairedList, NearbyList, BlockedList })
+        foreach (var list in new[] { PairedList, BlockedList })
         {
             if (list.ContainerFromItem(row) is DependencyObject container && CardZoom.FindNamed(container, "CardFace") is { } face) return face;
         }
@@ -508,6 +451,7 @@ public sealed partial class DevicesPage : Page
     private void Devices_Changed(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
     {
         if (detailKey != null) RefreshDetail();
+        else if (wide && !pairViewOpen) FollowFirst();
     }
 
     private void DetailRow_Changed(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -521,6 +465,7 @@ public sealed partial class DevicesPage : Page
         if (FindRow(key) is not { } row)
         {
             CloseDetail(); // it left the list while its view was open
+            if (wide && !pairViewOpen) FollowFirst();
             return;
         }
         if (!ReferenceEquals(row, detailRow))
@@ -531,9 +476,10 @@ public sealed partial class DevicesPage : Page
         }
 
         DetailTitle.ItemsSource = new[] { "Devices", row.Title };
-        DetailTrust.Visibility = row.CanTrust ? Visibility.Visible : Visibility.Collapsed;
+        PaneTitle.Text = row.Title;
         DetailRemove.Visibility = row.Trusted ? Visibility.Visible : Visibility.Collapsed;
-        DetailBlock.Content = row.Blocked ? "Unblock" : "Block";
+        DetailBlockText.Text = row.Blocked ? "Unblock" : "Block";
+        DetailBlockIcon.Glyph = row.Blocked ? "" : "";
 
         // Every address it can be reached at; the one the live connection runs
         // over is marked.
@@ -562,17 +508,12 @@ public sealed partial class DevicesPage : Page
         DetailNoAddresses.Visibility = row.Addresses.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
         // The fingerprint comes from the id, so it is the same on every device
-        // that shows it - a name is whatever the device calls itself.
+        // that shows it - a name is whatever the device calls itself. (Never
+        // the full id: the fingerprint is what devices are told apart by.)
         DetailFacts.Text =
             $"Status: {row.Status}\n" +
             $"Name: {row.Listing.Name ?? "not known yet"}\n" +
-            $"Fingerprint: {DeviceLabel.Fingerprint(row.PublicKey)}\n" +
-            $"Device ID: {row.PublicKey}";
-    }
-
-    private void DetailTrust_Click(object sender, RoutedEventArgs e)
-    {
-        if (detailRow is { } row) Trust_Click(DetailTrust, e, row);
+            $"Fingerprint: {DeviceLabel.Fingerprint(row.PublicKey)}";
     }
 
     private async void DetailRemove_Click(object sender, RoutedEventArgs e)
@@ -587,20 +528,11 @@ public sealed partial class DevicesPage : Page
         else await BlockAsync(row);
     }
 
-    private void DetailCopyId_Click(object sender, RoutedEventArgs e)
+    // A nearby device: trusted here. (It connects once it trusts this PC
+    // too; it then leaves the nearby list for the paired one.)
+    private void Pair_Click(object sender, RoutedEventArgs e)
     {
-        if (detailRow is { } row) CopyId(row);
-    }
-
-    private void Trust_Click(object sender, RoutedEventArgs e)
-    {
-        if (RowOf(sender) is { } row) Trust_Click(sender, e, row);
-    }
-
-    private void Trust_Click(object sender, RoutedEventArgs e, DeviceRow row)
-    {
-        // (It connects once it trusts this PC too; its row shows where it stands.)
-        host.Engine.TrustDevice(row.PublicKey);
+        if (RowOf(sender) is { } row) host.Engine.TrustDevice(row.PublicKey);
     }
 
     private async void Remove_Click(object sender, RoutedEventArgs e)
@@ -612,7 +544,7 @@ public sealed partial class DevicesPage : Page
     {
         string name = row.Title;
         bool confirmed = await App.MainAppWindow.ConfirmAsync($"Remove {name}?",
-            $"This PC stops syncing with {name} and won't trust it any more. To sync again, pair them again.",
+            "It stops syncing until you pair again.",
             "Remove");
         if (!confirmed) return;
         host.Engine.UntrustDevice(row.PublicKey);

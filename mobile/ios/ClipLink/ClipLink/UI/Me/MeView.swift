@@ -3,8 +3,8 @@ import SwiftUI
 import UIKit
 import UserNotifications
 
-/// The Me tab: this iPhone's identity, every setting, pairing extras,
-/// network status, support screens and data - Settings-app style.
+/// The Me tab: this iPhone's identity, every setting, Auto connect, network
+/// status and data - Settings-app style. Pairing lives on the Devices tab.
 struct MeView: View {
     /// Not observed: the Me list redraws for the few fields in `me` (and for
     /// settings), not for every engine update - see MeState.swift.
@@ -15,7 +15,7 @@ struct MeView: View {
     @State private var refreshStatus: UIBackgroundRefreshStatus = .available
     @State private var lowPowerMode = false
     @State private var notificationsDenied = false
-    /// "Notify about new items" was switched on here, so a denial (which
+    /// "New item notifications" was switched on here, so a denial (which
     /// snaps the switch back off) can still point the way to Settings.
     @State private var notifyRequested = false
     @State private var confirmingClear = false
@@ -27,10 +27,9 @@ struct MeView: View {
                 syncSection
                 backgroundSection
                 appearanceSection
-                pairingSection
                 networkSection
-                supportSection
                 dataSection
+                aboutSection
             }
             .mePage(glow: settings.bottomGlow, accent: settings.accentTheme.color)
             .tint(settings.accentTheme.color)
@@ -69,9 +68,13 @@ struct MeView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("This iPhone")
                             .font(.title3.weight(.semibold))
-                        Text(ownId.isEmpty ? "Generating identity…" : DeviceLabel.short(ownId))
-                            .font(.subheadline)
-                            .foregroundColor(.secondary)
+                        if !me.value.localAddresses.isEmpty {
+                            Text(me.value.localAddresses.joined(separator: "  •  "))
+                                .font(.footnote.monospacedDigit())
+                                .foregroundColor(.secondary)
+                                .textSelection(.enabled)
+                                .accessibilityLabel("Local addresses: \(me.value.localAddresses.joined(separator: ", "))")
+                        }
                     }
                 }
                 .padding(.vertical, 6)
@@ -79,7 +82,7 @@ struct MeView: View {
 
                 NavigationLink(destination: MeDeviceNameView()) {
                     HStack(spacing: 12) {
-                        MeRowLabel(title: "Device Name", systemImage: "textformat", tint: .orange)
+                        MeRowLabel(title: "Device name", systemImage: "textformat", tint: .orange)
                         Spacer(minLength: 8)
                         Text(me.value.deviceName.isEmpty ? "Not set" : me.value.deviceName)
                             .foregroundColor(.secondary)
@@ -91,12 +94,7 @@ struct MeView: View {
                 // The id's first characters are the same for every device;
                 // this hash of it is what other devices' pairing prompts show.
                 HStack(spacing: 12) {
-                    MeRowLabel(
-                        title: "Fingerprint",
-                        subtitle: "Pairing requests on your other devices show this next to this iPhone's name. Check it matches before accepting there.",
-                        systemImage: "touchid",
-                        tint: .green
-                    )
+                    MeRowLabel(title: "Fingerprint", systemImage: "touchid", tint: .green)
                     Spacer(minLength: 8)
                     Text(ownId.isEmpty ? "…" : DeviceLabel.fingerprint(ownId))
                         .font(.system(.body, design: .monospaced))
@@ -104,45 +102,8 @@ struct MeView: View {
                         .fixedSize()
                 }
                 .accessibilityElement(children: .combine)
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Device ID")
-                        .font(.subheadline)
-                        .foregroundColor(.secondary)
-                    Text(ownId.isEmpty ? "Generating identity…" : ownId)
-                        .font(.system(.caption, design: .monospaced))
-                        .lineLimit(4)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                        .accessibilityLabel("Device ID")
-                        .accessibilityValue(ownId.isEmpty ? "Generating identity" : ownId)
-                    if !me.value.localAddresses.isEmpty {
-                        Text(me.value.localAddresses.joined(separator: "  •  "))
-                            .font(.footnote.monospacedDigit())
-                            .foregroundColor(.secondary)
-                            .textSelection(.enabled)
-                            .padding(.top, 2)
-                            .accessibilityLabel("Local addresses: \(me.value.localAddresses.joined(separator: ", "))")
-                    }
-                }
-                .padding(.vertical, 4)
-
-                Button {
-                    model.copyDeviceID()
-                    Haptics.tap(settings.haptics)
-                } label: {
-                    Label("Copy Device ID", systemImage: "doc.on.doc")
-                }
-                .disabled(ownId.isEmpty)
             }
             .meRow(transparency: transparency)
-        } footer: {
-            Label(
-                me.value.hardwareBacked
-                    ? "Identity key stored in the Secure Enclave"
-                    : "Identity key stored in the Keychain",
-                systemImage: me.value.hardwareBacked ? "lock.shield.fill" : "key.fill"
-            )
         }
     }
 
@@ -152,35 +113,20 @@ struct MeView: View {
         Section {
             Group {
                 Toggle(isOn: $settings.autoApply) {
-                    MeRowLabel(
-                        title: "Copy received items automatically",
-                        subtitle: "Puts whatever arrives straight onto this iPhone's clipboard.",
-                        systemImage: "arrow.down.doc.fill",
-                        tint: .blue
-                    )
+                    MeRowLabel(title: "Copy received items", systemImage: "arrow.down.doc.fill", tint: .blue)
                 }
                 Toggle(isOn: $settings.autoCapture) {
-                    MeRowLabel(
-                        title: "Send clipboard when ClipLink opens",
-                        subtitle: "iOS only lets apps read the clipboard while they're open, so ClipLink sends it the moment you open the app.",
-                        systemImage: "arrow.up.doc.fill",
-                        tint: .green
-                    )
+                    MeRowLabel(title: "Send clipboard on open", systemImage: "arrow.up.doc.fill", tint: .green)
                 }
                 if settings.autoCapture, Self.pasteAsksPermission {
                     MeSettingsNoticeRow(
-                        message: "iOS asks before each paste unless you set Paste from Other Apps to Allow in Settings.",
+                        message: "Allow Paste from Other Apps in Settings.",
                         systemImage: "info.circle.fill",
                         tint: .blue
                     )
                 }
                 Toggle(isOn: noticeNewCopiesBinding) {
-                    MeRowLabel(
-                        title: "Point out new copies",
-                        subtitle: "Highlights the Paste button when you've copied something new.",
-                        systemImage: "app.badge.fill",
-                        tint: .orange
-                    )
+                    MeRowLabel(title: "Highlight new copies", systemImage: "app.badge.fill", tint: .orange)
                 }
             }
             .meRow(transparency: transparency)
@@ -211,29 +157,22 @@ struct MeView: View {
         Section {
             Group {
                 Toggle(isOn: backgroundRefreshBinding) {
-                    MeRowLabel(title: "Background refresh", systemImage: "arrow.triangle.2.circlepath", tint: .teal)
+                    MeRowLabel(title: "Sync in background", systemImage: "arrow.triangle.2.circlepath", tint: .teal)
                 }
                 if let notice = backgroundRefreshNotice {
                     MeSettingsNoticeRow(message: notice.message, showsButton: notice.canFixInSettings)
                 }
                 Toggle(isOn: notifyBinding) {
-                    MeRowLabel(
-                        title: "Notify about new items",
-                        subtitle: "Shows a notification when a background refresh brings something new.",
-                        systemImage: "bell.badge.fill",
-                        tint: .red
-                    )
+                    MeRowLabel(title: "New item notifications", systemImage: "bell.badge.fill", tint: .red)
                 }
                 .disabled(!settings.backgroundRefresh)
                 if settings.backgroundRefresh, notificationsDenied, settings.notifyBackgroundItems || notifyRequested {
-                    MeSettingsNoticeRow(message: "Notifications are turned off for ClipLink in Settings.")
+                    MeSettingsNoticeRow(message: "Allow notifications in Settings.")
                 }
             }
             .meRow(transparency: transparency)
         } header: {
             Text("Background")
-        } footer: {
-            Text("iOS wakes ClipLink a few times a day to catch up with your paired devices, so new items are waiting when you open it. iOS decides when this happens.")
         }
     }
 
@@ -259,15 +198,15 @@ struct MeView: View {
     private var backgroundRefreshNotice: (message: String, canFixInSettings: Bool)? {
         guard settings.backgroundRefresh else { return nil }
         if lowPowerMode {
-            return ("Low Power Mode pauses background refresh until you turn it off.", false)
+            return ("Turn off Low Power Mode to sync.", false)
         }
         switch refreshStatus {
         case .available:
             return nil
         case .restricted:
-            return ("Background App Refresh is restricted on this iPhone.", false)
+            return ("Background App Refresh is restricted.", false)
         default:
-            return ("Background App Refresh is turned off for ClipLink in Settings.", true)
+            return ("Turn on Background App Refresh in Settings.", true)
         }
     }
 
@@ -305,12 +244,7 @@ struct MeView: View {
                 .padding(.vertical, 6)
 
                 Toggle(isOn: $settings.bottomGlow) {
-                    MeRowLabel(
-                        title: "Bottom glow",
-                        subtitle: "A soft wash of your theme colour along the bottom of each page.",
-                        systemImage: "rectangle.bottomthird.inset.filled",
-                        tint: .purple
-                    )
+                    MeRowLabel(title: "Bottom glow", systemImage: "rectangle.bottomthird.inset.filled", tint: .purple)
                 }
 
                 VStack(alignment: .leading, spacing: 10) {
@@ -357,35 +291,38 @@ struct MeView: View {
         )
     }
 
-    // MARK: - Pairing
+    // MARK: - Network
 
-    private var pairingSection: some View {
+    private var networkSection: some View {
         Section {
             Group {
-                Button {
-                    model.pairingPresented = true
-                } label: {
+                NavigationLink(destination: MeAutoConnectView()) {
                     HStack(spacing: 12) {
-                        MeRowLabel(title: "QR Code & Scan", systemImage: "qrcode.viewfinder", tint: .blue, titleColor: .primary)
+                        MeRowLabel(title: "Auto connect", systemImage: "bolt.horizontal.circle.fill", tint: .green)
                         Spacer(minLength: 8)
-                        Image(systemName: "chevron.right")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundColor(Color(UIColor.tertiaryLabel))
-                            .accessibilityHidden(true)
-                    }
-                }
-                .accessibilityHint("Opens the pairing screen.")
-
-                NavigationLink(destination: MePasscodeView()) {
-                    HStack(spacing: 12) {
-                        MeRowLabel(title: "Passcode", systemImage: "ellipsis.rectangle.fill", tint: .green)
-                        Spacer(minLength: 8)
-                        Text(me.value.hasPassphrase ? "On" : "Off")
+                        Text(me.value.autoConnect ? "On" : "Off")
                             .foregroundColor(.secondary)
                     }
                     .accessibilityElement(children: .combine)
                 }
-
+                MeValueRow(
+                    title: "Local network",
+                    systemImage: "network",
+                    tint: .blue,
+                    value: localNetworkValue,
+                    valueColor: network.localNetwork == .denied ? .orange : .secondary
+                )
+                if network.localNetwork == .denied {
+                    MeSettingsNoticeRow(message: "Allow Local Network in Settings.")
+                }
+                MeValueRow(title: "Discovery", systemImage: "dot.radiowaves.left.and.right", tint: .green, value: discoveryValue)
+                MeValueRow(
+                    title: "Listening",
+                    systemImage: "antenna.radiowaves.left.and.right",
+                    tint: .orange,
+                    value: network.listening ? "Port \(Wire.port)" : "Not listening"
+                )
+                MeValueRow(title: "Wi-Fi address", systemImage: "wifi", tint: .blue, value: network.lanAddress ?? "Not on Wi-Fi")
                 NavigationLink(destination: MeTailscaleView()) {
                     HStack(spacing: 12) {
                         MeRowLabel(title: "Tailscale IP", systemImage: "globe", tint: .indigo)
@@ -397,49 +334,21 @@ struct MeView: View {
                     }
                     .accessibilityElement(children: .combine)
                 }
-            }
-            .meRow(transparency: transparency)
-        } header: {
-            Text("Pairing")
-        }
-    }
-
-    // MARK: - Network
-
-    private var networkSection: some View {
-        Section {
-            Group {
-                MeValueRow(
-                    title: "Local Network",
-                    systemImage: "network",
-                    tint: .blue,
-                    value: localNetworkValue,
-                    valueColor: network.localNetwork == .denied ? .orange : .secondary
-                )
-                if network.localNetwork == .denied {
-                    MeSettingsNoticeRow(message: "Turn on Local Network for ClipLink so it can reach devices on this Wi-Fi.")
-                }
-                MeValueRow(title: "Discovery", systemImage: "dot.radiowaves.left.and.right", tint: .green, value: discoveryValue)
-                MeValueRow(
-                    title: "Listening",
-                    systemImage: "antenna.radiowaves.left.and.right",
-                    tint: .orange,
-                    value: network.listening ? "Port \(Wire.port)" : "Not listening"
-                )
-                MeValueRow(title: "Wi-Fi Address", systemImage: "wifi", tint: .blue, value: network.lanAddress ?? "Not on Wi-Fi")
-                // Progress shows in the row itself - no toast.
+                // Progress shows in the row itself - no toast - and only once
+                // the sweep has run for a moment.
                 Button {
                     model.refreshNetwork()
                     Haptics.tap(settings.haptics)
                 } label: {
                     HStack {
                         MeRowLabel(
-                            title: me.value.sweeping ? "Looking for Devices…" : "Find Devices Now",
+                            title: "Find devices",
                             systemImage: "magnifyingglass",
                             tint: accentFill,
                             titleColor: .accentColor
                         )
-                        if me.value.sweeping { ProgressView() }
+                        Spacer(minLength: 8)
+                        if me.value.sweeping { DelayedReveal() }
                     }
                 }
                 .disabled(me.value.sweeping)
@@ -454,16 +363,9 @@ struct MeView: View {
 
     @ViewBuilder
     private var networkFooter: some View {
-        if network.broadcast == .unavailable || network.lastError != nil {
-            VStack(alignment: .leading, spacing: 6) {
-                if network.broadcast == .unavailable {
-                    Text("This network doesn't allow ClipLink to broadcast, so it contacts your devices directly instead.")
-                }
-                if let error = network.lastError {
-                    Text(error)
-                        .foregroundColor(.orange)
-                }
-            }
+        if let error = network.lastError {
+            Text(error)
+                .foregroundColor(.orange)
         }
     }
 
@@ -483,29 +385,6 @@ struct MeView: View {
         }
     }
 
-    // MARK: - Support
-
-    private var supportSection: some View {
-        Section {
-            Group {
-                NavigationLink(destination: MeDiagnosticsView()) {
-                    MeRowLabel(title: "Diagnostics", systemImage: "waveform.path.ecg", tint: Color(UIColor.systemGray))
-                }
-                NavigationLink(destination: MeActivityLogView()) {
-                    HStack(spacing: 12) {
-                        MeRowLabel(title: "Activity Log", systemImage: "list.bullet.rectangle.fill", tint: Color(UIColor.systemGray))
-                        Spacer(minLength: 8)
-                        MeLogCountBadge()
-                    }
-                    .accessibilityElement(children: .combine)
-                }
-            }
-            .meRow(transparency: transparency)
-        } header: {
-            Text("Support")
-        }
-    }
-
     // MARK: - Data
 
     private var dataSection: some View {
@@ -513,31 +392,37 @@ struct MeView: View {
             Button(role: .destructive) {
                 confirmingClear = true
             } label: {
-                MeRowLabel(title: "Clear Synced History", systemImage: "trash.fill", tint: .red)
+                MeRowLabel(title: "Clear synced history", systemImage: "trash.fill", tint: .red, titleColor: .red)
             }
             .disabled(!me.value.hasItems)
-            .confirmationDialog("Clear synced history?", isPresented: $confirmingClear, titleVisibility: .visible) {
-                Button("Clear History", role: .destructive) {
+            .alert("Clear synced history?", isPresented: $confirmingClear) {
+                Button("Cancel", role: .cancel) {}
+                Button("Clear all", role: .destructive) {
                     model.clearHistory()
                     Haptics.success(settings.haptics)
                 }
-                Button("Cancel", role: .cancel) {}
             } message: {
-                Text("Removes every synced item and any files saved for them from this iPhone and from your paired devices, and they won't come back. A device with an older ClipLink keeps its copies.")
+                Text("Removes it here and on your paired devices. This can't be undone.")
             }
             .meRow(transparency: transparency)
         } header: {
             Text("Data")
-        } footer: {
-            VStack(spacing: 4) {
-                Text("ClipLink — end-to-end encrypted, no servers.")
-                Text(MeFormat.appVersion)
-            }
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: .infinity)
-            .padding(.top, 28)
-            .padding(.bottom, 8)
-            .accessibilityElement(children: .combine)
+        }
+    }
+
+    // MARK: - About
+
+    private var aboutSection: some View {
+        Section {
+            MeValueRow(
+                title: "Version",
+                systemImage: "info.circle.fill",
+                tint: Color(UIColor.systemGray),
+                value: MeFormat.appVersion
+            )
+            .meRow(transparency: transparency)
+        } header: {
+            Text("About")
         }
     }
 }
@@ -581,18 +466,5 @@ struct MeThemeSwatch: View {
         .buttonStyle(.borderless)
         .accessibilityLabel(theme.name)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-}
-
-
-/// The activity log's length - the one thing in the Me list that changes with
-/// every engine event, so it redraws by itself.
-private struct MeLogCountBadge: View {
-    @ObservedObject private var counter = AppModel.shared.logCount
-
-    var body: some View {
-        Text("\(counter.count)")
-            .font(.body.monospacedDigit())
-            .foregroundColor(.secondary)
     }
 }

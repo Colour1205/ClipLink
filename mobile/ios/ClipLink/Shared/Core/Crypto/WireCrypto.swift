@@ -266,7 +266,7 @@ public enum ContentHash {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// Streams the file - these can be up to 1 GB.
+    /// Streams the file - these can be any size.
     public static func sha256Hex(fileAt url: URL) throws -> String {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }

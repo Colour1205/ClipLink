@@ -100,8 +100,10 @@ public class SyncHandshakeTests
     {
         string json = JsonSerializer.Serialize(new HandshakeMessage("eph", "id", "sig", null, "Desk PC", HandshakeMessage.CurrentProtocol, HandshakeMessage.CurrentCaps));
 
-        Assert.Equal("{\"EphemeralPublicKey\":\"eph\",\"IdentityPublicKey\":\"id\",\"Signature\":\"sig\",\"PassphraseProof\":null,\"DeviceName\":\"Desk PC\",\"Protocol\":2,\"Caps\":[\"file-ack\"]}", json);
+        Assert.Equal("{\"EphemeralPublicKey\":\"eph\",\"IdentityPublicKey\":\"id\",\"Signature\":\"sig\",\"PassphraseProof\":null,\"DeviceName\":\"Desk PC\",\"Protocol\":2,\"Caps\":[\"file-ack\",\"history-100\",\"big-files\"]}", json);
         Assert.Equal("file-ack", HandshakeMessage.FileAckCap);
+        Assert.Equal("history-100", HandshakeMessage.HistoryCap);
+        Assert.Equal("big-files", HandshakeMessage.BigFilesCap);
         Assert.Contains(HandshakeMessage.FileAckCap, HandshakeMessage.CurrentCaps);
     }
 

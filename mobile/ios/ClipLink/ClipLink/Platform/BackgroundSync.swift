@@ -134,12 +134,9 @@ enum Notifier {
     }
 
     static func notifyPairingRequest(_ request: PairingRequest, name: String) {
-        let code = DeviceLabel.short(request.deviceId)
         let content = UNMutableNotificationContent()
-        content.title = "Pairing Request"
-        content.body = name == code
-            ? "\(code) wants to pair with this \(ThisDeviceNoun.current)."
-            : "\(name) (\(code)) wants to pair with this \(ThisDeviceNoun.current)."
+        content.title = "Pair with \(name)?"
+        content.body = PairingRequestCopy.body(deviceId: request.deviceId)
         content.categoryIdentifier = pairingCategory
         content.threadIdentifier = "pairing"
         content.sound = .default

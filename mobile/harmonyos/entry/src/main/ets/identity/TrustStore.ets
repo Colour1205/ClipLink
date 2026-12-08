@@ -10,7 +10,7 @@ import { preferences } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
 import { normalizeDeviceName } from './DeviceName';
 
-const PREFERENCES_NAME = 'cliplink_trust_store';
+export const PREFERENCES_NAME = 'cliplink_trust_store';
 const DEVICES_KEY = 'trusted_devices';
 
 export interface TrustedDevice {
@@ -40,6 +40,8 @@ export class TrustStore {
   // HistoryAccess.serialized does), so two changes never write over each
   // other - a removal undone by an update that read the list before it.
   private chain: Promise<void> = Promise.resolve();
+  // Told the id of each device untrust removes (see onUntrusted).
+  private untrustedListeners: Array<(publicKey: string) => void> = [];
 
   private serialized<T>(work: () => Promise<T>): Promise<T> {
     const result: Promise<T> = this.chain.then(work);
@@ -147,7 +149,14 @@ export class TrustStore {
     return this.serialized(async (): Promise<void> => {
       const devices = await this.loadAll(context);
       await this.saveAll(context, devices.filter(d => d.publicKey !== publicKey));
+      for (const listener of this.untrustedListeners) listener(publicKey);
     });
+  }
+
+  // `listener` hears of every device untrust removes, so what is kept per
+  // device elsewhere can go with it.
+  onUntrusted(listener: (publicKey: string) => void): void {
+    this.untrustedListeners.push(listener);
   }
 
   async isTrusted(context: common.UIAbilityContext, publicKey: string): Promise<boolean> {

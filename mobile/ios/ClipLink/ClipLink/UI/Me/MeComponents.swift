@@ -43,10 +43,9 @@ struct MeTileLabelStyle: LabelStyle {
     }
 }
 
-/// The standard Me row label: tile, title, optional secondary line.
+/// The standard Me row label: tile and title.
 struct MeRowLabel: View {
     let title: String
-    var subtitle: String?
     let systemImage: String
     let tint: Color
     /// Set for rows inside a `Button`, which would otherwise tint the title.
@@ -56,17 +55,9 @@ struct MeRowLabel: View {
 
     var body: some View {
         Label {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .foregroundColor(isEnabled ? titleColor : .secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let subtitle {
-                    Text(subtitle)
-                        .font(.footnote)
-                        .foregroundColor(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
+            Text(title)
+                .foregroundColor(isEnabled ? titleColor : .secondary)
+                .fixedSize(horizontal: false, vertical: true)
         } icon: {
             MeIconTile(systemImage: systemImage, color: tint)
                 .opacity(isEnabled ? 1 : 0.45)
@@ -90,26 +81,6 @@ struct MeValueRow: View {
             Text(value)
                 .foregroundColor(valueColor)
                 .multilineTextAlignment(.trailing)
-        }
-        .accessibilityElement(children: .combine)
-    }
-}
-
-/// A plain label/value row without an icon (sub-screens).
-struct MeDetailRow: View {
-    let title: String
-    let value: String
-    var monospaced = false
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(title)
-            Spacer(minLength: 8)
-            Text(value)
-                .font(monospaced ? .system(.body, design: .monospaced) : .body)
-                .foregroundColor(.secondary)
-                .multilineTextAlignment(.trailing)
-                .textSelection(.enabled)
         }
         .accessibilityElement(children: .combine)
     }
@@ -148,7 +119,7 @@ struct MeSettingsNoticeRow: View {
                     .foregroundColor(.primary)
                     .fixedSize(horizontal: false, vertical: true)
                 if showsButton {
-                    Text("Open Settings")
+                    Label("Open Settings", systemImage: "gear")
                         .font(.subheadline.weight(.semibold))
                         .foregroundColor(.accentColor)
                 }
@@ -176,11 +147,12 @@ enum MeFormat {
         return f
     }()
 
+    /// "2.0 (14)": the version, then the build.
     static var appVersion: String {
         let info = Bundle.main.infoDictionary
         let version = info?["CFBundleShortVersionString"] as? String ?? "2.0"
         let build = info?["CFBundleVersion"] as? String
-        return build.map { "Version \(version) (\($0))" } ?? "Version \(version)"
+        return build.map { "\(version) (\($0))" } ?? version
     }
 
     static func grouped(_ value: Int) -> String {
@@ -235,6 +207,8 @@ private struct MePageModifier: ViewModifier {
             }
         }
         .listStyle(.insetGrouped)
+        // Section headers as written (sentence case), not all caps.
+        .textCase(nil)
         .background(PageBackground(glow: glow, accent: accent).ignoresSafeArea())
     }
 }

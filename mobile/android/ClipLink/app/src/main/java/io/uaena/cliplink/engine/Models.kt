@@ -205,10 +205,8 @@ data class LogLine(val id: Long, val time: String, val message: String)
 
 /**
  * A peer that completed a handshake but isn't trusted yet - awaiting an
- * explicit decision. [name] is self-claimed, so the prompt always shows
- * [shortId] and [address] beside it: a stranger can copy a known device's
- * name, never its id.
+ * explicit decision. [name] is self-claimed, so the prompt always shows the
+ * id's fingerprint beside it: a stranger can copy a known device's name,
+ * never its id.
  */
-data class PairingRequest(val deviceId: String, val address: String?, val name: String? = null) {
-    val shortId: String get() = shortIdOf(deviceId)
-}
+data class PairingRequest(val deviceId: String, val address: String?, val name: String? = null)

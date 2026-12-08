@@ -7,7 +7,7 @@ enum ClipLinkWebsite {
 }
 
 /// "Get ClipLink on your other devices": the website's address, a tap opens it
-/// in the browser. On the Devices tab and the pairing sheet, where it comes up
+/// in the browser. On the Devices tab, where it comes up
 /// that the other device does not have ClipLink yet.
 struct GetClipLinkRow: View {
     @EnvironmentObject private var settings: AppSettings
@@ -20,7 +20,7 @@ struct GetClipLinkRow: View {
                     .foregroundColor(settings.accentTheme.color)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Get ClipLink on your other devices")
+                    Text("Get ClipLink")
                         .font(.subheadline.weight(.semibold))
                         .foregroundColor(.primary)
                         .multilineTextAlignment(.leading)

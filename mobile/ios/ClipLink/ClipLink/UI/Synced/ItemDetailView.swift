@@ -26,11 +26,7 @@ struct ItemDetailView: View {
             if let item {
                 content(for: item)
             } else {
-                EmptyStateView(
-                    systemImage: "trash",
-                    title: "Item Removed",
-                    message: "This item is no longer in your synced history."
-                )
+                EmptyStateView(systemImage: "trash", title: "Item removed")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -42,14 +38,14 @@ struct ItemDetailView: View {
                 if let item { toolbarButtons(for: item) }
             }
         }
-        .confirmationDialog("Delete this item?", isPresented: $confirmingDelete, titleVisibility: .visible) {
+        .alert("Delete this item?", isPresented: $confirmingDelete) {
+            Button("Cancel", role: .cancel) {}
             Button("Delete", role: .destructive) {
                 if let item { actions.delete(item) }
                 dismiss()
             }
-            Button("Cancel", role: .cancel) {}
         } message: {
-            Text("It's removed here and on your paired devices, and won't come back. A device with an older ClipLink keeps its copy.")
+            Text(SyncedDeleteCopy.message)
         }
         .onChange(of: item == nil) { gone in
             if gone { dismiss() }
@@ -236,7 +232,7 @@ struct ItemDetailView: View {
                     .textSelection(.enabled)
                 HStack(spacing: 8) {
                     if !item.fileAvailable, fraction == nil {
-                        ProgressView()
+                        DelayedReveal()
                     }
                     Text(SyncedItemActions.fileStatus(item, transfers: transfers))
                         .font(.subheadline.monospacedDigit())
@@ -246,12 +242,6 @@ struct ItemDetailView: View {
                     ProgressView(value: fraction)
                         .progressViewStyle(.linear)
                         .frame(maxWidth: 280)
-                }
-                if !item.fileAvailable {
-                    Text("It arrives while a device that has it is connected.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(centered ? .center : .leading)
                 }
             }
             HStack(spacing: 10) {

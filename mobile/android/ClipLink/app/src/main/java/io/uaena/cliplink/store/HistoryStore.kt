@@ -23,7 +23,7 @@ import java.util.UUID
 
 /**
  * The synced-item history. Mirrors HistoryAccess.cs / HistoryAccess.ets:
- * same 25-item cap, same oldest-first eviction, same blob cleanup when a
+ * same 100-item cap, same oldest-first eviction, same blob cleanup when a
  * file-type entry is evicted.
  *
  * Kept in a file of its own - one JSON entry per line, see [HistoryFile] -
@@ -38,13 +38,13 @@ import java.util.UUID
  *
  * A big entry (an inline picture) is kept in a file of its own, written once,
  * and the history file only points at it - see [HistoryFile]. So a change
- * rewrites a few KB, not every picture the history holds (up to 64M
+ * rewrites a few KB, not every picture the history holds (up to 256M
  * characters, fsynced, under this store's lock), and a save no longer needs a
  * second copy's worth of free space.
  *
  * Besides the item count, the history keeps at most [Limits.MAX_STORED_CHARS]
  * characters of content in all, evicting the oldest first (never the only
- * one left): 25 inline images are 25 images' worth of memory, held for as
+ * one left): 100 inline images are 100 images' worth of memory, held for as
  * long as the app runs.
  *
  * A history an earlier build kept in SharedPreferences is moved here the
@@ -494,7 +494,7 @@ class HistoryStore internal constructor(
         const val FILE_NAME = "cliplink_history.jsonl"
 
         /** How many items the history keeps - the newest win. */
-        const val MAX_ITEMS = 25
+        const val MAX_ITEMS = 100
     }
 }
 
@@ -717,6 +717,7 @@ internal object HistoryFile {
         writeJsonString(out, entry.timestamp)
         out.write(",\"Signature\":")
         if (entry.signature == null) out.write("null") else writeJsonString(out, entry.signature)
+        writeBatch(out, entry)
         out.write("}")
     }
 
@@ -732,7 +733,15 @@ internal object HistoryFile {
         writeJsonString(out, entry.timestamp)
         out.write(",\"Signature\":")
         if (entry.signature == null) out.write("null") else writeJsonString(out, entry.signature)
+        writeBatch(out, entry)
         out.write("}")
+    }
+
+    /** An entry's `Batch`, when it has one: kept with it, so it is relayed as it came. */
+    private fun writeBatch(out: Writer, entry: ClipboardEntry) {
+        val batch = entry.batch ?: return
+        out.write(",\"Batch\":")
+        out.write(batch.toJson().toString())
     }
 
     /**

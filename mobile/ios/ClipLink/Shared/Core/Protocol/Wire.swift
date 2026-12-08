@@ -42,14 +42,43 @@ public enum Wire {
     /// Raw bytes per `file_chunk` (before base64) - 256 KiB everywhere.
     public static let fileChunkSize = 256 * 1024
 
-    /// History cap with oldest-first eviction - HistoryAccess.cs uses 25.
-    public static let historyCap = 25
+    /// History cap with oldest-first eviction - HistoryAccess.cs uses 100.
+    /// A history_head lists at most this many keys, and a received one is cut
+    /// to its newest this many.
+    public static let historyCap = 100
+
+    /// At most this many entries, the newest, go to a version 1 peer as this
+    /// device's history: an old build keeps 25 anyway, and its line caps were
+    /// sized for that.
+    public static let v1HistoryLimit = 25
 
     /// The sync version this build speaks, sent in the handshake as `Protocol`.
     /// 1 is every build before it (the whole history on every connect); 2 sends
     /// a list of keys first and then only the missing items (history_head,
     /// history_request, delete). A connection speaks the lower of the two sides.
     public static let protocolVersion = 2
+
+    /// Handshake `Caps` names: what a build can do besides its `Protocol`. A
+    /// name nobody knows is ignored, and a peer that sends none (every build
+    /// before these, all of iOS before 2.4.0) can do none of them.
+    public enum Caps {
+        /// Keeps a 100-item history. A version 2 peer without it is an older
+        /// build that keeps 25 (see `LegacyHistory`).
+        public static let history100 = "history-100"
+        /// Takes files over `Wire.legacyMaxFileBytes`. Older builds refuse
+        /// them and, on iOS and Android, ask for them again and again.
+        public static let bigFiles = "big-files"
+        /// What this build sends in every handshake.
+        public static let current = [history100, bigFiles]
+    }
+
+    /// Files bigger than this (1 GiB) are offered only to a peer that names
+    /// `Caps.bigFiles`. Exactly 1 GiB still goes: older builds took it.
+    public static let legacyMaxFileBytes: Int64 = 1 << 30
+
+    /// A history_head to a version 2 peer that keeps 25 items lists at most
+    /// this many keys.
+    public static let legacyHeadKeys = 25
 
     /// The version a connection speaks: the lower of what both sides announced.
     /// A side that announced nothing (or less than 1) is a version 1 build.
@@ -82,7 +111,4 @@ public enum Wire {
             (0x30...0x39).contains($0) || (0x41...0x46).contains($0) || (0x61...0x66).contains($0)
         }
     }
-
-    /// Ceiling on a file this node will receive or send - Windows' own limit.
-    public static let maxFileBytes: Int64 = 1024 * 1024 * 1024
 }

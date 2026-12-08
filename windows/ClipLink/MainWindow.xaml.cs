@@ -28,6 +28,8 @@ public sealed partial class MainWindow : Window
     private (string DeviceId, ContentDialog Dialog)? pairingPrompt;
     // The same prompt as a notification, for when the window isn't in front.
     private readonly PairingNotifications notifications;
+    // The device rows under Synced and Devices.
+    private readonly NavDeviceItems deviceItems;
 
     internal MainWindow(EngineHost host)
     {
@@ -76,7 +78,13 @@ public sealed partial class MainWindow : Window
         };
         RootNavigation.IsPaneOpen = !App.Settings.NavPaneCollapsed;
         UpdateToastMargin();
-        RootNavigation.SelectedItem = RootNavigation.MenuItems[0];    }
+        deviceItems = new NavDeviceItems(RootNavigation, DevicesSeparator, host);
+        host.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(EngineHost.DeviceFilter)) FollowDeviceFilter();
+        };
+        RootNavigation.SelectedItem = RootNavigation.MenuItems[0];
+    }
 
     // A dot on Settings while an update is waiting, so it's seen from any page.
     private void UpdateSettingsBadge()
@@ -99,14 +107,14 @@ public sealed partial class MainWindow : Window
     private void UpdateToastMargin() =>
         ToastHost.Margin = new Thickness(RootNavigation.IsPaneOpen ? RootNavigation.OpenPaneLength : RootNavigation.CompactPaneLength, 0, 0, 16);
 
-    // 960 x 680 (in device-independent pixels), in the middle of the screen
-    // it opens on.
+    // 1200 x 760 (in device-independent pixels; wide enough for Synced's
+    // preview pane beside the cards), in the middle of the screen it opens on.
     private void SetSize()
     {
         double scale = GetDpiForWindow(hwnd) / 96.0;
         var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest).WorkArea;
-        int width = Math.Min((int)(960 * scale), area.Width);
-        int height = Math.Min((int)(680 * scale), area.Height);
+        int width = Math.Min((int)(1200 * scale), area.Width);
+        int height = Math.Min((int)(760 * scale), area.Height);
         AppWindow.MoveAndResize(new RectInt32(area.X + (area.Width - width) / 2, area.Y + (area.Height - height) / 2, width, height));
         if (AppWindow.Presenter is OverlappedPresenter presenter)
         {
@@ -133,25 +141,73 @@ public sealed partial class MainWindow : Window
 
     // ---- pages ----------------------------------------------------------------
 
+    // A device row shows Synced narrowed to that device; the Synced row shows
+    // every device.
     private void RootNavigation_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
-        Type? page = (args.SelectedItemContainer?.Tag as string) switch
+        object? tag = args.SelectedItemContainer?.Tag;
+        if (NavDeviceItems.DeviceIdOf(tag) is { } deviceId)
+        {
+            host.SetDeviceFilter(deviceId);
+            Show(typeof(SyncedPage));
+            return;
+        }
+        Type? page = (tag as string) switch
         {
             "synced" => typeof(SyncedPage),
             "devices" => typeof(DevicesPage),
             "settings" => typeof(SettingsPage),
             _ => null,
         };
-        if (page != null && ContentFrame.CurrentSourcePageType != page) ContentFrame.Navigate(page);
+        if (page == typeof(SyncedPage)) host.SetDeviceFilter(DeviceSources.AllDevices);
+        if (page != null) Show(page);
+    }
+
+    // Settings clicked again from one of its own pages (Auto connect): back to Settings.
+    private void RootNavigation_ItemInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)
+    {
+        if ((args.InvokedItemContainer?.Tag as string) == "settings") Show(typeof(SettingsPage));
+    }
+
+    private void Show(Type page)
+    {
+        if (ContentFrame.CurrentSourcePageType != page) ContentFrame.Navigate(page);
     }
 
     public void Navigate(Type page)
     {
+        if (page == typeof(AutoConnectPage))
+        {
+            OpenAutoConnect();
+            return;
+        }
         string tag = page == typeof(DevicesPage) ? "devices" : page == typeof(SettingsPage) ? "settings" : "synced";
+        SelectTag(tag);
+    }
+
+    // Settings > Auto connect, from anywhere (the pairing view has a button for it).
+    public void OpenAutoConnect()
+    {
+        SelectTag("settings");
+        Show(typeof(AutoConnectPage));
+    }
+
+    private void SelectTag(string tag)
+    {
         foreach (var item in RootNavigation.MenuItems.Concat(RootNavigation.FooterMenuItems).OfType<NavigationViewItem>())
         {
             if ((item.Tag as string) == tag) RootNavigation.SelectedItem = item;
         }
+    }
+
+    // The filter went back to every device by itself (its device was
+    // unpaired, or its last item went): the Synced row is the selected one.
+    private void FollowDeviceFilter()
+    {
+        if (NavDeviceItems.DeviceIdOf((RootNavigation.SelectedItem as NavigationViewItem)?.Tag) is not { } selected) return;
+        if (selected == host.DeviceFilter) return;
+        if (host.IsFiltered && deviceItems.ItemFor(host.DeviceFilter) is { } item) RootNavigation.SelectedItem = item;
+        else SelectTag("synced");
     }
 
     // ---- toasts and dialogs -----------------------------------------------------
@@ -213,17 +269,18 @@ public sealed partial class MainWindow : Window
     }
 
     // "Delete this item?" and the like. True if confirmed.
-    public async Task<bool> ConfirmAsync(string title, string message, string confirmText)
+    // Cancel, the safe choice, comes first. No message: the title says it all.
+    public async Task<bool> ConfirmAsync(string title, string? message, string confirmText)
     {
         var dialog = new ContentDialog
         {
             Title = title,
-            Content = Paragraph(message),
-            PrimaryButtonText = confirmText,
-            CloseButtonText = "Cancel",
+            Content = message == null ? null : Paragraph(message),
+            PrimaryButtonText = "Cancel",
+            SecondaryButtonText = confirmText,
             DefaultButton = ContentDialogButton.Primary,
         };
-        return await ShowDialogAsync(dialog) == ContentDialogResult.Primary;
+        return await ShowDialogAsync(dialog) == ContentDialogResult.Secondary;
     }
 
     internal static TextBlock Paragraph(string text) => new()
@@ -293,13 +350,11 @@ public sealed partial class MainWindow : Window
         notifications.Remove();
 
         string name = DeviceLabel.Of(pending.DeviceId, pending.Name);
-        // Where it's asking from, as the phones say it.
-        string from = pending.Address != null ? $"{name} at {pending.Address}" : name;
         // The name is whatever that device chose; its fingerprint comes from
         // its id, and it shows the same one for itself (as this PC does in
         // Settings), so a copied name can't pass for a device you know.
-        var fingerprint = Paragraph(
-            $"ID {DeviceLabel.Fingerprint(pending.DeviceId)} - check that it matches the fingerprint that device shows for itself (in Settings on a PC, on the Me tab on a phone).");
+        var fingerprint = Paragraph($"Fingerprint: {DeviceLabel.Fingerprint(pending.DeviceId)}");
+        fingerprint.Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"];
         fingerprint.Margin = new Thickness(0, 12, 0, 0);
 
         var dialog = new ContentDialog
@@ -309,7 +364,7 @@ public sealed partial class MainWindow : Window
             {
                 Children =
                 {
-                    Paragraph($"{from} wants to pair with this PC. Only trust it if you're pairing it right now."),
+                    Paragraph("Only trust it if you're pairing it now."),
                     fingerprint,
                 },
             },
@@ -335,7 +390,7 @@ public sealed partial class MainWindow : Window
             // (It may have trusted this PC already, or not yet.) When it
             // works the new device simply shows up on the Devices page.
             if (!host.Engine.AcceptPairing())
-                ToastError("That pairing request has gone", "The other device may have cancelled it. Try again from both devices.");
+                ToastError("That pairing request has gone", "Try again from both devices.");
         }
         else
         {

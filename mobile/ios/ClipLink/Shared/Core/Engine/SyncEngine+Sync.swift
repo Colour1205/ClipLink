@@ -34,7 +34,8 @@ extension SyncEngine {
             if history.add(verified) {
                 // A newer block than any before it: its own, of one.
                 batchGroups.registerLive(HistoryStore.identity(of: verified))
-                received(verified, apply: true)
+                // Items copied together wait for each other (see ReceivedBatches).
+                received(verified, apply: true, grouped: true)
             }
             schedulePublish()
 
@@ -51,7 +52,7 @@ extension SyncEngine {
                 handleHistoryHeadV2(head, from: link)
                 return
             }
-            // Every real peer lists at most its 25-entry history.
+            // Every real peer lists at most its 100-entry history.
             guard let head = HistoryHead.parse(envelope.payload), head.keys.count <= 4 * Wire.historyCap else {
                 log("received invalid message from peer (bad history_head JSON)")
                 return
@@ -67,7 +68,7 @@ extension SyncEngine {
                 if link.speaksV2 { handleHistoryAnswer([], from: link) } else { finishProvisional(ObjectIdentifier(link)) }
                 return
             }
-            // Every real peer sends at most its 25-entry history.
+            // Every real peer sends at most its 100-entry history.
             guard entries.count <= 4 * Wire.historyCap else {
                 log("ignored an oversized history batch (\(entries.count) entries)")
                 if link.speaksV2 { handleHistoryAnswer([], from: link) } else { finishProvisional(ObjectIdentifier(link)) }
@@ -96,7 +97,7 @@ extension SyncEngine {
                 log("received invalid message from peer (bad delete JSON)")
                 return
             }
-            handleDelete(message)
+            handleDelete(message, from: link)
 
         case Wire.MessageType.fileChunk:
             guard !config.sendOnly else { return }
@@ -120,6 +121,7 @@ extension SyncEngine {
             let id = link.peerDeviceId
             guard trust.isTrusted(id) else { return }
             trust.untrust(id)
+            floors.drop(id)
             links.removeValue(forKey: id)?.close()
             link.close()
             backoff[id] = nil
@@ -151,7 +153,7 @@ extension SyncEngine {
         var deleted = 0
         /// Skipped because the signature or the sender's trust did not check out.
         var rejected = 0
-        /// Valid, but already in history (or cut at once by the 25-item cap).
+        /// Valid, but already in history (or cut at once by the 100-item cap).
         var known = 0
         /// Set when 2 or more entries were new: the Synced list stacks them.
         /// After a history_head it is the group the head started, which also
@@ -305,12 +307,22 @@ extension SyncEngine {
     }
 
     /// A genuinely new entry from a peer. `quiet` leaves out the log line
-    /// (a history batch writes one line for all its entries).
-    func received(_ entry: ClipboardEntry, apply: Bool, quiet: Bool = false) {
+    /// (a history batch writes one line for all its entries). `grouped`: a live
+    /// entry, whose `Batch` (if any) makes it wait for the rest of its group
+    /// before anything goes on the clipboard (see `ReceivedBatches`).
+    func received(_ entry: ClipboardEntry, apply: Bool, quiet: Bool = false, grouped: Bool = false) {
         if !quiet { log("received \(entry.type) from \(displayName(for: entry.deviceId))") }
         // Every entry meant for the clipboard counts, in the order they came:
         // a file waiting for its bytes then knows whether a newer one came after.
-        if apply { lastApplySerial += 1 }
+        // A group counts once, with its first member: the others are not newer
+        // than it, they go on the clipboard with it.
+        if apply {
+            if grouped, entry.batch != nil {
+                noteGroupMember(entry)
+            } else {
+                lastApplySerial += 1
+            }
+        }
         guard entry.type == Wire.EntryType.file else {
             if apply { deliverToApp(entry, fileURL: nil) }
             return
@@ -353,7 +365,14 @@ extension SyncEngine {
         return files.exists(key)
     }
 
+    /// An entry (with its bytes, for a file) is ready for the clipboard. A
+    /// member of a group that is being collected waits for the rest of it.
     func deliverToApp(_ entry: ClipboardEntry, fileURL: URL?) {
+        if collectGroupMember(entry, fileURL: fileURL) { return }
+        handToApp(entry, fileURL: fileURL)
+    }
+
+    func handToApp(_ entry: ClipboardEntry, fileURL: URL?) {
         if backgroundSession != nil { backgroundReceived.append(entry) }
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
@@ -371,14 +390,17 @@ extension SyncEngine {
     /// merges by dedup and infers nothing from what is missing, and "[]" is
     /// still the first bytes HarmonyOS waits for - and the app sends
     /// everything on its next connection.
-    func historyBatchEntries() -> [ClipboardEntry] {
+    /// At most the newest `Wire.v1HistoryLimit`: the old receiver keeps no more.
+    /// For `link`, none it can't take (a file over 1 GiB, see `BigFiles`).
+    func historyBatchEntries(for link: PeerLink? = nil) -> [ClipboardEntry] {
         var entries = history.newestFirst
         if config.sendOnly { entries = entries.filter { storedHere.contains(HistoryStore.identity(of: $0)) } }
-        return history.withContent(entries)
+        if let link { entries = entries.filter(link.mayOffer) }
+        return history.withContent(Array(entries.prefix(Wire.v1HistoryLimit)))
     }
 
     func sendHistoryBatch(to link: PeerLink) {
-        let newestFirst = historyBatchEntries()
+        let newestFirst = historyBatchEntries(for: link)
         // With 2 or more entries, the newest one and every key go first in a
         // small line, so the peer can show the stack while the big batch is
         // still on its way. The batch itself is the same as ever, and a peer
@@ -420,7 +442,7 @@ extension SyncEngine {
     }
 
     /// Free space a download leaves at the least.
-    static let spaceMargin: Int64 = 32 * 1024 * 1024
+    static let spaceMargin: Int64 = 256 * 1024 * 1024
     /// A peer whose copy of a file failed the hash check this often isn't
     /// asked for that file again until it connects anew.
     static let maxBadCopies = 2
@@ -480,7 +502,7 @@ extension SyncEngine {
     /// next link.
     func retryStalledFiles() {
         // Waiting on bytes for an entry that has left the history (trimmed by
-        // the 25-item cap): nothing wants them any more.
+        // the 100-item cap): nothing wants them any more.
         if !pendingFiles.isEmpty {
             let referenced = referencedFileKeys()
             pendingFiles = pendingFiles.filter { referenced.contains($0.key) }
@@ -651,12 +673,17 @@ extension SyncEngine {
         }
         transfer.nextIndex += 1
         transfer.received += Int64(bytes.count)
-        guard transfer.received <= Wire.maxFileBytes else {
-            log("incoming file exceeds 1 GB - abandoning this transfer")
+        // Never more bytes than the signed entry declared: with no fixed cap on
+        // a file's size, this is what stops a peer streaming until the disk is
+        // full (the hash is only checked at the end).
+        guard transfer.received <= transfer.total else {
+            log("incoming file is bigger than its entry said - abandoning this transfer")
             transfer.abort()
             incoming[key] = nil
             return
         }
+        // Bytes still coming count as life in a group waiting for this file.
+        if let entry = pendingFiles[key]?.entry { touchGroup(of: entry) }
         if Date().timeIntervalSince(transfer.lastProgressPublish) > 0.25 {
             transfer.lastProgressPublish = Date()
             schedulePublish()
@@ -734,7 +761,7 @@ extension SyncEngine {
     /// At most this many files stream to one peer at once; the rest wait
     /// their turn, in order. More at once makes none of them faster over one
     /// link, but each stream holds over a megabyte until the network takes
-    /// its chunk - and the Share extension may send 25 files to several
+    /// its chunk - and the Share extension may send 100 files to several
     /// peers in about 120 MB. It also stays under a receiver's own limit
     /// (`maxConcurrentIncoming`; older iOS builds never ask again).
     static let maxStreamsPerLink = 3
@@ -749,6 +776,8 @@ extension SyncEngine {
         // still waiting its turn counts: it will go.
         let inFlightKey = "\(ObjectIdentifier(link).hashValue)|\(key)"
         guard !streaming.contains(inFlightKey) else { return }
+        // Pushed or asked for, a file over 1 GiB never goes to an older build.
+        guard mayStream(hash: wireHash, to: link) else { return }
         streaming.insert(inFlightKey)
         let stream = OutgoingStream(wireHash: wireHash, link: link, inFlightKey: inFlightKey)
         let id = ObjectIdentifier(link)
@@ -803,20 +832,20 @@ extension SyncEngine {
 
     /// Signs and sends text from this device. With a `filter` (a share or a
     /// drop, see makeSendFilter), text every device already has is not signed
-    /// again.
-    public func sendText(_ text: String, filter: SendFilter? = nil, completion: ((SendResult) -> Void)? = nil) {
+    /// again. `batch`: one of several items sent together (see EntryBatch.tags).
+    public func sendText(_ text: String, filter: SendFilter? = nil, batch: EntryBatch? = nil, completion: ((SendResult) -> Void)? = nil) {
         queue.async { [self] in
             broadcast(content: text, type: Wire.EntryType.text, name: nil,
-                      print: filter == nil ? nil : ContentPrint.text(text), filter: filter, completion: completion)
+                      print: filter == nil ? nil : ContentPrint.text(text), filter: filter, batch: batch, completion: completion)
         }
     }
 
     /// Images travel inline as base64 PNG - never through the file path.
     /// Callers must pass PNG bytes (Windows' System.Drawing can't decode HEIC).
-    public func sendImage(png: Data, filter: SendFilter? = nil, completion: ((SendResult) -> Void)? = nil) {
+    public func sendImage(png: Data, filter: SendFilter? = nil, batch: EntryBatch? = nil, completion: ((SendResult) -> Void)? = nil) {
         queue.async { [self] in
             broadcast(content: png.base64EncodedString(), type: Wire.EntryType.image, name: nil,
-                      print: filter == nil ? nil : ContentPrint.image(png), filter: filter, completion: completion)
+                      print: filter == nil ? nil : ContentPrint.image(png), filter: filter, batch: batch, completion: completion)
         }
     }
 
@@ -825,14 +854,11 @@ extension SyncEngine {
     /// an applied file by comparing uppercase hashes, so a lowercase one makes
     /// it re-broadcast our file back to everyone. An empty file goes like any
     /// other (size 0, the hash of nothing): receivers write it themselves.
-    public func sendFile(at url: URL, name: String, moveIntoStore: Bool, filter: SendFilter? = nil, completion: ((SendResult) -> Void)? = nil) {
+    public func sendFile(at url: URL, name: String, moveIntoStore: Bool, filter: SendFilter? = nil, batch: EntryBatch? = nil, completion: ((SendResult) -> Void)? = nil) {
         DispatchQueue.global(qos: .userInitiated).async { [self] in
             let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? -1
             guard size >= 0 else {
                 return finish(completion, .failed("Couldn't read that file."))
-            }
-            guard size <= Wire.maxFileBytes else {
-                return finish(completion, .failed("That file is larger than 1 GB."))
             }
             guard let hash = try? ContentHash.sha256Hex(fileAt: url) else {
                 return finish(completion, .failed("Couldn't read that file."))
@@ -847,7 +873,7 @@ extension SyncEngine {
                 // send file_request the instant they see the entry.
                 let payload = FilePayload(fileName: Self.windowsSafeName(name), fileHash: hash.uppercased(), fileSize: size)
                 let signed = broadcast(content: payload.jsonString(), type: Wire.EntryType.file, name: name,
-                                       print: ContentPrint.file(hash: hash), filter: filter, completion: completion)
+                                       print: ContentPrint.file(hash: hash), filter: filter, batch: batch, completion: completion)
                 if signed {
                     for link in links.values { streamFile(hash: payload.fileHash, to: link) }
                 }
@@ -861,20 +887,22 @@ extension SyncEngine {
     /// has this content already - which is still reported as sent, since what
     /// the user wanted, the content on their devices, is done.
     @discardableResult
-    func broadcast(content: String, type: String, name: String?, print: String? = nil, filter: SendFilter? = nil, completion: ((SendResult) -> Void)?) -> Bool {
+    func broadcast(content: String, type: String, name: String?, print: String? = nil, filter: SendFilter? = nil, batch: EntryBatch? = nil, completion: ((SendResult) -> Void)?) -> Bool {
         if let filter, let print, !filter.prints.insert(print).inserted {
             finish(completion, .sent(type: type, peers: links.count, name: name))
             return false
         }
-        let entry: ClipboardEntry
+        var entry: ClipboardEntry
         do {
             entry = try EntrySigning.sign(content: content, type: type, identity: identity)
         } catch {
             finish(completion, .failed("Couldn't sign that item."))
             return false
         }
+        // Unsigned, like the rest of the hint: added after the signature.
+        entry.batch = batch
         let json = Envelope(type: Wire.MessageType.entry, payload: entry.jsonString()).jsonString()
-        for link in links.values { link.send(json) }
+        for link in links.values where link.mayOffer(entry) { link.send(json) }
         // Recorded even with nobody connected: a history_batch or head carries it
         // to peers the next time they connect. Our own copy is a block of one, on
         // top of the Synced list.

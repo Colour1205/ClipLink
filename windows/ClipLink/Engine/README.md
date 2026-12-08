@@ -40,7 +40,12 @@ daemon process, so the iOS interop harness and old notes still line up.
   rest - each answered with one `history_batch`, in order. A delete on one device
   is sent to the others as a `delete` message (`ClipLinkEngine.BroadcastDelete`).
   An older peer keeps getting the head and the whole batch, and never a request
-  or a delete. What just arrived is listed on top, whatever its time, with the
+  or a delete. A version 2 peer whose handshake `Caps` lack `history-100` keeps
+  25 items: its heads list at most 25 keys, none at or before its floor (the
+  newest time among the entries it deleted here, kept per peer by
+  `Storage/HistoryFloors.cs`). A peer whose `Caps` lack `big-files` is never
+  offered a file over 1 GiB (no live entry, head, answer or stream). Both rules
+  are `Storage/PeerSync.cs`, wired in `ClipLinkEngine.Compat.cs`. What just arrived is listed on top, whatever its time, with the
   convenience item first and kept by the trim (`BatchGroups.Order`) - but only
   a sync whose newest item is newer than everything this PC already has puts
   anything on the clipboard or on top; an older one is stored quietly, by time.
@@ -51,9 +56,17 @@ daemon process, so the iOS interop harness and old notes still line up.
   one card per content (`HistoryAccess.GetHistoryWithBatches`), deleting all of
   its entries. Nothing on the wire changes.
   `Storage/LocalFiles.cs` is the per-file check and payload (name, size,
-  streamed SHA-256, 1 GB cap) shared by copied files and shared ones, and
+  streamed SHA-256, no size cap) shared by copied files and shared ones, and
   their copy into the FileStore, which refuses a file changed since it was
   hashed.
+  Several items sent by one action carry an optional, unsigned `Batch` tag
+  (`Storage/BatchTag.cs`; a multi-file copy here tags its entries too). Live
+  members are gathered (`Storage/ReceivedBatches.cs`,
+  `ClipLinkEngine.Batches.cs`) and put on the clipboard in one write once all
+  of them and their bytes are here (`Clipboard/GroupWrite.cs`: one file list,
+  texts joined); anything newer on the clipboard meanwhile - a copy made
+  here, or another item ClipLink applied (`Storage/ClipboardMark.cs`) -
+  keeps them in history only.
   `Clipboard/ClipboardSync.cs` watches the clipboard through Win32 directly
   (`Clipboard/Win32Clipboard.cs`: a message-only window told of every change,
   no timer, no WinForms); anything slow - hashing copied files, preparing a

@@ -48,7 +48,7 @@ struct DevicesView: View {
                     Button(action: openPairing) {
                         Image(systemName: "plus")
                     }
-                    .accessibilityLabel("Pair a Device")
+                    .accessibilityLabel("Pair a device")
                 }
             }
         }
@@ -65,17 +65,21 @@ struct DevicesView: View {
     private var paired: [DeviceRow] { store.value.devices.filter { $0.trusted && !$0.blocked } }
     private var nearby: [DeviceRow] { store.value.devices.filter { !$0.trusted && !$0.blocked } }
     private var blocked: [DeviceRow] { store.value.devices.filter(\.blocked) }
+    private var hasDevices: Bool { !store.value.devices.isEmpty }
 
     private var list: some View {
         List {
             Section {
-                DevicesStatusRow(connectedCount: store.value.connectedCount, sweeping: store.value.sweeping)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                    .cardBackground(transparency: settings.cardTransparency)
-                    .devicesCardRow()
+                if hasDevices {
+                    DevicesStatusRow(connectedCount: store.value.connectedCount, sweeping: store.value.sweeping)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                        .cardBackground(transparency: settings.cardTransparency)
+                        .devicesCardRow()
+                }
                 if store.value.network.localNetwork == .denied {
-                    DevicesLocalNetworkWarning()
+                    LocalNetworkOffNotice()
+                        .padding(.vertical, 6)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 12)
@@ -84,17 +88,13 @@ struct DevicesView: View {
                 }
             }
 
-            if paired.isEmpty && nearby.isEmpty && blocked.isEmpty {
+            if !hasDevices {
                 Section {
                     VStack(spacing: 4) {
-                        EmptyStateView(
-                            systemImage: "laptopcomputer.and.iphone",
-                            title: "No Devices Yet",
-                            message: "Devices on the same Wi-Fi show up here. Tap + to pair one by QR code or address, or set the same passcode on both."
-                        )
-                        .padding(.bottom, -24)
+                        EmptyStateView(systemImage: "laptopcomputer.and.iphone", title: "No devices yet")
+                            .padding(.bottom, -24)
                         Button(action: openPairing) {
-                            Label("Pair a Device", systemImage: "plus")
+                            Label("Pair a device", systemImage: "plus")
                         }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.large)
@@ -114,10 +114,7 @@ struct DevicesView: View {
             }
 
             if !nearby.isEmpty {
-                Section(
-                    header: Text("Nearby"),
-                    footer: Text("Trust lets this device accept it and sends it a request. It must also trust this \(ThisDeviceNoun.current): accept the request there, or use the same passcode.")
-                ) {
+                Section(header: Text("Nearby")) {
                     ForEach(nearby) { row in
                         cell(for: row)
                     }
@@ -125,10 +122,7 @@ struct DevicesView: View {
             }
 
             if !blocked.isEmpty {
-                Section(
-                    header: Text("Blocked"),
-                    footer: Text("Blocked devices can't send pairing requests, and ClipLink never connects to them.")
-                ) {
+                Section(header: Text("Blocked")) {
                     ForEach(blocked) { row in
                         cell(for: row)
                     }
@@ -251,7 +245,7 @@ struct DevicesView: View {
 // MARK: - Refresh
 
 @MainActor
-private enum DevicesRefresh {
+enum DevicesRefresh {
     /// Kicks off discovery and keeps the refresh spinner up while the sweep
     /// runs (at least briefly, at most a few seconds).
     static func run(_ model: AppModel) async {
@@ -282,13 +276,16 @@ private struct DevicesStatusRow: View {
                     .font(.headline)
                     .foregroundColor(connected > 0 ? Theme.connected : .secondary)
                 if sweeping {
-                    HStack(spacing: 6) {
-                        ProgressView()
-                            .scaleEffect(0.8, anchor: .leading)
-                            .frame(width: 16, height: 16)
-                        Text("Looking for devices…")
-                            .font(.footnote)
-                            .foregroundColor(.secondary)
+                    // Only a sweep that runs for a moment shows itself.
+                    DelayedReveal {
+                        HStack(spacing: 6) {
+                            ProgressView()
+                                .scaleEffect(0.8, anchor: .leading)
+                                .frame(width: 16, height: 16)
+                            Text("Looking for devices…")
+                                .font(.footnote)
+                                .foregroundColor(.secondary)
+                        }
                     }
                     .transition(.opacity)
                 }
@@ -311,34 +308,6 @@ private struct DevicesStatusRow: View {
     }
 }
 
-private struct DevicesLocalNetworkWarning: View {
-    @Environment(\.openURL) private var openURL
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label {
-                Text("Local Network access is off")
-                    .font(.headline)
-            } icon: {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundColor(.orange)
-            }
-            // Same path as the engine's pairing error (Open Settings lands on
-            // Settings › ClipLink, which has the same switch).
-            Text("ClipLink needs it to find your devices. Turn it on in Settings › Privacy & Security › Local Network.")
-                .font(.subheadline)
-                .foregroundColor(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Button("Open Settings") {
-                if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
-            }
-            .buttonStyle(.bordered)
-            .padding(.top, 2)
-        }
-        .padding(.vertical, 6)
-    }
-}
-
 // MARK: - Network
 
 private struct DevicesNetworkSection: View {
@@ -347,7 +316,7 @@ private struct DevicesNetworkSection: View {
     let transparency: Double
 
     var body: some View {
-        Section(header: Text("Network"), footer: footer) {
+        Section(header: Text("Network")) {
             DevicesValueRow(
                 title: "This \(ThisDeviceNoun.current)",
                 systemImage: UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone",
@@ -356,23 +325,12 @@ private struct DevicesNetworkSection: View {
             )
             .meRow(transparency: transparency)
             if !tailscaleIP.isEmpty {
-                DevicesValueRow(title: "Tailscale", systemImage: "network", value: tailscaleIP)
+                DevicesValueRow(title: "Tailscale IP", systemImage: "network", value: tailscaleIP)
                     .meRow(transparency: transparency)
             }
         }
     }
 
-    @ViewBuilder
-    private var footer: some View {
-        switch network.broadcast {
-        case .unavailable:
-            Text("iOS limits network broadcasts, so ClipLink finds devices by contacting them directly.")
-        case .available:
-            Text("Broadcast discovery active.")
-        case .unknown:
-            EmptyView()
-        }
-    }
 }
 
 private struct DevicesValueRow: View {
@@ -401,7 +359,7 @@ private struct DevicesValueRow: View {
                     model.clipboard.copyText(value)
                     model.showToast("Address copied.")
                 } label: {
-                    Label("Copy Address", systemImage: "doc.on.doc")
+                    Label("Copy address", systemImage: "doc.on.doc")
                 }
             }
         }

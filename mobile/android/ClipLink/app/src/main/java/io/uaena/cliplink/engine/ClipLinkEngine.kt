@@ -19,6 +19,7 @@ import io.uaena.cliplink.core.classifyCapture
 import io.uaena.cliplink.core.describeError
 import io.uaena.cliplink.core.newestEntries
 import io.uaena.cliplink.core.ownWriteVerdict
+import io.uaena.cliplink.core.tagAsBatch
 import io.uaena.cliplink.net.ConnectionGate
 import io.uaena.cliplink.net.Discovery
 import io.uaena.cliplink.net.FilePayload
@@ -35,6 +36,7 @@ import io.uaena.cliplink.store.DeviceSettings
 import io.uaena.cliplink.store.FileStore
 import io.uaena.cliplink.store.HistoryStore
 import io.uaena.cliplink.store.PassphraseKeyStore
+import io.uaena.cliplink.store.PrefsHistoryFloors
 import io.uaena.cliplink.store.TrustStore
 import io.uaena.cliplink.store.sameDeviceId
 import kotlinx.coroutines.CancellationException
@@ -126,19 +128,40 @@ class ClipLinkEngine(context: Context) {
 
     private val identity = DeviceIdentity()
     private val discovery = Discovery()
-    private val syncManager = SyncManager(scope, historyStore, trustStore, fileStore, clipboardGeneration = { clipboard.generation })
+    private val historyFloors = PrefsHistoryFloors(appContext)
+    private val syncManager = SyncManager(
+        scope,
+        historyStore,
+        trustStore,
+        fileStore,
+        clipboardGeneration = { clipboard.generation },
+        floors = historyFloors,
+    )
 
     /** Each history entry's content print, worked out once - see [ContentKeys]. */
     private val contentKeys = ContentKeys()
 
     /**
      * Received entries to put on the clipboard, in the order they arrived:
-     * one coroutine takes them, so a file copy (up to a gigabyte, see
+     * one coroutine takes them, so a file copy (any size, see
      * ClipboardBridge.contentUriFor) no longer runs on - and stalls - the
      * peer's message handler, and an older item can still never land after a
-     * newer one. See [applyReceived].
+     * newer one. Each element is one clipboard write: one entry, or a group
+     * copied together (see [batchCollector]). See [applyReceived].
      */
-    private val applyQueue = Channel<ClipboardEntry>(Channel.UNLIMITED)
+    private val applyQueue = Channel<List<ClipboardEntry>>(Channel.UNLIMITED)
+
+    /** Live entries copied together on another device, gathered to go on the clipboard in one write. */
+    private val batchCollector = BatchCollector(
+        scope,
+        generation = { clipboard.generation },
+        isKept = { entry -> !historyStore.isDeleted(entry) && historyStore.all().any { it.deletionKey == entry.deletionKey } },
+        hasBytes = { entry ->
+            entry.type != ClipboardEntry.TYPE_FILE ||
+                FilePayload.parse(entry.content)?.let { fileStore.exists(it.fileHash) } ?: true
+        },
+        onApply = { group -> applyReceived(group) },
+    )
 
     /** Which items arrived together, and in what order - memory only, see [BatchGroups]. */
     private val batchGroups = BatchGroups()
@@ -217,6 +240,10 @@ class ClipLinkEngine(context: Context) {
     /** True while a Set or Change is still deriving its key - Change and Clear wait for it. */
     private val _passphraseBusy = MutableStateFlow(false)
     val passphraseBusy: StateFlow<Boolean> = _passphraseBusy.asStateFlow()
+
+    /** The Auto connect switch (see [AutoConnect]): off, a stored passcode is kept but not used. */
+    private val _autoConnect = MutableStateFlow(false)
+    val autoConnect: StateFlow<Boolean> = _autoConnect.asStateFlow()
 
     private val _tailscaleIp = MutableStateFlow("")
     val tailscaleIp: StateFlow<String> = _tailscaleIp.asStateFlow()
@@ -314,7 +341,7 @@ class ClipLinkEngine(context: Context) {
         syncManager.onLog = { message -> log(message) }
         syncManager.onUnpaired = { id ->
             // The peer removed this device (or ignored its request): drop it here too.
-            trustStore.untrust(id)
+            forgetTrust(id)
             connectionAddresses.remove(id)
             refreshDevices()
             log("${shortIdOf(id)} removed this device - it is no longer trusted here either")
@@ -327,7 +354,12 @@ class ClipLinkEngine(context: Context) {
         syncManager.onLiveStored = ::noteLive
         syncManager.onHeadSettled = { groupId -> if (batchGroups.complete(groupId, emptyList())) refreshItems() }
         syncManager.onBatchApplied = { batch -> onBatchReceived(batch) }
-        syncManager.onFileStored = { refreshItems() }
+        syncManager.onFileStored = {
+            refreshItems()
+            // A group copied together may have been waiting for these bytes.
+            batchCollector.check()
+        }
+        syncManager.onBatchMember = { entry -> onBatchMemberReceived(entry) }
         syncManager.onSessionProven = { conn ->
             rememberProvenName(conn)
             // The peer accepted: waiting becomes connected.
@@ -659,6 +691,7 @@ class ClipLinkEngine(context: Context) {
      */
     private suspend fun maybeAutoTrustViaPassphrase(beacon: Discovery.Beacon) {
         val proof = beacon.proof ?: return
+        if (!_autoConnect.value) return // off: as if no passcode were set
         if (trustStore.isTrusted(beacon.deviceId)) return
         if (blockStore.isBlocked(beacon.deviceId)) return // a blocked device is never auto-trusted
         val key = withContext(Dispatchers.IO) { passphraseKeyStore.key() } ?: return
@@ -736,8 +769,7 @@ class ClipLinkEngine(context: Context) {
                 log("TCP server can't start: ${describeError(e)} - retrying in ${pause / 1000}s")
                 setFault(
                     FAULT_LISTENER,
-                    "Port ${Protocol.TCP_PORT} isn't available (${e.message ?: e.javaClass.simpleName}), " +
-                        "so other devices can't connect to this one. Retrying.",
+                    "Port ${Protocol.TCP_PORT} isn't available (${e.message ?: e.javaClass.simpleName}). Retrying.",
                 )
                 delay(pause)
                 pause = (pause * 2).coerceAtMost(BIND_RETRY_MAX_MS)
@@ -750,7 +782,7 @@ class ClipLinkEngine(context: Context) {
             // Only here when the listener closed or keeps failing: bind afresh.
             runCatching { server.close() }
             serverSocket = null
-            setFault(FAULT_LISTENER, "The listener stopped, so other devices can't connect to this one. Restarting.")
+            setFault(FAULT_LISTENER, "Other devices can't connect. Restarting.")
             delay(BIND_RETRY_MIN_MS)
         }
     }
@@ -856,6 +888,7 @@ class ClipLinkEngine(context: Context) {
             identity = identity,
             trustStore = trustStore,
             passphraseKeyStore = passphraseKeyStore,
+            useProof = _autoConnect.value,
             ownName = ownName(),
             isBlocked = blockStore,
         ) ?: return
@@ -888,6 +921,7 @@ class ClipLinkEngine(context: Context) {
                     identity = identity,
                     trustStore = trustStore,
                     passphraseKeyStore = passphraseKeyStore,
+                    useProof = _autoConnect.value,
                     ownName = ownName(),
                     isBlocked = blockStore,
                 )
@@ -1186,7 +1220,7 @@ class ClipLinkEngine(context: Context) {
      */
     suspend fun pairWith(raw: String): String {
         val trimmed = raw.trim()
-        if (trimmed.isEmpty()) return "Enter a pairing code or address first."
+        if (trimmed.isEmpty()) return "Enter an address or pairing info."
         // The user asked to pair: nothing is held back from this.
         requestQuiet.clear()
 
@@ -1196,18 +1230,17 @@ class ClipLinkEngine(context: Context) {
             // screen shows/copies - if this is our own, or genuinely
             // carries no address (LAN-only device, meant to be found via
             // its beacon instead), there's nothing to dial.
-            if (info.publicKey == _ownDeviceId.value) return "That's this device's own code."
+            if (info.publicKey == _ownDeviceId.value) return "That's this device's own pairing info."
             if (blockStore.isBlocked(info.publicKey)) return "That device is blocked. Unblock it first."
             val candidates = addressCandidatesFor(info.publicKey, info.address)
             if (candidates.isEmpty()) {
                 // The id beside the name: a code's name is self-claimed.
                 val who = info.name?.let { "$it (${shortIdOf(info.publicKey)})" } ?: shortIdOf(info.publicKey)
-                return "$who has no address in its code. " +
-                    "If it's on the same network, find it in the Devices list and tap Trust."
+                return "$who has no address. Trust it in Devices if it's on this network."
             }
             for (candidate in candidates) {
                 if (connectToAddress(candidate, Protocol.TCP_PORT)) {
-                    return "Reached $candidate - accept the prompt on both devices to finish."
+                    return "Reached $candidate. Accept on both devices."
                 }
             }
             return "Couldn't reach ${candidates.joinToString(", ")}."
@@ -1218,7 +1251,7 @@ class ClipLinkEngine(context: Context) {
         // address directly rather than (as this used to) silently
         // misreading it as a bare device key with nowhere to dial.
         if (connectToAddress(trimmed, Protocol.TCP_PORT)) {
-            return "Reached $trimmed - accept the prompt on both devices to finish."
+            return "Reached $trimmed. Accept on both devices."
         }
         return "Couldn't reach $trimmed."
     }
@@ -1261,6 +1294,19 @@ class ClipLinkEngine(context: Context) {
         synchronized(passphraseStateLock) {
             passphraseGeneration++ // any Set still deriving is now stale
             passphraseKeyStore.clearPassphrase()
+            // Nothing left to connect with: the switch must not read On.
+            deviceSettings.autoConnect = false
+        }
+        scope.launch { refreshPassphraseState() }
+    }
+
+    /**
+     * Turns Auto connect on or off. On with no passcode stored stays off: the
+     * page asks for a passcode first (see [setPassphrase]).
+     */
+    fun setAutoConnect(on: Boolean) {
+        synchronized(passphraseStateLock) {
+            deviceSettings.autoConnect = on && passphraseKeyStore.hasPassphrase()
         }
         scope.launch { refreshPassphraseState() }
     }
@@ -1272,8 +1318,14 @@ class ClipLinkEngine(context: Context) {
         synchronized(passphraseStateLock) {
             val has = passphraseKeyStore.hasPassphrase()
             _hasPassphrase.value = has
+            // First run of a build with the switch: on if a passcode is stored, even one the Keystore
+            // won't unwrap on this run - usesPassphrase still keeps the proof off until it does.
+            val stored = deviceSettings.autoConnect
+            val on = AutoConnect.resolve(stored, has, passphraseKeyStore.hasStoredKey())
+            if (stored == null) deviceSettings.autoConnect = on
+            _autoConnect.value = on
             val id = _ownDeviceId.value
-            cachedProof = if (has && id.isNotEmpty()) {
+            cachedProof = if (AutoConnect.usesPassphrase(on, has) && id.isNotEmpty()) {
                 passphraseKeyStore.key()?.let { passphraseKeyStore.computeProof(it, id) }
             } else {
                 null
@@ -1313,7 +1365,7 @@ class ClipLinkEngine(context: Context) {
         val valid = Ipv4.normalize(trimmed)
         if (valid == null) {
             log("Tailscale address not saved: not an IPv4 address")
-            showToast("That isn't an IPv4 address. Enter it like 100.64.0.1.")
+            showToast("Enter an IPv4 address, like 100.64.0.1.")
             return
         }
         deviceSettings.tailscaleIp = valid
@@ -1342,8 +1394,14 @@ class ClipLinkEngine(context: Context) {
         scope.launch { beacon?.let { connectToAddress(it.senderIp, it.tcpPort) } }
     }
 
-    fun untrustDevice(deviceId: String) {
+    /** No longer paired: its trust goes, and what it deleted while it kept 25 items with it. */
+    private fun forgetTrust(deviceId: String) {
         trustStore.untrust(deviceId)
+        historyFloors.drop(deviceId)
+    }
+
+    fun untrustDevice(deviceId: String) {
+        forgetTrust(deviceId)
         // Still trusted at the other end, it redials, and each connection used to be
         // a new request here: quiet for a while (see RequestQuiet).
         // And its link with it: a removed device must not keep receiving what
@@ -1379,7 +1437,7 @@ class ClipLinkEngine(context: Context) {
         // Blocked first: the next handshake from it is refused from here on,
         // whatever the rest of this takes to finish.
         blockStore.block(deviceId, name)
-        trustStore.untrust(deviceId)
+        forgetTrust(deviceId)
         syncManager.close(deviceId, "blocked")
         connectionAddresses.remove(deviceId)
         rejectPairing(expecting = deviceId)
@@ -1428,7 +1486,6 @@ class ClipLinkEngine(context: Context) {
                         is Capture.Text -> broadcastText(capture.text, auto)
                         is Capture.Image -> broadcastImage(capture.pngBytes, auto)
                         is Capture.Payload -> broadcastFile(capture, auto)
-                        is Capture.TooLarge -> if (!quiet) showToast("${capture.fileName} is over 1 GB, too big to sync.")
                         Capture.Ours -> Unit
                     }
                 } catch (e: CancellationException) {
@@ -1483,7 +1540,6 @@ class ClipLinkEngine(context: Context) {
             files = stored.map { it.name },
             text = sharedText != null,
             unreadable = copies.count { it is ShareIntake.Copy.Unreadable },
-            tooLarge = copies.filterIsInstance<ShareIntake.Copy.TooLarge>().map { it.name },
             skipped = uris.size - taken.size,
         )
         if (stored.isEmpty() && sharedText == null) return outcome
@@ -1518,8 +1574,9 @@ class ClipLinkEngine(context: Context) {
             throw e
         }
         // Deliberately not noted in the clipboard's record (ClipboardBridge.lastWrite): that tracks the
-        // clipboard, and a share never touches it.
-        if (entries.isNotEmpty()) syncManager.broadcastEntries(entries)
+        // clipboard, and a share never touches it. Tagged as items copied together, so a receiver puts them
+        // on its clipboard in one go (only the last ones a history holds - see EntryBatch.tags).
+        if (entries.isNotEmpty()) syncManager.broadcastEntries(tagAsBatch(entries, HistoryStore.MAX_ITEMS))
         stored.forEach { syncManager.tryFulfillPendingEntry(it.hash) }
         refreshItems()
         log("shared ${entries.size} item(s) to ${syncManager.connectionCount} peer(s)")
@@ -1627,14 +1684,29 @@ class ClipLinkEngine(context: Context) {
     }
 
     /**
+     * One of several entries copied together, stored: it goes on the clipboard with its group, in one
+     * write, once the group is complete (see [batchCollector]) - or, when [batchCollector] has no use for it
+     * (its group already went), it is only kept.
+     */
+    private fun onBatchMemberReceived(entry: ClipboardEntry) {
+        refreshItems()
+        log("received ${entry.type} from ${shortIdOf(entry.deviceId)}")
+        if (deviceSettings.autoApply) batchCollector.add(entry)
+    }
+
+    /**
      * Queues [entry] for the clipboard - see [applyQueue]. Counted as a change
      * of the clipboard now, in arrival order (see ClipboardBridge.noteIncoming):
      * a file armed right after it must not look stale only because this
      * write, queued before it, landed after.
      */
-    private fun applyReceived(entry: ClipboardEntry) {
+    private fun applyReceived(entry: ClipboardEntry) = applyReceived(listOf(entry))
+
+    /** [applyReceived] for a group copied together: one write, in the order given. */
+    private fun applyReceived(group: List<ClipboardEntry>) {
+        if (group.isEmpty()) return
         clipboard.noteIncoming()
-        applyQueue.trySend(entry)
+        applyQueue.trySend(group)
     }
 
     /**
@@ -1645,21 +1717,22 @@ class ClipLinkEngine(context: Context) {
      * again would change nothing but the system's "copied" notice.
      */
     private suspend fun applyInOrder() {
-        for (entry in applyQueue) {
+        for (group in applyQueue) {
+            val what = group.singleOrNull()?.type ?: "${group.size} items"
             try {
                 clipboardLock.withLock {
                     withContext(Dispatchers.IO) {
-                        val key = contentKeys.of(entry)
-                        if (key != null && key in clipboard.lastWrite) return@withContext
+                        val keys = group.map { contentKeys.of(it) }
+                        if (keys.all { it != null && it in clipboard.lastWrite }) return@withContext
                         // A text over the ~1 MB a Binder transaction carries, a full disk, an evicted blob:
                         // the clipboard keeps what it had, and so does the record of it.
-                        if (!clipboard.apply(entry, counted = true)) log("couldn't put the received ${entry.type} on the clipboard")
+                        if (!clipboard.applyAll(group, counted = true)) log("couldn't put the received $what on the clipboard")
                     }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                log("couldn't put the received ${entry.type} on the clipboard: ${describeError(e)}")
+                log("couldn't put the received $what on the clipboard: ${describeError(e)}")
             }
         }
     }

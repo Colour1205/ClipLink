@@ -97,7 +97,7 @@ class ClipLinkService : Service() {
                 when {
                     count > 0 -> "Connected to $count device${if (count == 1) "" else "s"}"
                     discovering -> "Looking for your devices…"
-                    else -> "Not discovering - check local network permission"
+                    else -> "Not discovering"
                 }
             }.collect { text ->
                 notificationManager().notify(NOTIFICATION_ID, buildNotification(text))
@@ -160,7 +160,6 @@ class ClipLinkService : Service() {
             // it exists because the platform requires it, not to be read.
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
-            description = getString(R.string.service_channel_description)
             setShowBadge(false)
         }
         notificationManager().createNotificationChannel(channel)

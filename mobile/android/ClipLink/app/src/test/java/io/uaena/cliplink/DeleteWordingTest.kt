@@ -8,7 +8,7 @@ import org.junit.Test
 /** The delete dialogs tell the truth now that a delete reaches the paired devices. */
 class DeleteWordingTest {
 
-    private val all = listOf(DeleteWording.ITEM_BODY, DeleteWording.CLEAR_ROW, DeleteWording.CLEAR_BODY)
+    private val all = listOf(DeleteWording.ITEM_BODY, DeleteWording.CLEAR_BODY)
 
     @Test
     fun `every text says the paired devices lose the item too`() {
@@ -25,8 +25,7 @@ class DeleteWordingTest {
     }
 
     @Test
-    fun `the dialogs say that an older ClipLink keeps its copy`() {
+    fun `the item dialog excepts a device with an older ClipLink`() {
         assertTrue(DeleteWording.ITEM_BODY.contains("older ClipLink"))
-        assertTrue(DeleteWording.CLEAR_BODY.contains("older ClipLink"))
     }
 }

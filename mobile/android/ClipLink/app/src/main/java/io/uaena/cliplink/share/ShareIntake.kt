@@ -31,7 +31,6 @@ class ShareIntake(context: Context, private val fileStore: FileStore) {
     /** What became of one shared URI. */
     sealed interface Copy {
         data class Stored(val name: String, val hash: String, val size: Long) : Copy
-        data class TooLarge(val name: String) : Copy
         data object Unreadable : Copy
     }
 
@@ -83,8 +82,7 @@ class ShareIntake(context: Context, private val fileStore: FileStore) {
 
     /**
      * Copies each of [uris] into the FileStore, streamed and hashed on the
-     * way in, refusing anything over [MAX_FILE_BYTES]. Blocking - call it off
-     * the main thread.
+     * way in, whatever its size. Blocking - call it off the main thread.
      *
      * Every one is opened before any is copied. The read grants go with the
      * share activity, and a Back press, the screen going off (it is
@@ -110,12 +108,11 @@ class ShareIntake(context: Context, private val fileStore: FileStore) {
 
     private fun open(uri: Uri): Opened {
         if (!isShareableUri(uri.scheme, uri.authority, ownAuthority)) return Opened("", null, Copy.Unreadable)
-        val (displayName, size) = nameAndSize(uri)
+        val displayName = displayNameOf(uri)
         val extension = runCatching {
             resolver.getType(uri)?.let { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
         }.getOrNull()
         val name = sharedFileName(displayName, uri.lastPathSegment, extension)
-        if (size != null && size > MAX_FILE_BYTES) return Opened(name, null, Copy.TooLarge(name))
         return try {
             resolver.openInputStream(uri)?.let { Opened(name, it, null) } ?: Opened(name, null, Copy.Unreadable)
         } catch (e: Exception) {
@@ -127,7 +124,7 @@ class ShareIntake(context: Context, private val fileStore: FileStore) {
     private fun Opened.copy(): Copy {
         val stream = input ?: return settled ?: Copy.Unreadable
         return try {
-            val stored = stream.use { fileStore.importStream(it, MAX_FILE_BYTES) } ?: return Copy.TooLarge(name)
+            val stored = stream.use { fileStore.importStream(it) } ?: return Copy.Unreadable
             Copy.Stored(name, stored.hash, stored.size)
         } catch (e: Exception) {
             // Stopped partway, or the disk is full.
@@ -136,26 +133,20 @@ class ShareIntake(context: Context, private val fileStore: FileStore) {
     }
 
     /**
-     * DISPLAY_NAME and SIZE, each null when the provider doesn't say. No
-     * projection, like ClipboardBridge: a provider that doesn't know a
-     * requested column may throw, but every one answers with its defaults.
+     * DISPLAY_NAME, or null when the provider doesn't say. No projection,
+     * like ClipboardBridge: a provider that doesn't know a requested column
+     * may throw, but every one answers with its defaults.
      */
-    private fun nameAndSize(uri: Uri): Pair<String?, Long?> = runCatching {
+    private fun displayNameOf(uri: Uri): String? = runCatching {
         resolver.query(uri, null, null, null, null)
             ?.use { cursor ->
                 if (!cursor.moveToFirst()) return@use null
                 val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
-                val name = if (nameIndex >= 0 && !cursor.isNull(nameIndex)) cursor.getString(nameIndex) else null
-                val size = if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) cursor.getLong(sizeIndex) else null
-                name to size?.takeIf { it >= 0 }
+                if (nameIndex >= 0 && !cursor.isNull(nameIndex)) cursor.getString(nameIndex) else null
             }
-    }.getOrNull() ?: (null to null)
+    }.getOrNull()
 
     companion object {
-        /** The same ceiling the Windows app puts on a file it syncs. */
-        const val MAX_FILE_BYTES = 1024L * 1024 * 1024
-
         /**
          * One share adds at most this many files - the most the history
          * holds. Any more and the first ones would be evicted, their bytes

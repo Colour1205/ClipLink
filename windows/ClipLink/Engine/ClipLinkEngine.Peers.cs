@@ -81,7 +81,7 @@ public sealed partial class ClipLinkEngine
             }
             Console.WriteLine($"[clip] received {entry.Type} entry from {DeviceLabel.ShortId(entry.DeviceId)} - applying");
             NotifyHistoryChanged();
-            ApplyReceivedEntry(entry);
+            ApplyReceivedEntry(entry, live: true);
         }
         else if (envelope.Type == "history_head")
         {
@@ -190,7 +190,7 @@ public sealed partial class ClipLinkEngine
     // nobody asked for is handled like a version 1 batch.
     private void HandleHistoryBatch(List<ClipboardEntry> entries, PeerConnection conn)
     {
-        if (conn.Protocol >= 2 && syncRequests.Answered(conn, out int open) is { } request)
+        if (conn.Protocol >= 2 && syncRequests.Answered(conn, Environment.TickCount64, out int open) is { } request)
         {
             try
             {
@@ -234,10 +234,16 @@ public sealed partial class ClipLinkEngine
     }
 
     // Puts a received entry on this PC's clipboard (a file's once its bytes
-    // are here, asking for them if they aren't).
-    private void ApplyReceivedEntry(ClipboardEntry entry)
+    // are here, asking for them if they aren't). live: it came as an "entry"
+    // message; one of a batch then waits for the rest (see CollectBatchMember).
+    // Synced entries keep applying only the newest, batch or not.
+    private void ApplyReceivedEntry(ClipboardEntry entry, bool live = false)
     {
-        if (entry.Type == "file")
+        if (live && entry.Batch != null)
+        {
+            CollectBatchMember(entry);
+        }
+        else if (entry.Type == "file")
         {
             // Same handling as a live entry: if we don't have the bytes, ask
             // the whole network for them, not just whoever we're reconciling
@@ -255,16 +261,18 @@ public sealed partial class ClipLinkEngine
     // content (LastWrite): this PC's own copy echoed back by another device
     // (an older build re-sends what it was given), say. Then it's only
     // listed - as one card with its twin - and not announced either.
-    private void QueueReceived(ClipboardEntry entry)
+    // unlessChangedSince: only if nothing newer went on the clipboard since
+    // (see ClipboardSync.ChangedSince). Returns whether it was queued.
+    private bool QueueReceived(ClipboardEntry entry, ClipboardMark? unlessChangedSince = null)
     {
         if (clipboardSync.Holds(ContentPrint.Key(entry)))
         {
             Console.WriteLine($"[clip] {entry.Type} entry from {DeviceLabel.ShortId(entry.DeviceId)} is what the clipboard already holds - not applied again");
             historyAccess.MarkQuiet(entry.Key());
             NotifyHistoryChanged();
-            return;
+            return true;
         }
-        clipboardSync.addToQueue(entry.Content, entry.Type, fromElsewhere: entry.DeviceId != ownId);
+        return clipboardSync.addToQueue(entry.Content, entry.Type, fromElsewhere: entry.DeviceId != ownId, unlessChangedSince);
     }
 
     // ---- version 2 sync -------------------------------------------------------
@@ -288,6 +296,7 @@ public sealed partial class ClipLinkEngine
             Console.WriteLine("Received invalid history head from peer, ignoring it.");
             return;
         }
+        NoteDeletingFor(conn, head.Deleted);
         int removed = ApplyDeletedKeys(head.Deleted);
         Console.WriteLine($"[sync] history head from {DeviceLabel.ShortId(conn.PeerDeviceId)}: {head.Keys.Count} entries, {head.Deleted.Count} deleted ({removed} removed here)");
         AskForMissing(conn, head);
@@ -320,12 +329,15 @@ public sealed partial class ClipLinkEngine
             return;
         }
         var keys = KeysMessage.Parse(payload);
+        NoteDeletingFor(conn, keys);
         int removed = ApplyDeletedKeys(keys);
         Console.WriteLine($"[sync] {DeviceLabel.ShortId(conn.PeerDeviceId)} deleted {keys.Count} item(s), {removed} removed here");
     }
 
-    // Asks conn for what its head lists and this PC lacks. The two requests go
-    // out back to back, without waiting for the first answer; the keys are
+    // Asks conn for what its head lists and this PC lacks. The requests (the
+    // newest item alone, then the rest in requests of at most
+    // SyncRequests.MaxKeysPerRequest) go out back to back, without waiting for
+    // an answer; their answers make one stack (see BatchGroups.ApplyAnswer). The keys are
     // pending (not asked of another device) until answered. One thread at a
     // time, so the queue's order is the order they were written in.
     // allowConvenience false: none of it is the convenience item (see
@@ -422,8 +434,9 @@ public sealed partial class ClipLinkEngine
             return;
         }
         var keys = KeysMessage.Parse(payload).ToHashSet();
+        var peer = SyncFor(conn);
         var answer = historyAccess.GetHistory()
-            .Where(entry => keys.Contains(entry.Key()))
+            .Where(entry => keys.Contains(entry.Key()) && peer.Takes(entry))
             .OrderByDescending(entry => HistoryHead.UnixMs(entry.Timestamp))
             .ToList();
         Console.WriteLine($"[sync] {DeviceLabel.ShortId(conn.PeerDeviceId)} asked for {keys.Count} item(s), sending {answer.Count}");
@@ -501,6 +514,7 @@ public sealed partial class ClipLinkEngine
         if (!trustStore.IsTrusted(peer)) return;
         Console.WriteLine($"[pair] {DeviceLabel.ShortId(peer)} removed this device - it is no longer trusted here either");
         trustStore.Untrust(peer);
+        historyFloors.Drop(peer);
         connectionsByDeviceId.TryRemove(new KeyValuePair<string, PeerConnection>(peer, conn));
         conn.Close();
         NotifyDevicesChanged();
@@ -535,25 +549,7 @@ public sealed partial class ClipLinkEngine
     // when they arrive.
     private void HandleIncomingFileEntry(ClipboardEntry entry, bool applyToClipboard = true)
     {
-        FilePayload? payload;
-        try
-        {
-            payload = JsonSerializer.Deserialize<FilePayload>(entry.Content);
-        }
-        catch (JsonException) { payload = null; }
-
-        if (payload == null || !FileStore.IsValidHash(payload.FileHash))
-        {
-            Console.WriteLine("Received malformed file entry from peer.");
-            return;
-        }
-
-        if (FileStore.IsEmptyFile(payload) && !fileStore.Exists(payload.FileHash))
-        {
-            // Nothing to receive: made here, not asked for (see
-            // FileStore.CreateEmpty).
-            CreateEmptyFile(payload);
-        }
+        if (ParseFileEntry(entry) is not { } payload) return;
 
         if (fileStore.Exists(payload.FileHash))
         {
@@ -578,6 +574,32 @@ public sealed partial class ClipLinkEngine
             }
         }
         SendFileRequest(payload.FileHash, connectionsByDeviceId.Values);
+    }
+
+    // A received file entry's payload, or null (logged) when it is
+    // malformed. A 0-byte file is made here on the way (nothing to receive).
+    private FilePayload? ParseFileEntry(ClipboardEntry entry)
+    {
+        FilePayload? payload;
+        try
+        {
+            payload = JsonSerializer.Deserialize<FilePayload>(entry.Content);
+        }
+        catch (JsonException) { payload = null; }
+
+        if (payload == null || !FileStore.IsValidHash(payload.FileHash))
+        {
+            Console.WriteLine("Received malformed file entry from peer.");
+            return null;
+        }
+
+        if (FileStore.IsEmptyFile(payload) && !fileStore.Exists(payload.FileHash))
+        {
+            // Nothing to receive: made here, not asked for (see
+            // FileStore.CreateEmpty).
+            CreateEmptyFile(payload);
+        }
+        return payload;
     }
 
     // A 0-byte file's blob, made here - best effort: if it can't be, the
@@ -624,7 +646,7 @@ public sealed partial class ClipLinkEngine
             }
             wanted.Add(hash);
         }
-        var asking = wanted.Where(hash => !fileStore.Exists(hash) && !incomingFiles.IsReceiving(hash)).ToList();
+        var asking = wanted.Where(hash => !fileStore.Exists(hash) && !incomingFiles.IsReceiving(hash) && Fits(hash)).ToList();
         if (asking.Count == 0) return;
         Console.WriteLine($"[file] asking {DeviceLabel.ShortId(conn.PeerDeviceId)} for {asking.Count} missing file(s)");
         foreach (string hash in asking)
@@ -632,6 +654,10 @@ public sealed partial class ClipLinkEngine
             SendFileRequest(hash, new[] { conn });
         }
     }
+
+    // Whether fileHash's file would leave enough disk free (see DiskRoom): one
+    // that wouldn't is not asked for, only to be turned away.
+    private bool Fits(string fileHash) => DiskRoom.Fits(FileSizeOf(fileHash) ?? 0, fileStore.FreeBytes());
 
     // The files history entries point at whose bytes aren't here. A 0-byte
     // one is never missing: it's made here, not received (see
@@ -674,9 +700,11 @@ public sealed partial class ClipLinkEngine
         {
             return;
         }
-        if (live.Count == 0)
+        // (For the card: nobody to ask until a device connects. A file that
+        // wouldn't fit isn't asked for either: the sender would only stream
+        // it in full, to be turned away - see RequestMissingFiles.)
+        if (live.Count == 0 || !Fits(fileHash))
         {
-            // (For the card: nobody to ask until a device connects.)
             NoteTransfer(fileHash, TransferPhase.NoSender);
             return;
         }
@@ -829,7 +857,7 @@ public sealed partial class ClipLinkEngine
         if (incomingFiles.WouldIgnore(conn, hash, chunk.ChunkIndex))
         {
             AckChunk(conn, hash, chunk.ChunkIndex);
-            ChunkIgnored(conn, hash, chunk.IsLast);
+            ChunkIgnored(conn, hash, chunk.ChunkIndex, chunk.IsLast);
             return default;
         }
         if (!chunk.TryDecode(out var data))
@@ -868,20 +896,23 @@ public sealed partial class ClipLinkEngine
                 fileTransferState.Notes.TryRemove(fileHash, out _);
                 NotifyTransfersChanged();
                 break;
-            case IncomingFiles.Outcome.Stored or IncomingFiles.Outcome.Failed:
+            case IncomingFiles.Outcome.Stored or IncomingFiles.Outcome.Failed or IncomingFiles.Outcome.NoRoom:
                 // (Stored here: a transfer IncomingFiles.Receive started,
                 // never the engine's, but told the same way. Failed: a gap,
-                // or no file for it.)
+                // or no file for it. NoRoom: turned away at its start.)
                 TransferEnded(conn, fileHash, result);
                 break;
             case IncomingFiles.Outcome.Ignored:
-                ChunkIgnored(conn, fileHash, isLast);
+                ChunkIgnored(conn, fileHash, chunkIndex, isLast);
                 break;
         }
     }
 
-    private void ChunkIgnored(PeerConnection conn, string fileHash, bool isLast)
+    private void ChunkIgnored(PeerConnection conn, string fileHash, int chunkIndex, bool isLast)
     {
+        // The rest of a stream turned away for disk space: asked again, the
+        // sender would only stream it in full once more.
+        if (incomingFiles.IsNoRoomTail(conn, fileHash, chunkIndex, isLast)) return;
         // The end of a stream this PC couldn't use - one under way when
         // another sender's copy failed, say, which this sender then ignored
         // the request for. With nobody else sending the file now, this one
@@ -958,6 +989,13 @@ public sealed partial class ClipLinkEngine
                 RequestAgain(fileHash, connectionsByDeviceId.Values);
                 NotifyTransfersChanged();
                 break;
+            case IncomingFiles.Outcome.NoRoom:
+                // Not asked for again: every sender would stream it in full,
+                // to be turned away the same way. A device connecting asks
+                // once it fits (see RequestMissingFiles).
+                Console.WriteLine($"[file] {shortHash}... from {DeviceLabel.ShortId(conn.PeerDeviceId)}: {result.Reason} - refused");
+                NoteTransfer(fileHash, TransferPhase.NoSender);
+                break;
         }
     }
 
@@ -997,6 +1035,8 @@ public sealed partial class ClipLinkEngine
     // Returns whether an entry was waiting for them.
     private bool TryFulfillPendingEntry(string fileHash)
     {
+        // A batch waiting on these bytes may be complete now.
+        CheckBatches();
         if (!fileTransferState.PendingEntries.TryRemove(fileHash, out var pending)) return false;
         var entry = pending.Entry;
         if (historyAccess.isEntryDeleted(entry) || !historyAccess.isEntryInHistory(entry)) return false;
@@ -1014,6 +1054,8 @@ public sealed partial class ClipLinkEngine
     // drops a pending apply for that exact entry.
     private void ForgetPendingApplies(List<ClipboardEntry> removed)
     {
+        // (A batch whose members were all deleted is only kept - none are now.)
+        CheckBatches();
         foreach (var entry in removed)
         {
             string? fileHash = HistoryAccess.FileHashOf(entry);
@@ -1038,6 +1080,7 @@ public sealed partial class ClipLinkEngine
     // was asked for.
     private async Task StreamFileToPeer(PeerConnection conn, string filePath, string fileHash)
     {
+        if (!MayStream(conn, filePath, fileHash)) return;
         string key = $"{conn.PeerDeviceId}:{fileHash}";
         if (!fileTransferState.StreamingInFlight.TryAdd(key, 0))
         {
@@ -1182,12 +1225,12 @@ public sealed partial class ClipLinkEngine
 
     // What a connection that just opened is told about this PC's history: on
     // version 2 only the keys, times and deletions (the peer asks for what it
-    // lacks), on version 1 the whole history.
+    // lacks), on version 1 the newest HistoryBatch.Version1MaxItems entries.
     private void SendHistory(PeerConnection conn)
     {
         if (conn.Protocol >= 2)
         {
-            SendEnvelope(conn, "history_head", Wire.Envelope("history_head", historyAccess.SyncHead()));
+            SendEnvelope(conn, "history_head", Wire.Envelope("history_head", historyAccess.SyncHead(SyncFor(conn))));
             return;
         }
         SendHistoryBatch(conn);
@@ -1195,7 +1238,8 @@ public sealed partial class ClipLinkEngine
 
     private void SendHistoryBatch(PeerConnection conn)
     {
-        var history = historyAccess.GetHistory();
+        var peer = SyncFor(conn);
+        var history = HistoryBatch.ForVersion1(historyAccess.GetHistory().Where(peer.Takes).ToList());
         // With two or more entries, the newest and the keys go first, in a
         // small message the other side can show at once (the batch can be
         // many MB). Send() writes in the order it is called. Builds that do
@@ -1251,6 +1295,7 @@ public sealed partial class ClipLinkEngine
             if (deferred) TakeOver(conn, previous!);
             _ = Task.Run(() =>
             {
+                DropFloorIfUpdated(conn);
                 RememberProvenName(conn);
                 if (provenAddress != null) RememberProvenAddress(conn, provenAddress);
             });

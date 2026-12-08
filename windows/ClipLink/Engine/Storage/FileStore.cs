@@ -38,6 +38,20 @@ public class FileStore
 
     public string GetPath(string hash) => Path.Combine(storeDir, Checked(hash));
 
+    // The bytes free on the drive the store is on, or null if that can't be
+    // told (see DiskRoom).
+    public long? FreeBytes()
+    {
+        try
+        {
+            return new DriveInfo(Path.GetPathRoot(storeDir)!).AvailableFreeSpace;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return null;
+        }
+    }
+
     // Used while a file's chunks are still arriving — not yet verified/complete.
     public string GetTempPath(string hash) => Path.Combine(storeDir, $"{Checked(hash)}{PartialSuffix}");
 
@@ -150,11 +164,10 @@ public class FileStore
     // DescribeAndStore), read from source once: copied beside the store and
     // hashed as it goes, then stored under the hash it turned out to have.
     // Hashing first and copying after read every byte twice, for a file of
-    // up to 1 GB. Returns that hash and how many bytes there were, or null
-    // (nothing stored) if there were more than maxBytes. A failure to read
-    // source throws SourceReadException; one to write, IOException /
+    // any size. Returns that hash and how many bytes there were. A failure to
+    // read source throws SourceReadException; one to write, IOException /
     // UnauthorizedAccessException.
-    public (string Hash, long Size)? CopyInNew(Stream source, long maxBytes)
+    public (string Hash, long Size) CopyInNew(Stream source)
     {
         string copying = Path.Combine(storeDir, $"new.{Guid.NewGuid():N}{CopyingSuffix}");
         try
@@ -179,7 +192,6 @@ public class FileStore
                         }
                         if (read == 0) break;
                         size += read;
-                        if (size > maxBytes) return null;
                         hasher.AppendData(buffer, 0, read);
                         target.Write(buffer, 0, read);
                     }

@@ -38,6 +38,27 @@ object Protocol {
     const val TYPE_FILE_CHUNK = "file_chunk"
     const val TYPE_FILE_REQUEST = "file_request"
 
+    /** "I am done with this chunk": paces a file stream, only when both handshakes named [CAP_FILE_ACK]. See [FileAckMessage]. */
+    const val TYPE_FILE_ACK = "file_ack"
+
+    /** The handshake `Caps` name for file_ack flow control - see docs/protocol.md "Flow control". */
+    const val CAP_FILE_ACK = "file-ack"
+
+    /**
+     * The handshake `Caps` name for a 100-item history. A v2 peer without it keeps 25 items: it is sent a
+     * head of at most 25 keys, cut below what it deleted - see [LegacyPeers] and docs/protocol.md.
+     */
+    const val CAP_HISTORY_100 = "history-100"
+
+    /**
+     * The handshake `Caps` name for files over [LegacyPeers.MAX_FILE_BYTES]. A peer without it is never
+     * offered one: older builds refused them, and re-requested them forever.
+     */
+    const val CAP_BIG_FILES = "big-files"
+
+    /** What this build names in its handshake's `Caps`. */
+    val CAPS: List<String> = listOf(CAP_FILE_ACK, CAP_HISTORY_100, CAP_BIG_FILES)
+
     /** "I no longer trust you": sent when a device is removed, or its pairing request ignored. */
     const val TYPE_UNPAIR = "unpair"
 
@@ -52,9 +73,18 @@ object Protocol {
     const val MAX_DEVICE_NAME_LENGTH = 64
 
     /** Keys in a v2 history_head (the history cap), tombstone keys in it, and keys in a history_request or delete. */
-    const val MAX_HEAD_KEYS = 25
+    const val MAX_HEAD_KEYS = 100
     const val MAX_HEAD_DELETED = 500
     const val MAX_REQUEST_KEYS = 100
+
+    /**
+     * Keys this device puts in one history_request after the first (which asks for the newest missing key
+     * alone): each answer then stays about as small as a 25-item history's did, pictures travelling inline.
+     */
+    const val SPLIT_REQUEST_KEYS = 20
+
+    /** Entries a version 1 peer is sent on connect: an older build keeps 25, and its line caps were sized for that. */
+    const val V1_HISTORY_ITEMS = 25
 
     /** A key longer than this is not one: a signature is a few hundred characters. */
     const val MAX_KEY_CHARS = 2048
@@ -181,11 +211,15 @@ data class SyncHead(val keys: List<String>, val times: List<Long>?, val deleted:
     }.toString()
 
     companion object {
-        /** The head for [entries] (any order) and the [deleted] keys, most recent first. */
-        fun forHistory(entries: List<ClipboardEntry>, deleted: List<String>): SyncHead {
+        /** The head for [entries] (any order, the newest [maxKeys] of them) and the [deleted] keys, most recent first. */
+        fun forHistory(
+            entries: List<ClipboardEntry>,
+            deleted: List<String>,
+            maxKeys: Int = Protocol.MAX_HEAD_KEYS,
+        ): SyncHead {
             val newestFirst = entries
                 .sortedByDescending { DotNetTimestamp.canonical(it.timestamp) }
-                .take(Protocol.MAX_HEAD_KEYS)
+                .take(maxKeys)
             return SyncHead(
                 keys = newestFirst.map { it.deletionKey },
                 times = newestFirst.map { DotNetTimestamp.epochMillis(it.timestamp) ?: 0L },
@@ -320,6 +354,31 @@ data class FileChunkMessage(
     }
 }
 
+/**
+ * `{"FileHash":"…","ChunkIndex":7}`: the receiver is done with chunk [chunkIndex] of [fileHash]'s stream (written,
+ * or ignored), and with every chunk before it. [fileHash] is spelt as the chunk spelt it.
+ */
+data class FileAckMessage(val fileHash: String, val chunkIndex: Int) {
+    fun toJson(): String = JSONObject().apply {
+        put("FileHash", fileHash)
+        put("ChunkIndex", chunkIndex)
+    }.toString()
+
+    companion object {
+        /** Null for anything without a valid hash and a whole-number index. */
+        fun parse(json: String): FileAckMessage? = untrusted {
+            val obj = JSONObject(json)
+            val hash = obj.optString("FileHash", "")
+            val index = obj.opt("ChunkIndex") as? Number
+            if (!FileStore.isValidHash(hash) || index == null || index.toDouble() != Math.floor(index.toDouble())) {
+                null
+            } else {
+                FileAckMessage(hash, index.toLong().coerceIn(-1L, Int.MAX_VALUE.toLong()).toInt())
+            }
+        }
+    }
+}
+
 /** "Does anyone have this file?" - broadcast to every peer, never just the sender. */
 data class FileRequestMessage(val fileHash: String) {
     fun toJson(): String = JSONObject().apply { put("FileHash", fileHash) }.toString()
@@ -355,6 +414,11 @@ data class HandshakeMessage(
      * only makes the connection speak v1, which is the safe fallback, never anything worse.
      */
     val protocol: Int = Protocol.VERSION,
+    /**
+     * The `Caps` names the sender gave: things it can do beyond its protocol version (see [Protocol.CAPS]).
+     * Not signed either: stripping one only turns that feature off, back to how older builds work.
+     */
+    val caps: Set<String> = emptySet(),
 ) {
     fun toJson(): String = JSONObject().apply {
         put("EphemeralPublicKey", ephemeralPublicKey)
@@ -363,6 +427,7 @@ data class HandshakeMessage(
         passphraseProof?.let { put("PassphraseProof", it) }
         Protocol.normalizeDeviceName(deviceName)?.let { put("DeviceName", it) }
         put("Protocol", protocol)
+        if (caps.isNotEmpty()) put("Caps", JSONArray().also { array -> caps.forEach { array.put(it) } })
     }.toString()
 
     companion object {
@@ -391,8 +456,15 @@ data class HandshakeMessage(
                     passphraseProof = obj.optStringOrNull("PassphraseProof"),
                     deviceName = Protocol.normalizeDeviceName(obj.optStringOrNull("DeviceName")),
                     protocol = Protocol.versionOf(obj.opt("Protocol")),
+                    caps = capsOf(obj.opt("Caps")),
                 )
             }
+        }
+
+        /** A list's text names, compared exactly; anything that is not a list is none, an item that is not text is skipped. */
+        internal fun capsOf(raw: Any?): Set<String> {
+            val array = raw as? JSONArray ?: return emptySet()
+            return (0 until array.length()).mapNotNullTo(LinkedHashSet()) { array.opt(it) as? String }
         }
     }
 }

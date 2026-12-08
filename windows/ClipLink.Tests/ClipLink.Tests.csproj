@@ -4,7 +4,8 @@
        Windows UI: the updater (ClipLink\Updates) and the engine's beacon codec
        and dial decision (ClipLink\Engine\Networking), and how a history batch is
        applied and shown as a stack (HistoryBatch.cs, BatchGrouping.cs), with the
-       history_head that comes first (HistoryHead.cs, BatchGroups.cs), and the
+       history_head that comes first (HistoryHead.cs, BatchGroups.cs), what an
+       older peer is sent (PeerSync.cs, HistoryFloors.cs), and the
        version 2 sync: handshake, head, requests and where items are placed
        (HandshakeMessage.cs, KeysMessage.cs, SyncRequests.cs, Wire.cs), and how content
        is recognised whoever copied it (ContentPrint.cs, LastWrite.cs), and a
@@ -32,14 +33,20 @@
   <ItemGroup>
     <Compile Include="..\ClipLink\Updates\*.cs" Link="Updates\%(Filename)%(Extension)" />
     <Compile Include="..\ClipLink\Engine\Networking\Discovery.cs" Link="Engine\Discovery.cs" />
+    <Compile Include="..\ClipLink\Engine\Networking\BeaconReplies.cs" Link="Engine\BeaconReplies.cs" />
     <Compile Include="..\ClipLink\Engine\Identity\DeviceNameStore.cs" Link="Engine\DeviceNameStore.cs" />
     <Compile Include="..\ClipLink\Engine\Networking\DialDecision.cs" Link="Engine\DialDecision.cs" />
     <Compile Include="..\ClipLink\Engine\Networking\DialFallback.cs" Link="Engine\DialFallback.cs" />
     <Compile Include="..\ClipLink\Engine\Storage\ClipboardEntry.cs" Link="Engine\ClipboardEntry.cs" />
+    <Compile Include="..\ClipLink\Engine\Storage\BatchTag.cs" Link="Engine\BatchTag.cs" />
+    <Compile Include="..\ClipLink\Engine\Storage\ReceivedBatches.cs" Link="Engine\ReceivedBatches.cs" />
+    <Compile Include="..\ClipLink\Engine\Storage\ClipboardMark.cs" Link="Engine\ClipboardMark.cs" />
     <Compile Include="..\ClipLink\Engine\Storage\ImageName.cs" Link="Engine\ImageName.cs" />
     <Compile Include="..\ClipLink\Engine\Storage\FileNames.cs" Link="Engine\FileNames.cs" />
     <Compile Include="..\ClipLink\Engine\Storage\HistoryBatch.cs" Link="Engine\HistoryBatch.cs" />
     <Compile Include="..\ClipLink\Engine\Storage\HistoryHead.cs" Link="Engine\HistoryHead.cs" />
+    <Compile Include="..\ClipLink\Engine\Storage\PeerSync.cs" Link="Engine\PeerSync.cs" />
+    <Compile Include="..\ClipLink\Engine\Storage\HistoryFloors.cs" Link="Engine\HistoryFloors.cs" />
     <Compile Include="..\ClipLink\Engine\Storage\BatchGroups.cs" Link="Engine\BatchGroups.cs" />
     <Compile Include="..\ClipLink\Engine\Storage\SyncRequests.cs" Link="Engine\SyncRequests.cs" />
     <Compile Include="..\ClipLink\Engine\Storage\ContentPrint.cs" Link="Engine\ContentPrint.cs" />
@@ -55,6 +62,9 @@
     <Compile Include="..\ClipLink\Engine\Networking\FileChunkMessage.cs" Link="Engine\FileChunkMessage.cs" />
     <Compile Include="..\ClipLink\BatchGrouping.cs" Link="BatchGrouping.cs" />
     <Compile Include="..\ClipLink\ZoomMorph.cs" Link="ZoomMorph.cs" />
+    <Compile Include="..\ClipLink\DeviceSources.cs" Link="DeviceSources.cs" />
+    <Compile Include="..\ClipLink\FilesMedia.cs" Link="FilesMedia.cs" />
+    <Compile Include="..\ClipLink\WideLayout.cs" Link="WideLayout.cs" />
   </ItemGroup>
 
 </Project>

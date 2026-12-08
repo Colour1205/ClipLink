@@ -7,16 +7,25 @@ namespace ClipboardDaemon.Identity;
 // shape as DeviceIdentity's keypair. It can be set, changed or cleared at any
 // time: every beacon and handshake reads GetKey() fresh, so a change takes
 // effect from the next one without a restart.
+//
+// Auto connect (a local switch, stored beside the key): while it is off,
+// GetKey() answers null - beacons and handshakes carry no proof and nobody is
+// auto-trusted, exactly as with no passcode - but the key stays stored, so
+// turning it back on needs no retyping. First run of a build that has the
+// switch: on if a passcode is stored, else off.
 public class PassphraseKeyStore
 {
     private readonly object gate = new();
     private byte[]? key;
+    private bool autoConnect;
     private readonly string key_path;
+    private readonly string auto_connect_path;
 
     public PassphraseKeyStore(string label)
     {
         string app_data_dir = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
         key_path = Path.Combine(app_data_dir, "ClipboardDaemon", $"passphrasekey{label}.key");
+        auto_connect_path = Path.Combine(app_data_dir, "ClipboardDaemon", $"autoconnect{label}.txt");
         Directory.CreateDirectory(Path.Combine(app_data_dir, "ClipboardDaemon"));
 
         if (File.Exists(key_path))
@@ -33,6 +42,65 @@ public class PassphraseKeyStore
                 Console.WriteLine($"Could not load passphrase key ({ex.Message}) — treating as not set.");
             }
         }
+        LoadAutoConnect();
+    }
+
+    private void LoadAutoConnect()
+    {
+        try
+        {
+            if (File.Exists(auto_connect_path))
+            {
+                autoConnect = File.ReadAllText(auto_connect_path).Trim() == "on";
+                return;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Chosen but unreadable now (a passing lock): follow the passcode
+            // for this run, and leave the saved choice as it is.
+            Console.WriteLine($"Could not read the auto connect setting ({ex.Message}) — following the passcode.");
+            autoConnect = key != null;
+            return;
+        }
+        // Not chosen yet: on exactly when a passcode is stored, as before the switch existed.
+        autoConnect = key != null;
+        SaveAutoConnect();
+    }
+
+    // (Inside the lock, or before the store is shared.) A failed write keeps
+    // the switch in memory for this run.
+    private void SaveAutoConnect()
+    {
+        try
+        {
+            File.WriteAllText(auto_connect_path, autoConnect ? "on" : "off");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Console.WriteLine($"Could not save the auto connect setting: {ex.Message}");
+        }
+    }
+
+    // Whether auto connect is on. On always means a passcode is stored too.
+    public bool AutoConnect
+    {
+        get { lock (gate) { return autoConnect && key != null; } }
+    }
+
+    // Turns auto connect on or off; the stored passcode stays either way.
+    // False, changing nothing, when asked to turn it on with no passcode
+    // stored (set one first: that turns it on).
+    public bool SetAutoConnect(bool on)
+    {
+        lock (gate)
+        {
+            if (on && key == null) return false;
+            if (autoConnect == on) return true;
+            autoConnect = on;
+            SaveAutoConnect();
+            return true;
+        }
     }
 
     public bool HasPassphrase
@@ -40,11 +108,13 @@ public class PassphraseKeyStore
         get { lock (gate) { return key != null; } }
     }
 
-    // Read it once per use (not HasPassphrase then GetKey()!): the passcode
-    // can be cleared from another thread in between.
+    // The key beacons and handshakes prove and check with: null while no
+    // passcode is stored or auto connect is off. Read it once per use (not
+    // HasPassphrase then GetKey()!): the passcode can be cleared from another
+    // thread in between.
     public byte[]? GetKey()
     {
-        lock (gate) { return key; }
+        lock (gate) { return autoConnect ? key : null; }
     }
 
     // Deliberately fixed, not random: every device deriving from the same
@@ -75,6 +145,13 @@ public class PassphraseKeyStore
             // Saved first, so a failed write leaves the old key in effect
             // rather than one that's gone on restart.
             File.WriteAllBytes(key_path, protectedBytes);
+            // The first passcode turns auto connect on (setting one is asking
+            // for it); a changed one leaves the switch as it is.
+            if (key == null && !autoConnect)
+            {
+                autoConnect = true;
+                SaveAutoConnect();
+            }
             key = newKey;
         }
         return true;
@@ -91,6 +168,11 @@ public class PassphraseKeyStore
             // A missing file is fine (File.Delete doesn't throw for one).
             File.Delete(key_path);
             key = null;
+            if (autoConnect)
+            {
+                autoConnect = false;
+                SaveAutoConnect();
+            }
         }
     }
 }

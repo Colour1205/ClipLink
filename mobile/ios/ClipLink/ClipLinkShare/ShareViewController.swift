@@ -99,7 +99,7 @@ final class ShareModel: ObservableObject {
 
     func start(providers: [NSItemProvider]) {
         guard SharedContainer.isAvailable else {
-            phase = .failed("ClipLink's shared storage isn't set up. Open ClipLink once, then try again.")
+            phase = .failed("Open ClipLink once, then try again.")
             return
         }
         let identity: KeychainIdentity
@@ -131,7 +131,7 @@ final class ShareModel: ObservableObject {
             }
             problems = ShareModel.leftOut(in: shared)
             guard !shared.captures.isEmpty else {
-                let nothingSaid = shared.tooLarge.isEmpty && shared.folders == 0
+                let nothingSaid = shared.folders == 0
                 phase = .failed(nothingSaid ? "ClipLink can't send this kind of item." : problems.joined(separator: " "))
                 return
             }
@@ -156,29 +156,56 @@ final class ShareModel: ObservableObject {
         let filter: SendFilter = await withCheckedContinuation { continuation in
             engine.makeSendFilter(newest: captures.count) { continuation.resume(returning: $0) }
         }
-        sendNext(captures[...], with: engine, filter: filter)
+        // Several items shared at once were copied together: a receiver puts
+        // them on its clipboard in one write. Only what the filter lets through
+        // is tagged, or receivers would wait for members that never come - so
+        // files are hashed first (off the main thread), and one that can't be
+        // read is left out of the count too.
+        let prints = await Task.detached(priority: .userInitiated) { captures.map(ShareModel.contentPrint(of:)) }.value
+        let unreadable = Set(prints.compactMap { $0 }.filter { $0.hasPrefix(Self.unreadablePrefix) })
+        let tags = EntryBatch.tags(prints: prints, skipping: filter.prints.union(unreadable), id: EntryBatch.newID())
+        sendNext(captures[...], tags: tags, with: engine, filter: filter)
         poll()
     }
 
     /// One at a time, in the order shared: each file is hashed and stored
-    /// before the next, and the entries go out in that order.
-    private func sendNext(_ rest: ArraySlice<Capture>, with engine: SyncEngine, filter: SendFilter) {
+    /// before the next, and the entries go out in that order. `tags` has one
+    /// (optional) batch per capture, by the same index.
+    private func sendNext(_ rest: ArraySlice<Capture>, tags: [EntryBatch?], with engine: SyncEngine, filter: SendFilter) {
         guard let capture = rest.first else { return allStored() }
+        let batch = tags.indices.contains(rest.startIndex) ? tags[rest.startIndex] : nil
         let then: (SendResult) -> Void = { [weak self] result in
             ItemLoader.discard(capture)
             self?.stored(result)
-            self?.sendNext(rest.dropFirst(), with: engine, filter: filter)
+            self?.sendNext(rest.dropFirst(), tags: tags, with: engine, filter: filter)
         }
         switch capture {
         case .text(let text):
-            engine.sendText(text, filter: filter, completion: then)
+            engine.sendText(text, filter: filter, batch: batch, completion: then)
         case .image(let png):
             // Within maxInlineImageBytes: shareCaptures made any more a file.
-            engine.sendImage(png: png, filter: filter, completion: then)
+            engine.sendImage(png: png, filter: filter, batch: batch, completion: then)
         case .file(let url, let name):
-            engine.sendFile(at: url, name: name, moveIntoStore: true, filter: filter, completion: then)
+            engine.sendFile(at: url, name: name, moveIntoStore: true, filter: filter, batch: batch, completion: then)
         }
     }
+
+    /// A capture's print (see SendFilter); a file's from its hash, read here.
+    /// The engine hashes it again as it stores it: the same hash, the same
+    /// print. A file that can't be read gets a print of its own, starting with
+    /// `unreadablePrefix`: it will not be sent.
+    nonisolated private static func contentPrint(of capture: Capture) -> String? {
+        switch capture {
+        case .text(let text): return ContentPrint.text(text)
+        case .image(let png): return ContentPrint.image(png)
+        case .file(let url, _):
+            guard let hash = try? ContentHash.sha256Hex(fileAt: url) else { return unreadablePrefix + url.path }
+            return ContentPrint.file(hash: hash)
+        }
+    }
+
+    /// Never the start of a real print (see ContentPrint).
+    nonisolated private static var unreadablePrefix: String { "unreadable:" }
 
     /// The engine signed and stored one item (or gave up on it).
     private func stored(_ result: SendResult) {
@@ -257,15 +284,10 @@ final class ShareModel: ObservableObject {
     /// What of the share didn't make it, in words.
     private static func leftOut(in shared: SharedItems) -> [String] {
         var out: [String] = []
-        switch shared.tooLarge.count {
-        case 0: break
-        case 1: out.append("\(shared.tooLarge[0]) is over 1 GB, too big to sync.")
-        default: out.append("\(shared.tooLarge.count) files are over 1 GB, too big to sync.")
-        }
         if shared.folders > 0 { out.append("ClipLink syncs files, not folders.") }
         if shared.unreadable > 0 { out.append("Couldn't read \(shared.unreadable) item\(shared.unreadable == 1 ? "" : "s").") }
         if shared.skipped > 0 {
-            out.append("ClipLink keeps \(Wire.historyCap) items, so \(shared.skipped) more \(shared.skipped == 1 ? "was" : "were") left out.")
+            out.append("\(shared.skipped) more \(shared.skipped == 1 ? "was" : "were") left out.")
         }
         return out
     }
@@ -324,9 +346,9 @@ final class ShareModel: ObservableObject {
         if paired == 0 {
             message = "Saved\(what). Pair a device in ClipLink to sync \(them)."
         } else if connected == 0 {
-            message = "Saved\(what) — \(many ? "they sync" : "it syncs") the next time ClipLink reaches your devices."
+            message = "Saved\(what). \(many ? "They sync" : "It syncs") when a device connects."
         } else if connected < paired {
-            message = "Sent\(what) to \(connected) of \(paired) devices. The rest get \(them) next time."
+            message = "Sent\(what) to \(connected) of \(paired) devices."
         } else {
             message = "Sent\(what) to \(connected) device\(connected == 1 ? "" : "s")."
         }
@@ -380,8 +402,12 @@ private struct ShareView: View {
                     Label(model.title, systemImage: model.icon)
                         .font(.headline)
                     Spacer()
-                    Button(buttonTitle, action: done)
-                        .font(.body.weight(.semibold))
+                    Button(action: done) {
+                        Image(systemName: buttonSymbol)
+                            .font(.body.weight(.semibold))
+                            .frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel(buttonTitle)
                 }
                 if let thumbnail = model.thumbnail {
                     Image(uiImage: thumbnail)
@@ -413,17 +439,26 @@ private struct ShareView: View {
         model.phase == .preparing ? "Cancel" : "Done"
     }
 
+    private var buttonSymbol: String {
+        model.phase == .preparing ? "xmark" : "checkmark"
+    }
+
     @ViewBuilder private var status: some View {
         switch model.phase {
         case .preparing:
-            HStack(spacing: 8) { ProgressView(); Text("Preparing…").foregroundStyle(.secondary) }
+            // Usually quick: shown only if it takes a moment.
+            DelayedReveal {
+                HStack(spacing: 8) { ProgressView(); Text("Preparing…").foregroundStyle(.secondary) }
+            }
         case .sending:
-            HStack(spacing: 8) {
-                ProgressView()
-                Text(model.connected > 0
-                     ? "Sending — \(model.connected) device\(model.connected == 1 ? "" : "s") connected…"
-                     : "Looking for your devices…")
-                    .foregroundStyle(.secondary)
+            DelayedReveal {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text(model.connected > 0
+                         ? "Sending to \(model.connected) device\(model.connected == 1 ? "" : "s")…"
+                         : "Looking for your devices…")
+                        .foregroundStyle(.secondary)
+                }
             }
         case .sent(let message):
             Label(message, systemImage: "checkmark.circle.fill")

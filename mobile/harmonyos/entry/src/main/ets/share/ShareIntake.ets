@@ -30,8 +30,6 @@ export const SHARED_IN_EVENT = 'sharedIn';
 
 const SEND_DATA_ACTION = 'ohos.want.action.sendData';
 const SYSTEM_SHARE_REASON = 'ReasonMessage_SystemShare';
-// Same ceiling as Windows' ClipboardSync.MaxFileBytes.
-export const MAX_SHARED_FILE_BYTES = 1024 * 1024 * 1024;
 const COPY_DIR = 'share_in';
 // uniformTypeDescriptor.UniformDataType.FOLDER / DIRECTORY.
 const FOLDER_UTD = 'general.folder';
@@ -39,15 +37,15 @@ const DIRECTORY_UTD = 'general.directory';
 // Names the cache copies apart, even two shares within one millisecond.
 let copySerial: number = 0;
 
-// Why a file couldn't be taken in (see copyFileIn).
-export type CopyRefusal = 'too-large' | 'unreadable' | 'folder' | 'own';
+// Why a file couldn't be taken in (see copyFileIn). There is no size limit.
+export type CopyRefusal = 'unreadable' | 'folder' | 'own';
 
 // One shared item:
 //   'file'   - path is this app's own cache copy, which Index.ets moves into
 //              FileStore; fileName is the sanitised name to sync it under.
 //   'text'   - text is what was shared.
-//   'failed' - a file that couldn't be taken, and why ('too-large',
-//              'unreadable', 'folder', or 'own' - see uriProblem), so the
+//   'failed' - a file that couldn't be taken, and why ('unreadable',
+//              'folder', or 'own' - see uriProblem), so the
 //              toast can say; also a share with nothing usable in it.
 export interface SharedIn {
   kind: 'file' | 'text' | 'failed';
@@ -181,25 +179,22 @@ function uriProblem(context: common.UIAbilityContext, uri: string): 'own' | 'unr
   return null;
 }
 
-// A folder or an over-the-cap file, told from the granted URI itself before
-// anything is copied - so a 4 GB video never lands in the cache first, even
-// if the progress-listener cancel in copyIn turns out not to fire for this
-// kind of URI. Async fs.open (it takes a URI too), so a cloud photo being
-// fetched doesn't hold up the main thread. null: fine, or this URI only
-// opens through fs.copy - whose own checks in copyIn still apply.
-async function oversizedOrFolder(uri: string): Promise<'too-large' | 'folder' | null> {
+// A folder, told from the granted URI itself before anything is copied.
+// Async fs.open (it takes a URI too), so a cloud photo being fetched doesn't
+// hold up the main thread. false: a file, or this URI only opens through
+// fs.copy - whose result is checked in copyFileIn.
+async function isFolderAt(uri: string): Promise<boolean> {
   let file: fs.File;
   try {
     file = await fs.open(uri, fs.OpenMode.READ_ONLY);
   } catch (e) {
-    return null;
+    return false;
   }
   try {
     const stat: fs.Stat = await fs.stat(file.fd);
-    if (stat.isDirectory()) return 'folder';
-    return stat.size > MAX_SHARED_FILE_BYTES ? 'too-large' : null;
+    return stat.isDirectory();
   } catch (e) {
-    return null;
+    return false;
   } finally {
     try {
       fs.closeSync(file);
@@ -213,8 +208,8 @@ async function oversizedOrFolder(uri: string): Promise<'too-large' | 'folder' | 
 // it won't - and then nothing is left at dest. A share and a PasteButton
 // paste (see ClipboardWatcher) both bring a URI another app granted, so both
 // take it this way, by the same rules: nothing in ClipLink's own sandbox
-// (see uriProblem), no folder (isFolder: the sender already said so), nothing
-// over MAX_SHARED_FILE_BYTES.
+// (see uriProblem), no folder (isFolder: the sender already said so). Any
+// size: fs.copy streams it.
 export async function copyFileIn(context: common.UIAbilityContext, uri: string, dest: string,
   isFolder: boolean): Promise<CopyRefusal | null> {
   if (!uri.startsWith('file://')) return 'unreadable';
@@ -222,61 +217,29 @@ export async function copyFileIn(context: common.UIAbilityContext, uri: string, 
   if (problem !== null) return problem;
   // Only files are synced (Windows skips folders too); fs.copy would copy
   // a whole folder.
-  if (isFolder) return 'folder';
-  const refused: 'too-large' | 'folder' | null = await oversizedOrFolder(uri);
-  if (refused !== null) return refused;
+  if (isFolder || await isFolderAt(uri)) return 'folder';
   // The copy itself is fs.copy, not a read loop over that open: the
   // file-management copy is the API documented to consume another app's URI
-  // grant, a pasteboard URI's included. Cancelled as soon as its progress
-  // shows the file is over the cap, rather than filling the cache first.
-  const signal: fs.TaskSignal = new fs.TaskSignal();
-  let tooLarge: boolean = false;
-  const options: fs.CopyOptions = {
-    progressListener: (progress: fs.Progress) => {
-      if (tooLarge || progress.totalSize <= MAX_SHARED_FILE_BYTES) return;
-      tooLarge = true;
-      try {
-        signal.cancel();
-      } catch (e) {
-        // finished already - the size check below still catches it
-      }
-    },
-    copySignal: signal,
-  };
+  // grant, a pasteboard URI's included.
   const destUri: string = fileUri.getUriFromPath(dest);
   let copied: boolean = false;
   try {
-    await fs.copy(uri, destUri, options);
+    await fs.copy(uri, destUri);
     copied = true;
   } catch (e) {
-    hilog.warn(LOG_DOMAIN, LOG_TAG, 'copying a file in failed: %{public}s', JSON.stringify(e));
-  }
-  if (!copied && !tooLarge) {
-    // Once more the plain way, as the PasteButton path always used to copy
-    // - in case the progress listener is what this URI's copy path objects
-    // to. The size check below still applies.
-    try {
-      await fs.copy(uri, destUri);
-      copied = true;
-    } catch (e) {
-      hilog.error(LOG_DOMAIN, LOG_TAG, 'copying a file in failed again: %{public}s', JSON.stringify(e));
-    }
+    hilog.error(LOG_DOMAIN, LOG_TAG, 'copying a file in failed: %{public}s', JSON.stringify(e));
   }
   let folder: boolean = false;
   try {
-    if (copied && !tooLarge) {
-      const stat: fs.Stat = fs.statSync(dest);
-      folder = !stat.isFile();
-      if (!folder && stat.size <= MAX_SHARED_FILE_BYTES) {
-        return null;
-      }
-      tooLarge = !folder;
+    if (copied) {
+      folder = !fs.statSync(dest).isFile();
+      if (!folder) return null;
     }
   } catch (e) {
     // stat failed - treated as unreadable
   }
   removeQuietly(dest);
-  return folder ? 'folder' : (tooLarge ? 'too-large' : 'unreadable');
+  return folder ? 'folder' : 'unreadable';
 }
 
 async function copyIn(context: common.UIAbilityContext, uri: string, title: string | undefined,
@@ -308,7 +271,7 @@ function recordsFromWant(want: Want): systemShare.SharedRecord[] {
 }
 
 // Everything the Want carries, files already copied into the cache. Shares
-// are either files (up to 50, see module.json5) or one text/link.
+// are either files (up to 100, see module.json5) or one text/link.
 export async function intakeShare(context: common.UIAbilityContext, want: Want): Promise<SharedIn[]> {
   let records: systemShare.SharedRecord[];
   try {

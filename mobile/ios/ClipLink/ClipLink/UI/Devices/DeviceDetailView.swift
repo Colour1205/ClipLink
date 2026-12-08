@@ -29,11 +29,7 @@ struct DeviceDetailView: View {
             if let row {
                 content(for: row)
             } else {
-                EmptyStateView(
-                    systemImage: "laptopcomputer.slash",
-                    title: "Device Gone",
-                    message: "This device is no longer in your list."
-                )
+                EmptyStateView(systemImage: "laptopcomputer.slash", title: "Device removed")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .pageBackground(glow: settings.bottomGlow, accent: settings.accentTheme.color)
             }
@@ -81,7 +77,7 @@ struct DeviceDetailView: View {
 
             Section(header: Text("Addresses")) {
                 if row.addressDetails.isEmpty {
-                    Text("No known addresses yet.")
+                    Text("No addresses")
                         .foregroundColor(.secondary)
                         .meRow(transparency: transparency)
                 } else {
@@ -92,34 +88,13 @@ struct DeviceDetailView: View {
                 }
             }
 
-            Section(
-                header: Text("Identity"),
-                footer: Text("Compare the fingerprint on both devices to be sure it's the one you mean.")
-            ) {
-                DeviceInfoRow(title: "Fingerprint", value: DeviceLabel.short(row.deviceId), digits: .monospaced)
+            Section(header: Text("Identity")) {
+                DeviceInfoRow(title: "Fingerprint", value: DeviceLabel.fingerprint(row.deviceId), digits: .monospaced)
                     .meRow(transparency: transparency)
                     .debugScrollID("debug.identity")
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Device ID")
-                        .font(.subheadline)
-                        .foregroundColor(.secondary)
-                    Text(row.deviceId)
-                        .font(.system(.caption, design: .monospaced))
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.vertical, 2)
-                .accessibilityElement(children: .combine)
-                .meRow(transparency: transparency)
-                Button {
-                    actions.copyDeviceID(row)
-                } label: {
-                    Label("Copy Device ID", systemImage: "doc.on.doc")
-                }
-                .meRow(transparency: transparency)
             }
 
-            Section(header: Text("Actions"), footer: actionsFooter(row)) {
+            Section(header: Text("Actions")) {
                 actionRows(for: row)
                     .meRow(transparency: transparency)
             }
@@ -174,19 +149,10 @@ struct DeviceDetailView: View {
                 actions.tap()
                 blocking = DevicePending(kind: .block, row: row)
             } label: {
-                Label("Block Device", systemImage: "hand.raised")
+                Label("Block", systemImage: "hand.raised")
             }
             .deviceConfirmation($blocking, actions: actions)
             .debugScrollID("debug.last")
-        }
-    }
-
-    @ViewBuilder
-    private func actionsFooter(_ row: DeviceRow) -> some View {
-        if row.blocked {
-            Text("Blocked devices can't send pairing requests, and ClipLink never connects to them. Unblock it to let it ask to pair again.")
-        } else if !row.trusted {
-            Text("Trust lets this device accept it and sends it a request. It must also trust this \(ThisDeviceNoun.current): accept the request there, or use the same passcode.")
         }
     }
 
@@ -393,7 +359,7 @@ private struct DeviceAddressRow: View {
             Button {
                 actions.copyAddress(address.ip)
             } label: {
-                Label("Copy Address", systemImage: "doc.on.doc")
+                Label("Copy address", systemImage: "doc.on.doc")
             }
         }
     }

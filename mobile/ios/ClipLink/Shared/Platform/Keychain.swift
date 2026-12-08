@@ -142,6 +142,15 @@ final class KeychainSecretStore: SecretStore {
         return nil
     }
 
+    /// Unlike `data(for:)`, tells "not stored" apart from "can't read it now".
+    func presence(for key: String) -> SecretPresence {
+        switch Keychain.read("secret." + key) {
+        case .found: return .present
+        case .notFound: return .absent
+        case .unavailable: return .unknown
+        }
+    }
+
     func set(_ data: Data?, for key: String) {
         if let data {
             Keychain.write(data, account: "secret." + key)
@@ -180,7 +189,7 @@ final class KeychainIdentity: IdentitySigner {
 
         var description: String {
             switch self {
-            case .keychainUnavailable(let s): return "The Keychain isn't available yet (\(s)). Unlock your device — ClipLink starts as soon as it can."
+            case .keychainUnavailable(let s): return "Unlock your device to start ClipLink. (\(s))"
             case .corrupt: return "This device's identity key couldn't be read."
             case .couldNotSave: return "Couldn't save this device's identity key."
             }

@@ -20,11 +20,14 @@ using Windows.Storage.Streams;
 
 namespace ClipLink;
 
-// The synced history as cards - what just arrived on top, then newest first -
-// text, images and files from every paired device and this PC - in a list or a
-// grid, as on the phones.
+// The synced history - what just arrived on top, then newest first - from
+// every paired device and this PC, or the one device picked in the navigation
+// pane: pictures and files in the Files & media strip, the rest as cards in a
+// list or a grid, as on the phones.
 // Copy / Open / Delete on each; selecting a card shows it in full (all of
-// its text, the image as big as fits), as tapping one does on the phones.
+// its text, the image as big as fits), as tapping one does on the phones: in
+// place on a narrow window, in the preview pane beside the cards on a wide
+// one (SyncedPage.Wide.cs).
 public sealed partial class SyncedPage : Page
 {
     private readonly EngineHost host = App.Host;
@@ -42,17 +45,16 @@ public sealed partial class SyncedPage : Page
         Cards.ItemsSource = host.History;
         EngineBanner.Track(StatusBanner, host);
         WheelScroll.Attach(DetailView);
-        host.PropertyChanged += (_, e) =>
-        {
-            if (e.PropertyName == nameof(EngineHost.HasPasscode)) UpdatePasscodeTip();
-        };
-        // Deleted (here or by "Clear synced history") or trimmed away while
-        // it's open: back to the list.
+        // Deleted (here or by "Clear synced history"), trimmed away or
+        // filtered out while it's open: back to the list (or, wide, the newest).
         host.History.CollectionChanged += (_, _) =>
         {
-            if (detail != null && !host.History.Contains(detail)) ShowList();
+            OnShownCardsChanged();
             motionPending = true;
         };
+        host.Media.CollectionChanged += (_, _) => OnShownCardsChanged();
+        SizeChanged += (_, _) => ApplyLayout();
+        WheelScroll.Attach(MediaScroller);
         Cards.LayoutUpdated += PlayPlannedMotions;
         // (Handled ones too: the card's container handles the press.)
         Cards.AddHandler(PointerPressedEvent, new PointerEventHandler(Cards_PointerPressed), true);
@@ -70,7 +72,7 @@ public sealed partial class SyncedPage : Page
         // Navigated to another page: back to the cards for next time.
         Unloaded += (_, _) =>
         {
-            ShowList();
+            LeavePage();
             zoom.Finish(); // one still closing
             ShowDropHint(false);
         };
@@ -78,27 +80,27 @@ public sealed partial class SyncedPage : Page
         // follow the card that used to be first (the default anchoring).
         Loaded += (_, _) =>
         {
+            ApplyLayout();
             if (wheelAttached || Cards.ScrollView is not { } scroll) return;
             scroll.VerticalAnchorRatio = double.NaN;
             WheelScroll.Attach(scroll);
             wheelAttached = true;
         };
         ShowAsGrid(App.Settings.SyncedGridView);
-        UpdatePasscodeTip();
     }
 
     // Escape, Alt+Left or the mouse's back button: from one item back to
     // the cards.
     private void Back_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        if (detail == null) return;
+        if (detail == null || wide) return;
         ShowList(animate: true);
         args.Handled = true;
     }
 
     private void Page_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        if (detail == null || !e.GetCurrentPoint(this).Properties.IsXButton1Pressed) return;
+        if (detail == null || wide || !e.GetCurrentPoint(this).Properties.IsXButton1Pressed) return;
         ShowList(animate: true);
         e.Handled = true;
     }
@@ -128,18 +130,6 @@ public sealed partial class SyncedPage : Page
         App.Settings.Save();
     }
 
-    private void UpdatePasscodeTip() =>
-        PasscodeTip.IsOpen = !(host.HasPasscode || App.Settings.PasscodeTipDismissed);
-
-    private void PasscodeTip_Action(object sender, RoutedEventArgs e) => App.MainAppWindow.Navigate(typeof(SettingsPage));
-
-    private void PasscodeTip_Closed(InfoBar sender, object args)
-    {
-        App.Settings.PasscodeTipDismissed = true;
-        App.Settings.Save();
-        UpdatePasscodeTip();
-    }
-
     // The grid's thumbnail: as wide as the card, as high as the image is, so
     // the whole picture shows. One taller than 3 times its width gets a box
     // of that height and is fitted into it, never cropped.
@@ -154,7 +144,8 @@ public sealed partial class SyncedPage : Page
         if (double.IsNaN(border.Height) || Math.Abs(border.Height - height) > 0.5) border.Height = height;
     }
 
-    private static HistoryCard? CardOf(object sender) => (sender as FrameworkElement)?.DataContext as HistoryCard;
+    private static HistoryCard? CardOf(object sender) =>
+        sender is FrameworkElement el ? el.Tag as HistoryCard ?? el.DataContext as HistoryCard : null;
 
     // ---- a card -------------------------------------------------------------
 
@@ -216,6 +207,12 @@ public sealed partial class SyncedPage : Page
         var item = new MenuFlyoutItem { Text = text, Icon = new SymbolIcon(symbol) };
         item.Click += (_, _) => click();
         return item;
+    }
+
+    // A tile in the Files & media strip: shown in full, as a card is.
+    private void Tile_Click(object sender, RoutedEventArgs e)
+    {
+        if (CardOf(sender) is { } card) ShowDetail(card);
     }
 
     private void Copy_Click(object sender, RoutedEventArgs e)
@@ -430,6 +427,11 @@ public sealed partial class SyncedPage : Page
 
     private void ShowDetail(HistoryCard card)
     {
+        if (wide)
+        {
+            ShowInPane(card, picked: true);
+            return;
+        }
         // Already open, or opening (a second click on it).
         if (detail == card) return;
         // A card still closing is put away at once: the cards take taps while
@@ -449,7 +451,7 @@ public sealed partial class SyncedPage : Page
 
         // The header is the item's at once (nothing slides in). The cards stay
         // on screen behind the card that grows, until the full view covers them.
-        ListTitle.Visibility = ListSubtitle.Visibility = ViewSwitch.Visibility = PasscodeTip.Visibility = Visibility.Collapsed;
+        ListTitle.Visibility = ListSubtitle.Visibility = ViewSwitch.Visibility = MediaStrip.Visibility = Visibility.Collapsed;
         EmptyState.Visibility = Visibility.Collapsed;
         DetailTitle.Visibility = DetailOrigin.Visibility = DetailZoom.Visibility = Visibility.Visible;
         DetailView.ChangeView(null, 0, null, disableAnimation: true);
@@ -464,7 +466,8 @@ public sealed partial class SyncedPage : Page
     // the other as that changes.
     private void ShowDetailContent(HistoryCard card)
     {
-        DetailTitle.ItemsSource = new[] { "Synced", card.KindText };
+        DetailTitle.ItemsSource = new[] { host.SyncedTitle, card.KindText };
+        PaneKind.Text = card.KindText;
         bool picture = card.ShowsPicture;
         bool file = card.IsFile && !picture;
         DetailText.Visibility = picture || file ? Visibility.Collapsed : Visibility.Visible;
@@ -499,10 +502,7 @@ public sealed partial class SyncedPage : Page
         detail = null;
         var viewWas = CardZoom.LayoutOrigin(DetailZoom);
 
-        DetailTitle.Visibility = DetailOrigin.Visibility = Visibility.Collapsed;
-        ListTitle.Visibility = ListSubtitle.Visibility = ViewSwitch.Visibility = Cards.Visibility = PasscodeTip.Visibility = Visibility.Visible;
-        CardZoom.Nudge(Cards, Vector2.Zero);
-        EmptyState.Visibility = host.HistoryIsEmpty ? Visibility.Visible : Visibility.Collapsed;
+        ShowListChrome();
         if (zoomBack)
         {
             closingCard = card;
@@ -514,6 +514,16 @@ public sealed partial class SyncedPage : Page
             PutDetailAway();
         }
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => Cards.Focus(FocusState.Programmatic));
+    }
+
+    // The page's own header, the strip and the cards, as the list shows them.
+    private void ShowListChrome()
+    {
+        DetailTitle.Visibility = DetailOrigin.Visibility = Visibility.Collapsed;
+        ListTitle.Visibility = ListSubtitle.Visibility = ViewSwitch.Visibility = Cards.Visibility = Visibility.Visible;
+        MediaStrip.Visibility = host.HasMedia ? Visibility.Visible : Visibility.Collapsed;
+        CardZoom.Nudge(Cards, Vector2.Zero);
+        EmptyState.Visibility = host.HistoryIsEmpty ? Visibility.Visible : Visibility.Collapsed;
     }
 
     // The full view gone, and what it showed let go.
@@ -662,7 +672,7 @@ public sealed partial class SyncedPage : Page
     private void UpdateDetail()
     {
         if (detail is not { } card) return;
-        DetailOrigin.Text = card.Origin;
+        DetailOrigin.Text = PaneOrigin.Text = card.Origin;
         // A picture file's bytes have just arrived, or turned out not to be one.
         bool picture = card.ShowsPicture;
         if (card.IsFile && picture != (DetailImage.Visibility == Visibility.Visible)) ShowDetailContent(card);
@@ -865,7 +875,7 @@ public sealed partial class SyncedPage : Page
             {
                 draggingOut = false;
                 args.Cancel = true;
-                App.MainAppWindow.ToastError("Drag it again", "The file had to be copied out of ClipLink first - it's ready now.");
+                App.MainAppWindow.ToastError("Drag it again", "It's ready now.");
                 return;
             }
             data.SetStorageItems(new[] { file }, true);
@@ -903,7 +913,7 @@ public sealed partial class SyncedPage : Page
             return;
         }
         e.AcceptedOperation = DataPackageOperation.Copy;
-        e.DragUIOverride.Caption = "Send to your devices";
+        e.DragUIOverride.Caption = "Send";
         ShowDropHint(true);
     }
 
@@ -953,12 +963,6 @@ public sealed partial class SyncedPage : Page
                     if (!string.IsNullOrEmpty(item.Path)) paths.Add(item.Path);
                     else if (item is StorageFile file)
                     {
-                        // Not copied out at all when it couldn't be shared anyway.
-                        if ((long)(await file.GetBasicPropertiesAsync()).Size > LocalFiles.MaxFileBytes)
-                        {
-                            skipped.Add(new SkippedShare(file.Name, FileSkipReason.TooLarge, null));
-                            continue;
-                        }
                         copies ??= Path.Combine(Path.GetTempPath(), "ClipLink", "dropped", Guid.NewGuid().ToString("N"));
                         Directory.CreateDirectory(copies);
                         var folder = await StorageFolder.GetFolderFromPathAsync(copies);
@@ -1130,7 +1134,7 @@ public sealed partial class SyncedPage : Page
         if (host.IsFaulted)
         {
             // Its clipboard watcher (which does the copying) isn't running.
-            App.MainAppWindow.ToastError("Can't copy right now", "ClipLink isn't running - see the message at the top.");
+            App.MainAppWindow.ToastError("Can't copy right now", "ClipLink isn't running.");
             return;
         }
         // Through the engine, never straight from here: its clipboard
@@ -1143,7 +1147,7 @@ public sealed partial class SyncedPage : Page
     private async Task DeleteAsync(HistoryCard card)
     {
         bool confirmed = await App.MainAppWindow.ConfirmAsync("Delete this item?",
-            "It's deleted from this PC and from your other devices, and won't come back. A device with an older ClipLink keeps its own copy.",
+            "Removes it here and on your paired devices. This can't be undone.",
             "Delete");
         if (confirmed && !host.Engine.DeleteHistoryEntry(card.Key))
         {
@@ -1185,7 +1189,7 @@ public sealed partial class SyncedPage : Page
             {
                 Title = $"Open {Path.GetFileName(path)}?",
                 // (The source ends the clause, not the sentence: a short id ends in "…".)
-                Content = MainWindow.Paragraph($"It's a program or script from {(card.Item.FromThisDevice ? "this PC" : card.Source)} - opening it runs it on this PC. Only do that if you trust it."),
+                Content = MainWindow.Paragraph($"From {(card.Item.FromThisDevice ? "this PC" : card.Source)} - opening it runs it on this PC."),
                 // Not the accent colour: opening isn't the suggested choice here.
                 PrimaryButtonText = "Open",
                 SecondaryButtonText = "Show in folder",

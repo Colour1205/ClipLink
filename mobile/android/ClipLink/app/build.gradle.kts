@@ -20,8 +20,8 @@ android {
         applicationId = "io.uaena.cliplink"
         minSdk = 31
         targetSdk = 37
-        versionCode = 8
-        versionName = "2.2.1"
+        versionCode = 9
+        versionName = "2.4.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

@@ -30,6 +30,9 @@ internal static class Win32Clipboard
     public static readonly uint UrlWFormat = RegisterClipboardFormatW("UniformResourceLocatorW");
     public static readonly uint UrlFormat = RegisterClipboardFormatW("UniformResourceLocator");
     public static readonly uint FileGroupDescriptorWFormat = RegisterClipboardFormatW("FileGroupDescriptorW");
+    // What pasting files should do: Explorer reads it to tell a copy from a cut.
+    public static readonly uint PreferredDropEffectFormat = RegisterClipboardFormatW("Preferred DropEffect");
+    public const uint DROPEFFECT_COPY = 1;
 
     // The clipboard's sequence number: changes with every write to it, by
     // ClipLink or anything else. Any thread, clipboard open or not.
@@ -191,6 +194,10 @@ internal static class Win32Clipboard
     }
 
     public static void SetBytes(uint format, byte[] bytes) => SetGlobal(format, bytes);
+
+    // Marks the files on the clipboard as copied, not cut: pasting them must
+    // never move ClipLink's received copies away.
+    public static void SetDropEffectCopy() => SetGlobal(PreferredDropEffectFormat, BitConverter.GetBytes(DROPEFFECT_COPY));
 
     // A bitmap: the clipboard owns it from here on, whether it went on or
     // not (one that didn't is deleted).

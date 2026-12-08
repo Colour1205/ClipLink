@@ -45,10 +45,16 @@ public sealed class EngineHost : Observable
     public ClipLinkEngine Engine { get; } = new();
 
     // The cards on the Synced page, in the order GetHistory() lists them (what
-    // just arrived on top, then newest first). Items that arrived together in
-    // one history sync are ONE card here (a stack, see BatchGrouping) until it
-    // is opened.
+    // just arrived on top, then newest first): the items that are not pictures
+    // or files, of the device the page is narrowed to (DeviceFilter). Items that
+    // arrived together in one history sync are ONE card here (a stack, see
+    // BatchGrouping) until it is opened.
     public ObservableCollection<HistoryCard> History { get; } = new();
+    // The pictures and files, in the same order: the Files & media strip
+    // above the cards (FilesMedia).
+    public ObservableCollection<HistoryCard> Media { get; } = new();
+    // The navigation pane's device rows (DeviceSources' order, without All).
+    public ObservableCollection<DeviceSourceRow> NavDevices { get; } = new();
     // Trusted devices, then untrusted ones on the LAN - each in the engine's
     // stable order.
     public ObservableCollection<DeviceRow> PairedDevices { get; } = new();
@@ -63,20 +69,47 @@ public sealed class EngineHost : Observable
     public bool HasWarning => Status.State == EngineState.Running && Status.Error != null;
 
     public bool HasPasscode { get; private set; }
+    public bool AutoConnect { get; private set; }
 
     public int ConnectedCount => PairedDevices.Count(device => device.Connected);
 
     // Synced page's line under its title.
     public string ConnectionSummary => IsFaulted ? "Not syncing"
         : ConnectedCount > 0 ? $"Syncing with {Format.Count(ConnectedCount, "device", "devices")}"
-        : PairedDevices.Count > 0 ? "None of your devices are connected right now"
-        : "No devices paired yet";
+        : PairedDevices.Count > 0 ? "No devices connected"
+        : "No devices paired";
 
-    public bool HistoryIsEmpty => History.Count == 0;
+    // Nothing to show on Synced (for the device it is narrowed to).
+    public bool HistoryIsEmpty => History.Count == 0 && Media.Count == 0;
+    public bool HasMedia => Media.Count > 0;
     public bool HasPairedDevices => PairedDevices.Count > 0;
     public bool HasNearbyDevices => NearbyDevices.Count > 0;
     public bool HasBlockedDevices => BlockedDevices.Count > 0;
-    public bool HasNoDevices => PairedDevices.Count == 0 && NearbyDevices.Count == 0 && BlockedDevices.Count == 0;
+    // The Devices page lists paired and blocked devices; nearby ones are on
+    // its pairing view.
+    public bool HasNoDevices => PairedDevices.Count == 0 && BlockedDevices.Count == 0;
+
+    // ---- the device Synced is narrowed to -----------------------------------
+
+    // The device id Synced shows the items of, or DeviceSources.AllDevices.
+    public string DeviceFilter { get; private set; } = DeviceSources.AllDevices;
+    public bool IsFiltered => DeviceFilter != DeviceSources.AllDevices;
+    // Synced's title: the device's name while narrowed to one.
+    public string SyncedTitle => NavDevices.FirstOrDefault(row => row.Id == DeviceFilter)?.Label ?? "Synced";
+
+    // Narrows Synced to one device (AllDevices: every device). The cards
+    // change at once, without the motions new items get.
+    public void SetDeviceFilter(string deviceId)
+    {
+        if (deviceId == DeviceFilter) return;
+        DeviceFilter = deviceId;
+        if (historyLoaded) ApplyHistory(latestItems, Array.Empty<string>(), quiet: true);
+        Raise(nameof(DeviceFilter), nameof(IsFiltered), nameof(SyncedTitle));
+    }
+
+    // The newest item Synced shows: what the wide window's preview pane shows
+    // while no card is picked. Null when there is none.
+    public HistoryCard? NewestCard => visibleItems.Count > 0 ? cards.GetValueOrDefault(visibleItems[0].Key) : null;
 
     public event Action<PendingPairing>? PairingRequested;
     public event Action<string, PairingDecision>? PairingResolved;
@@ -108,7 +141,8 @@ public sealed class EngineHost : Observable
     public void RefreshPasscode()
     {
         HasPasscode = Engine.HasPasscode;
-        Raise(nameof(HasPasscode));
+        AutoConnect = Engine.AutoConnect;
+        Raise(nameof(HasPasscode), nameof(AutoConnect));
     }
 
     // Text ClipLink shows (a device ID, the pairing info) onto the
@@ -161,8 +195,9 @@ public sealed class EngineHost : Observable
     private readonly HashSet<string> expandedBatches = new();
     // Stacks already shown once (one that appears animates in once).
     private readonly HashSet<string> shownStacks = new();
-    // What the engine listed last.
+    // What the engine listed last, and the part of it Synced shows.
     private IReadOnlyList<HistoryItem> latestItems = Array.Empty<HistoryItem>();
+    private IReadOnlyList<HistoryItem> visibleItems = Array.Empty<HistoryItem>();
 
     // The page's cards are about to be added to, so the ones that stay can
     // glide to their new places instead of jumping (SyncedPage).
@@ -181,23 +216,67 @@ public sealed class EngineHost : Observable
     public void ExpandBatch(string batchId)
     {
         if (expandedBatches.Contains(batchId)) return;
-        var folded = BatchGrouping.Build(ToEntries(latestItems), expandedBatches)
+        var folded = BatchGrouping.Build(ClipEntries(Visible(latestItems)), expandedBatches)
             .FirstOrDefault(row => row.BatchId == batchId)?.HiddenKeys ?? Array.Empty<string>();
         expandedBatches.Add(batchId);
         ApplyHistory(Engine.GetHistory(), folded);
     }
 
-    private static List<BatchGrouping.Entry> ToEntries(IReadOnlyList<HistoryItem> items) =>
+    private static List<BatchGrouping.Entry> ToEntries(IEnumerable<HistoryItem> items) =>
         items.Select(item => new BatchGrouping.Entry(item.Key, item.BatchId, item.BatchExpected)).ToList();
+
+    // The cards' entries (no pictures or files: they are in the strip). A
+    // batch with a member in the strip doesn't stack: its announced size
+    // counts that member too.
+    private static List<BatchGrouping.Entry> ClipEntries(IReadOnlyList<HistoryItem> visible)
+    {
+        var stripGroups = FilesMedia.StripGroupIds(visible, item => item.Type, item => item.BatchId);
+        return visible.Where(item => !FilesMedia.InStrip(item.Type))
+            .Select(item => new BatchGrouping.Entry(item.Key, item.BatchId is { } batch && stripGroups.Contains(batch) ? null : item.BatchId, item.BatchExpected))
+            .ToList();
+    }
+
+    // This PC's device id (empty until the engine has its stores).
+    private string OwnId
+    {
+        get
+        {
+            try { return Engine.DeviceId; }
+            catch (InvalidOperationException) { return ""; }
+        }
+    }
+
+    // The items of the device Synced is narrowed to.
+    private IReadOnlyList<HistoryItem> Visible(IReadOnlyList<HistoryItem> items)
+    {
+        string own = OwnId;
+        return DeviceSources.Filter(items, item => DeviceSourceRows.DeviceOf(item, own), DeviceFilter);
+    }
+
+    // The device rows, and the filter back to All when its device is no
+    // longer one of them.
+    private void UpdateDeviceSources(IReadOnlyList<HistoryItem> items)
+    {
+        var sources = DeviceSourceRows.Sync(NavDevices, items, OwnId, PairedDevices, NearbyDevices.Concat(BlockedDevices));
+        string resolved = DeviceSources.Resolve(DeviceFilter, sources);
+        if (resolved != DeviceFilter)
+        {
+            DeviceFilter = resolved;
+            Raise(nameof(DeviceFilter), nameof(IsFiltered));
+        }
+        Raise(nameof(SyncedTitle));
+    }
 
     // Shows the engine's history: one update, however many items it adds.
     // reveal: cards coming out of a stack that was just opened, newest first.
-    private void ApplyHistory(IReadOnlyList<HistoryItem> items, IReadOnlyList<string> reveal)
+    // quiet: only the device filter changed - nothing moves in.
+    private void ApplyHistory(IReadOnlyList<HistoryItem> items, IReadOnlyList<string> reveal, bool quiet = false)
     {
         latestItems = items;
-        var arrived = historyLoaded ? items.Where(item => !item.FromThisDevice && !item.Quiet && !cards.ContainsKey(item.Key)).ToList() : new List<HistoryItem>();
-        bool animate = historyLoaded;
+        var arrived = historyLoaded && !quiet ? items.Where(item => !item.FromThisDevice && !item.Quiet && !cards.ContainsKey(item.Key)).ToList() : new List<HistoryItem>();
+        bool animate = historyLoaded && !quiet;
         historyLoaded = true;
+        UpdateDeviceSources(items);
 
         // A card for every entry: made, updated, or dropped when it's gone.
         var present = new HashSet<string>(items.Select(item => item.Key));
@@ -214,10 +293,12 @@ public sealed class EngineHost : Observable
         }
 
         // Which of them are cards on the page, and which are folded in a stack.
-        var entries = ToEntries(items);
-        BatchGrouping.ForgetExpandedGone(expandedBatches, entries);
+        // (Opened and shown stacks are remembered over the whole history, so
+        // narrowing to a device and back doesn't fold or animate them again.)
+        BatchGrouping.ForgetExpandedGone(expandedBatches, ToEntries(items));
         shownStacks.IntersectWith(items.Where(item => item.BatchId != null).Select(item => item.BatchId!));
-        var rows = BatchGrouping.Build(entries, expandedBatches);
+        visibleItems = Visible(items);
+        var rows = BatchGrouping.Build(ClipEntries(visibleItems), expandedBatches);
         var shown = new List<HistoryItem>(rows.Count);
         bool appears = false;
         var byKey = new Dictionary<string, HistoryItem>();
@@ -259,13 +340,15 @@ public sealed class EngineHost : Observable
 
         if (appears || reveal.Count > 0) CardsWillShift?.Invoke();
         CollectionSync.ByKey(History, shown, card => card.Key, item => item.Key, item => cards[item.Key], (card, item) => card.Update(item));
-        foreach (var card in History)
+        var media = visibleItems.Where(item => FilesMedia.InStrip(item.Type)).ToList();
+        CollectionSync.ByKey(Media, media, card => card.Key, item => item.Key, item => cards[item.Key], (card, item) => card.Update(item));
+        foreach (var card in History.Concat(Media))
         {
             // (A picture file's bytes may still be on their way: asked for
             // once they're here - this runs again when they are.)
             if (card.IsPicture && card.Item.IsAvailable && !card.ThumbnailRequested) _ = LoadThumbnailAsync(card);
         }
-        Raise(nameof(HistoryIsEmpty));
+        Raise(nameof(HistoryIsEmpty), nameof(HasMedia), nameof(NewestCard));
         // A card made while its file is arriving shows how far along it is at
         // once. One showing a transfer is looked at again too: its file may
         // have come some other way meanwhile (copied on this PC, say), with

@@ -20,9 +20,12 @@
 // older build talks anyway, and an ack only paces sending: it never changes
 // what is stored.
 
-// What this build lists in its handshake's Caps.
+import { BIG_FILES_CAP, HISTORY_100_CAP } from './PeerCaps';
+
+// What this build lists in its handshake's Caps: file-ack (here), and the
+// two that tell it from older builds (see PeerCaps.ets).
 export const FILE_ACK_CAP: string = 'file-ack';
-export const OWN_CAPS: string[] = [FILE_ACK_CAP];
+export const OWN_CAPS: string[] = [FILE_ACK_CAP, HISTORY_100_CAP, BIG_FILES_CAP];
 // A handshake's Caps is read up to this many items, each up to this long: the
 // handshake comes before anything is trusted, so a stranger's list is cut down
 // rather than kept whole.

@@ -31,29 +31,27 @@ struct MeDeviceNameView: View {
                         .onSubmit(save)
                         .accessibilityLabel("Device name")
 
-                    Button("Save", action: save)
-                        .disabled(cleanedDraft.isEmpty || cleanedDraft == saved)
+                    Button(action: save) {
+                        Label("Save", systemImage: "checkmark")
+                    }
+                    .disabled(cleanedDraft.isEmpty || cleanedDraft == saved)
 
                     if !saved.isEmpty {
-                        Button("Use Default Name", role: .destructive) {
+                        Button(role: .destructive) {
                             fieldFocused = false
                             draft = ""
                             model.setDeviceName("")
+                        } label: {
+                            Label("Use default name", systemImage: "arrow.uturn.backward")
                         }
                     }
                 }
                 .meRow(transparency: settings.cardTransparency)
-            } header: {
-                Text("This \(ThisDeviceNoun.current)'s Name")
-            } footer: {
-                Text(saved.isEmpty
-                     ? "Your other devices see this \(ThisDeviceNoun.current) as “\(defaultName)”. iOS only gives apps a generic name, so pick one that tells your devices apart."
-                     : "Your other devices see this \(ThisDeviceNoun.current) as “\(saved)”. They pick up a change the next time they hear from it.")
             }
         }
         .mePage(glow: settings.bottomGlow, accent: settings.accentTheme.color)
         .tint(settings.accentTheme.color)
-        .navigationTitle("Device Name")
+        .navigationTitle("Device name")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             guard !loaded else { return }

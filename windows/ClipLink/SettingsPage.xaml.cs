@@ -1,6 +1,4 @@
 using System.ComponentModel;
-using System.Diagnostics;
-using System.IO;
 using System.Net;
 using ClipboardDaemon.Engine;
 using Microsoft.UI.Xaml;
@@ -12,10 +10,10 @@ using Windows.System;
 
 namespace ClipLink;
 
-// This PC (name, device ID and fingerprint, Tailscale address), the
-// passcode, starting at sign-in, "Share to ClipLink" in File Explorer,
-// clearing the synced history, About (with the updater) - and Quit, the only
-// way to end ClipLink.
+// This PC (name and fingerprint), Auto connect (its own page,
+// AutoConnectPage: the switch and the passcode), Network (the Tailscale IP), General (sign-in, File Explorer, notifications), Data (clearing
+// the synced history), About (with the updater) - and Quit, the only way to
+// end ClipLink.
 public sealed partial class SettingsPage : Page
 {
     private readonly EngineHost host = App.Host;
@@ -29,18 +27,17 @@ public sealed partial class SettingsPage : Page
     // hasn't moved it.
     private object? focusLeftAt;
     private UpdatePhase announcedPhase;
+    private readonly DelayedIndicator updateBusy;
 
     public SettingsPage()
     {
         InitializeComponent();
         EngineBanner.Track(StatusBanner, host);
         WheelScroll.Attach(Scroller);
+        updateBusy = new DelayedIndicator(UpdateProgressPanel);
         DeviceNameBox.PlaceholderText = ComputerName();
-        AboutCard.Description = $"Version {App.Version}. Syncs your clipboard between your devices, directly - no cloud."
-            + (App.Options.IsDefaultLabel ? "" : $" Test copy \"{App.Options.Label}\" on port {App.Options.Port}.");
-        // (On Windows 11 both are under Show more options.)
-        ShareMenuCard.Description = "Right-click files and choose Share to ClipLink or Send to > ClipLink"
-            + (IsWindows11 ? " (under Show more options)" : "") + " to send them to your devices.";
+        AboutCard.Description = $"Version {App.Version}"
+            + (App.Options.IsDefaultLabel ? "" : $" · {App.Options.Label} · port {App.Options.Port}");
         Loaded += (_, _) =>
         {
             Refresh();
@@ -55,21 +52,17 @@ public sealed partial class SettingsPage : Page
         };
     }
 
-    private static bool IsWindows11 => Environment.OSVersion.Version.Build >= 22000;
-
     // Each time the page is shown: things can change behind its back (a
     // rename can't, but Tailscale coming up, or the sign-in entry being
     // switched off in Task Manager, can).
     private void Refresh()
     {
         DeviceNameBox.Text = host.Engine.DeviceName;
-        string id = host.Engine.DeviceId;
-        DeviceIdCard.Description = id.Length > 40 ? id[..40] + "…" : id;
-        ToolTipService.SetToolTip(DeviceIdCard, new TextBlock { Text = id, TextWrapping = TextWrapping.Wrap, MaxWidth = 360 });
-        FingerprintText.Text = DeviceLabel.Fingerprint(id);
+        FingerprintText.Text = DeviceLabel.Fingerprint(host.Engine.DeviceId);
         UpdateTailscale(host.Engine.TailscaleAddress);
         _ = RefreshTailscaleAsync();
-        UpdatePasscode();
+        host.RefreshPasscode();
+        AutoConnectCard.Description = host.AutoConnect ? "On" : "Off";
 
         loadingToggle = true;
         try
@@ -130,9 +123,6 @@ public sealed partial class SettingsPage : Page
         DeviceNameBox.Text = host.Engine.SetDeviceName(DeviceNameBox.Text);
     }
 
-    private void CopyId_Click(object sender, RoutedEventArgs e) =>
-        CopyText(host.Engine.DeviceId);
-
     private void CopyTailscale_Click(object sender, RoutedEventArgs e)
     {
         if (host.Engine.TailscaleAddress is { } address) CopyText(address);
@@ -140,7 +130,7 @@ public sealed partial class SettingsPage : Page
 
     private void CopyText(string text)
     {
-        if (!host.CopyText(text)) App.MainAppWindow.ToastError("Couldn't copy", "Another app is using the clipboard. Try again.");
+        if (!host.CopyText(text)) App.MainAppWindow.ToastError("Couldn't copy", "Try again.");
     }
 
     private async Task RefreshTailscaleAsync()
@@ -157,95 +147,11 @@ public sealed partial class SettingsPage : Page
 
     private void UpdateTailscale(string? address)
     {
-        TailscaleCard.Visibility = address == null ? Visibility.Collapsed : Visibility.Visible;
-        TailscaleCard.Description = address == null ? ""
-            : $"{address} - paired devices reach this PC here when they're away from your network.";
+        NetworkSection.Visibility = address == null ? Visibility.Collapsed : Visibility.Visible;
+        TailscaleCard.Description = address ?? "";
     }
 
-    // ---- passcode ----------------------------------------------------------
-
-    private void UpdatePasscode()
-    {
-        bool set = host.HasPasscode;
-        PasscodeCard.Description = set
-            ? "Set. Devices with the same passcode pair with this PC automatically."
-            : "Not set. Give your devices the same passcode and they pair automatically, with no code to scan.";
-        SetPasscodeButton.Content = set ? "Change" : "Set";
-        PasscodeBox.PlaceholderText = set ? "New passcode" : "Passcode";
-        ClearPasscodeButton.Visibility = set ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    private void ShowPasscodeError(string? error)
-    {
-        PasscodeError.Text = error ?? "";
-        PasscodeError.Visibility = error == null ? Visibility.Collapsed : Visibility.Visible;
-    }
-
-    private void PasscodeBox_KeyDown(object sender, KeyRoutedEventArgs e)
-    {
-        if (e.Key != VirtualKey.Enter) return;
-        e.Handled = true;
-        SetPasscode_Click(sender, e);
-    }
-
-    private async void SetPasscode_Click(object sender, RoutedEventArgs e)
-    {
-        if (PasscodeBusy.Visibility == Visibility.Visible) return;
-        string passcode = PasscodeBox.Password ?? "";
-        // The only rule, on every platform: not blank (it's trimmed).
-        if (passcode.Trim().Length == 0)
-        {
-            ShowPasscodeError("Enter a passcode first.");
-            PasscodeBox.Focus(FocusState.Programmatic);
-            return;
-        }
-        ShowPasscodeError(null);
-        bool hadOne = host.HasPasscode;
-        PasscodeBusy.Visibility = Visibility.Visible;
-        SetPasscodeButton.IsEnabled = ClearPasscodeButton.IsEnabled = false;
-        try
-        {
-            // Deriving the key is deliberately slow - off the UI thread.
-            if (!await host.Engine.SetPasscodeAsync(passcode))
-            {
-                ShowPasscodeError("Enter a passcode first.");
-                return;
-            }
-            PasscodeBox.Password = "";
-            host.RefreshPasscode();
-            UpdatePasscode();
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"[app] couldn't save the passcode: {ex.Message}");
-            ShowPasscodeError($"Couldn't save the passcode: {ex.Message}");
-        }
-        finally
-        {
-            PasscodeBusy.Visibility = Visibility.Collapsed;
-            SetPasscodeButton.IsEnabled = ClearPasscodeButton.IsEnabled = true;
-        }
-    }
-
-    private async void ClearPasscode_Click(object sender, RoutedEventArgs e)
-    {
-        bool confirmed = await App.MainAppWindow.ConfirmAsync("Clear passcode?",
-            "New devices will need the QR code or an address to pair with this PC. Devices that are already paired stay paired.",
-            "Clear");
-        if (!confirmed) return;
-        try
-        {
-            host.Engine.ClearPasscode();
-            ShowPasscodeError(null);
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"[app] couldn't clear the passcode: {ex.Message}");
-            ShowPasscodeError($"Couldn't clear the passcode: {ex.Message}");
-        }
-        host.RefreshPasscode();
-        UpdatePasscode();
-    }
+    private void AutoConnect_Click(object sender, RoutedEventArgs e) => App.MainAppWindow.OpenAutoConnect();
 
     // ---- general -----------------------------------------------------------
 
@@ -305,26 +211,10 @@ public sealed partial class SettingsPage : Page
     private async void ClearHistory_Click(object sender, RoutedEventArgs e)
     {
         bool confirmed = await App.MainAppWindow.ConfirmAsync("Clear synced history?",
-            "Every synced item is deleted from this PC and from your other devices, and won't come back. A device with an older ClipLink keeps its own copies.",
-            "Clear");
+            "Removes it here and on your paired devices. This can't be undone.",
+            "Clear all");
         if (!confirmed) return;
         host.Engine.ClearHistory();
-    }
-
-    // ---- about -------------------------------------------------------------
-
-    private void OpenLogs_Click(object sender, RoutedEventArgs e)
-    {
-        string folder = Path.GetDirectoryName(ConsoleLog.DefaultPath)!;
-        try
-        {
-            Directory.CreateDirectory(folder);
-            Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true });
-        }
-        catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
-        {
-            App.MainAppWindow.ToastError("Couldn't open the log folder", ex.Message);
-        }
     }
 
     // ---- updates -----------------------------------------------------------
@@ -347,16 +237,13 @@ public sealed partial class SettingsPage : Page
 
         string description = phase switch
         {
-            UpdatePhase.Checking => "Checking for updates...",
-            UpdatePhase.UpToDate => $"You're up to date. {LastChecked(state)}",
-            UpdatePhase.Available => $"Version {version} is available. "
-                + (canInstall
-                    ? "Your settings, paired devices and history are kept."
-                    : "ClipLink can't check that download itself, so get it from the download page.")
-                + (state.Message != null ? " " + state.Message : ""),
-            UpdatePhase.Downloading => $"Downloading version {version}...",
-            UpdatePhase.Verifying => "Checking the download...",
-            UpdatePhase.Installing => "Installing - ClipLink will restart.",
+            UpdatePhase.Checking => "Checking…",
+            UpdatePhase.UpToDate => state.LastCheckedUtc is { } upToDateAt ? $"Up to date · {Format.When(upToDateAt, DateTime.UtcNow)}" : "Up to date",
+            UpdatePhase.Available => $"Version {version} available"
+                + (state.Message != null ? ". " + state.Message : ""),
+            UpdatePhase.Downloading => $"Downloading version {version}…",
+            UpdatePhase.Verifying => "Verifying…",
+            UpdatePhase.Installing => "Installing…",
             UpdatePhase.Error => state.Message ?? "Something went wrong.",
             _ => LastChecked(state),
         };
@@ -396,7 +283,7 @@ public sealed partial class SettingsPage : Page
     {
         var state = App.Updates.State;
         bool downloading = state.Phase == UpdatePhase.Downloading;
-        UpdateProgressPanel.Visibility = Show(downloading || state.Phase is UpdatePhase.Verifying or UpdatePhase.Installing);
+        updateBusy.Set(downloading || state.Phase is UpdatePhase.Verifying or UpdatePhase.Installing);
         UpdateProgressBar.IsIndeterminate = !downloading;
         UpdateProgressText.Visibility = Show(downloading);
         if (!downloading) return;
@@ -406,7 +293,7 @@ public sealed partial class SettingsPage : Page
     }
 
     private static string LastChecked(UpdateState state) =>
-        state.LastCheckedUtc is { } checkedAt ? $"Last checked: {Format.When(checkedAt, DateTime.UtcNow)}." : "Not checked yet.";
+        state.LastCheckedUtc is { } checkedAt ? $"Last checked: {Format.When(checkedAt, DateTime.UtcNow)}" : "Never checked";
 
     private static Visibility Show(bool visible) => visible ? Visibility.Visible : Visibility.Collapsed;
 

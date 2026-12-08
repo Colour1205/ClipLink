@@ -13,9 +13,9 @@
 		<key>NSExtensionAttributes</key>
 		<dict>
 			<!-- Text, a link, or files of any kind - several at once, like
-			     Android's SEND_MULTIPLE target. Up to 50 are offered (as on
-			     HarmonyOS); the extension sends the first 25 - all the
-			     history holds - and says how many it left out. -->
+			     Android's SEND_MULTIPLE target. Up to 100 are offered (as on
+			     HarmonyOS) and sent - all the history holds; anything past
+			     that is left out, and the extension says how many. -->
 			<key>NSExtensionActivationRule</key>
 			<dict>
 				<key>NSExtensionActivationSupportsText</key>
@@ -23,11 +23,11 @@
 				<key>NSExtensionActivationSupportsWebURLWithMaxCount</key>
 				<integer>1</integer>
 				<key>NSExtensionActivationSupportsImageWithMaxCount</key>
-				<integer>50</integer>
+				<integer>100</integer>
 				<key>NSExtensionActivationSupportsFileWithMaxCount</key>
-				<integer>50</integer>
+				<integer>100</integer>
 				<key>NSExtensionActivationSupportsMovieWithMaxCount</key>
-				<integer>50</integer>
+				<integer>100</integer>
 			</dict>
 		</dict>
 	</dict>

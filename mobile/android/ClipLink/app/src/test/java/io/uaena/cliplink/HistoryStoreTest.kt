@@ -25,6 +25,8 @@ import java.io.StringWriter
  */
 class HistoryStoreTest {
 
+    private val N = HistoryStore.MAX_ITEMS
+
     @get:Rule
     val temp = TemporaryFolder()
 
@@ -127,7 +129,7 @@ class HistoryStoreTest {
     // ---- trimming and counting ----------------------------------------------------
 
     @Test
-    fun `the history keeps the newest 25 and releases an evicted file's bytes`() {
+    fun `the history keeps the newest MAX_ITEMS and releases an evicted file's bytes`() {
         val history = store()
         val bytes = ByteArray(10) { 7 }
         val hash = FileStore.hashOf(bytes)
@@ -138,23 +140,23 @@ class HistoryStoreTest {
         history.addAll(listOf(fileEntry))
         assertTrue(files.exists(hash))
 
-        history.addAll((2..26).map { entry("item$it", it) }) // 25 newer ones push the file out
+        history.addAll((2..N + 1).map { entry("item$it", it) }) // N newer ones push the file out
 
         assertEquals(HistoryStore.MAX_ITEMS, history.all().size)
         assertFalse(history.all().contains(fileEntry))
         assertFalse(files.exists(hash))
-        assertEquals((2..26).map { "item$it" }.toSet(), history.all().map { it.content }.toSet())
+        assertEquals((2..N + 1).map { "item$it" }.toSet(), history.all().map { it.content }.toSet())
     }
 
     @Test
     fun `an entry older than everything a full history keeps is not counted as new`() {
         val history = store()
-        history.addAll((100..124).map { entry("kept$it", it) })
+        history.addAll((100 until 100 + N).map { entry("kept$it", it) })
 
         assertEquals(0, history.addAll(listOf(entry("ancient", 1))))
         assertFalse(history.add(entry("ancient two", 2)))
         assertTrue(history.addAllNew(listOf(entry("ancient three", 3))).isEmpty())
-        assertEquals(25, history.all().size)
+        assertEquals(N, history.all().size)
         // A newer one is new, and still there.
         assertTrue(history.add(entry("fresh", 200)))
     }
@@ -162,11 +164,11 @@ class HistoryStoreTest {
     @Test
     fun `addAll counts the entries that survived the trim, not those it evicted along the way`() {
         val history = store()
-        history.addAll((100..123).map { entry("kept$it", it) }) // 24 of 25
+        history.addAll((100 until 99 + N).map { entry("kept$it", it) }) // N - 1 of N
 
         val old = entry("old", 1)
         val fresh = entry("fresh", 300)
-        // Both go in (26 entries), then the oldest - "old" - is evicted.
+        // Both go in (N + 1 entries), then the oldest - "old" - is evicted.
         val survivors = history.addAllNew(listOf(old, fresh))
         assertEquals(listOf(fresh), survivors)
         assertEquals(1, history.addAll(listOf(entry("fresh2", 301))))
@@ -176,7 +178,7 @@ class HistoryStoreTest {
     @Test
     fun `a batch is stored in one write and reported once with the entries that survived`() {
         val history = store()
-        history.addAll((100..123).map { entry("kept$it", it) }) // 24 of 25
+        history.addAll((100 until 99 + N).map { entry("kept$it", it) }) // N - 1 of N
         val told = mutableListOf<List<ClipboardEntry>>()
         val writtenWhenTold = mutableListOf<Int>()
 
@@ -190,7 +192,7 @@ class HistoryStoreTest {
 
         assertEquals(listOf(fresh), survivors)
         assertEquals(listOf(listOf(fresh)), told)
-        assertEquals(listOf(25), writtenWhenTold)
+        assertEquals(listOf(N), writtenWhenTold)
     }
 
     @Test
@@ -466,11 +468,11 @@ class HistoryStoreTest {
     @Test
     fun `a quiet merge drops at once what is older than everything a full history keeps`() {
         val history = store()
-        history.addAll((100..124).map { entry("kept$it", it) })
+        history.addAll((100 until 100 + N).map { entry("kept$it", it) })
         val merged = history.addIfFresh(listOf(entry("ancient", 1)), HistoryStore.Arrival.Sync, HistoryStore.IfStale.Quiet)
         assertFalse(merged.fresh)
         assertTrue(merged.added.isEmpty())
-        assertEquals(25, history.all().size)
+        assertEquals(N, history.all().size)
     }
 
     @Test
@@ -482,7 +484,7 @@ class HistoryStoreTest {
         assertEquals(1, history.all().size)
 
         val counted = store(file = File(temp.root, "other.jsonl"))
-        counted.addAll((1..26).map { entry("e$it", it) })
+        counted.addAll((1..N + 1).map { entry("e$it", it) })
         assertFalse(counted.trimmedForSize)
     }
 
@@ -550,8 +552,8 @@ class HistoryStoreTest {
     fun `an evicted big entry's file is deleted too`() {
         val history = store()
         history.addAll(listOf(image(big("old"), 1)))
-        history.addAll((2..26).map { entry("e$it", it) })
-        assertEquals(25, history.all().size)
+        history.addAll((2..N + 1).map { entry("e$it", it) })
+        assertEquals(N, history.all().size)
         assertFalse(contentDir.exists())
     }
 

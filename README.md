@@ -40,7 +40,7 @@ The Windows installer is not signed yet, so Windows may say the publisher is unk
 ## How to use it
 
 1. **Install** ClipLink on each device.
-2. **Pair** them. Scan a QR code, type in the other device's address, or set the same passcode on both.
+2. **Pair** them. Scan a QR code, type in the other device's address, or turn on Auto connect with the same passcode on both.
 3. **Copy** on one device. It shows up on the others.
 
 Your devices need to reach each other: on the same Wi-Fi, or through a VPN such as Tailscale.

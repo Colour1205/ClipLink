@@ -85,7 +85,7 @@ final class LocalFootprintTests: XCTestCase {
         let reopened = HistoryStore(directory: dir, fileStore: FileStore(directory: dir))
         XCTAssertEqual(reopened.withContent(reopened.entries), [picture, small, unsigned])
 
-        // Trimmed by the 25-item cap: its file goes with it.
+        // Trimmed by the 100-item cap: its file goes with it.
         store.add(contentsOf: try (0..<Wire.historyCap).map {
             try EntrySigning.sign(content: "t\($0)", type: Wire.EntryType.text, identity: peer, timestamp: at(1_800_000_000 + TimeInterval($0)))
         })
@@ -205,14 +205,14 @@ final class LocalFootprintTests: XCTestCase {
             engine.history.add(entry)
             engine.received(entry, apply: false)
             var answers: [Bool] = []
-            for free in [131 * mb, 132 * mb, 0] {
+            for free in [355 * mb, 356 * mb, 0] {
                 engine.capacityOverride = free
                 answers.append(engine.hasRoom(for: key))
             }
             engine.noteNeedsSpace(key)
             return answers
         }
-        XCTAssertEqual(room, [false, true, true], "100 MB and 32 MB to spare; a volume that says nothing stops nothing")
+        XCTAssertEqual(room, [false, true, true], "100 MB and 256 MB to spare; a volume that says nothing stops nothing")
         var item = try XCTUnwrap(engine.queue.sync { engine.buildSnapshot() }.items.first)
         XCTAssertTrue(item.needsSpace)
         XCTAssertFalse(item.fileAvailable)

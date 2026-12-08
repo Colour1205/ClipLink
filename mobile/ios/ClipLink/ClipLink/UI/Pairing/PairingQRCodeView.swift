@@ -22,13 +22,12 @@ struct PairingQRCodeView: View {
                     .frame(width: side, height: side)
                     .accessibilityLabel("Pairing QR code")
             } else {
-                VStack(spacing: 8) {
+                // Only while the identity is still being made, and only if
+                // that takes a moment.
+                DelayedReveal {
                     ProgressView()
                         .progressViewStyle(.circular)
                         .tint(.black)
-                    Text("Generating…")
-                        .font(.footnote)
-                        .foregroundColor(.black.opacity(0.6))
                 }
             }
         }

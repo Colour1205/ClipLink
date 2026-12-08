@@ -91,14 +91,14 @@ Quit ClipLink first if it's running from `windows\dist`: its files are locked.
   the new top-level menu only takes packaged apps. Each file goes to your
   devices exactly like a copied file (a file entry in Synced, streamed to
   them; images stay files), without touching this PC's clipboard; folders
-  and files over 1 GB are skipped. A file another app has open (a Word
+  are skipped (files of any size go). A file another app has open (a Word
   document you're editing) shares as it was last saved; one that changes
   while it's being shared (still downloading, say) is skipped — share it
   again once it's done. ClipLink says what it shared in its
   window, or as a notification from the tray icon. If ClipLink isn't
   running, sharing starts it (in the tray). As with copies, Synced keeps
-  the latest 25 items on every device, so a device that connects after a
-  bigger share only gets the latest 25 of it.
+  the latest 100 items on every device, so a device that connects after a
+  bigger share only gets the latest 100 of it.
   - How: a per-user verb `HKCU\Software\Classes\*\shell\ClipLink.Share`
     (`MultiSelectModel=Player`: shown for up to 100 selected files; Explorer
     starts one `ClipLink.exe --share "<file>"` per file, which hand their
@@ -150,7 +150,7 @@ Quit ClipLink first if it's running from `windows\dist`: its files are locked.
   fresh copy next to it) and never deleted. The other copies are deleted with
   their item, on **Clear synced history** and whenever ClipLink starts.
 - Log: `%LOCALAPPDATA%\ClipLink\logs\cliplink.log`, rolled over to
-  `cliplink.1.log` at 5 MB (Settings > About > Open log folder).
+  `cliplink.1.log` at 5 MB.
 - The first run from a new location may bring up a Windows Firewall prompt
   (ClipLink listens on TCP and UDP port 49000): allow private networks.
 - Coming from an older ClipLink (the WPF build, or the separate

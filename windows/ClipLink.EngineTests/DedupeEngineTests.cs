@@ -35,7 +35,7 @@ public class DedupeEngineTests
     public async Task A_live_entry_older_than_everything_a_full_history_keeps_is_neither_listed_nor_applied()
     {
         using var node = new TestNode("a");
-        node.SeedHistory(Enumerable.Range(100, 25).Select(n => node.Make($"own {n}", n)).ToArray());
+        node.SeedHistory(Enumerable.Range(100, HistoryAccess.MaxHistoryItems).Select(n => node.Make($"own {n}", n)).ToArray());
         node.Start();
         using var peer = new RawPeer("p");
         node.Trust(peer.Id);
@@ -48,7 +48,7 @@ public class DedupeEngineTests
 
         Assert.Empty(node.Applied);
         Assert.False(node.Has(old));
-        Assert.Equal(25, node.Texts.Count);
+        Assert.Equal(HistoryAccess.MaxHistoryItems, node.Texts.Count);
     }
 
     [Fact]

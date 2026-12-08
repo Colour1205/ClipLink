@@ -151,7 +151,7 @@ final class SyncedDocumentImporter: NSObject, UIDocumentPickerDelegate {
         guard let url = urls.first else { return }
         defer { try? FileManager.default.removeItem(at: url) }
         if (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
-            AppModel.shared.showToast("Folders can't be sent — pick a file instead.")
+            AppModel.shared.showToast("Folders can't be sent.")
             return
         }
         AppModel.shared.sendFile(at: url)
@@ -210,7 +210,7 @@ enum SyncedPhotoSaver {
     static func save(_ data: Data) {
         PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
             guard status == .authorized || status == .limited else {
-                toast("ClipLink can't add to Photos — allow it in Settings › Privacy & Security › Photos.")
+                toast("Allow Photos access in Settings.")
                 return
             }
             PHPhotoLibrary.shared().performChanges({

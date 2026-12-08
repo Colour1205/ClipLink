@@ -11,11 +11,14 @@
 // which items it is missing and wants (SyncProtocol.wantedKeys), and asks for
 // them with history_request: the newest one alone first (it goes on the
 // clipboard if it is newer than everything this device has; if not, the whole
-// sync is stored by time, quietly), then the rest in a second request. Each request is answered with
-// one history_batch, in order, so the connection keeps the requests it is
-// waiting on in a queue (SyncLink.queue). With an older peer (v1) nothing
+// sync is stored by time, quietly), then the rest in requests of at most
+// MAX_FOLLOW_UP_KEYS keys, newest first, all sent at once. Each request is
+// answered with one history_batch, in order, so the connection keeps the
+// requests it is waiting on in a queue (SyncLink.queue). All the answers to
+// the requests of one head make one stack: it settles with the last of them. With an older peer (v1) nothing
 // changes: a head with Newest and Keys when there are two or more entries, then
-// the whole batch, and a received batch is applied as one unit.
+// the whole batch (at most the newest MAX_V1_BATCH_ITEMS), and a received batch
+// is applied as one unit.
 //
 // ArkTS runs all of this on one thread, but every await is a place where
 // another message gets its turn. So what must happen in the order the
@@ -31,9 +34,10 @@ import {
   GROUP_MIN_ITEMS, MergeResult, applyBatch, applyHead, buildHeadPayload, isFresh, newestOf, newestStamp, parseHead
 } from '../storage/HistoryBatch';
 import {
-  ConvenienceMemory, MAX_HEAD_DELETED, PROTOCOL_VERSION, PendingKeys, REQUEST_TIMEOUT_MS, SentRequest, answerFor, buildHeadV2Payload, buildKeysPayload,
-  parseHeadV2, parseKeysPayload, splitKeys, unixMillis, wantedKeys
+  ConvenienceMemory, MAX_HEAD_DELETED, MAX_HEAD_KEYS_V2, MAX_V1_BATCH_ITEMS, PROTOCOL_VERSION, PendingKeys, REQUEST_TIMEOUT_MS, SentRequest, answerFor,
+  buildHeadV2Payload, buildKeysPayload, newestFirst, parseHeadV2, parseKeysPayload, requestPieces, splitKeys, unixMillis, wantedKeys
 } from './SyncProtocol';
+import { LEGACY_HEAD_KEYS, NEW_PEER, PeerTraits, entriesFor, newestTimeOf } from './PeerCaps';
 
 // How long a stack that has just come in on screen is left alone, before the
 // big message behind it is parsed on the UI thread.
@@ -111,6 +115,10 @@ export class SyncLink {
   readonly label: string;
   // 2 or 1: the protocol both sides speak.
   readonly protocol: number;
+  // What the peer can take (see PeerCaps.ets), from its handshake: a peer that
+  // keeps 25 items gets a shorter head, and one that refuses big files is
+  // never offered one.
+  peer: PeerTraits = NEW_PEER;
   private sender: (json: string) => Promise<void>;
   // The requests sent on this connection and not answered yet, oldest first.
   queue: SentRequest[] = [];
@@ -193,6 +201,10 @@ export interface SyncHost {
   settled: (link: string) => void;
   // These keys were deleted by a peer: the list drops them.
   deleted: (keys: string[]) => void;
+  // A legacy-25 peer's floor (Unix ms, 0 = none) and raising it (see
+  // identity/HistoryFloors.ets).
+  floor: (peer: string) => Promise<number>;
+  raiseFloor: (peer: string, millis: number) => Promise<void>;
 }
 
 export class HistorySync {
@@ -228,22 +240,30 @@ export class HistorySync {
 
   // The connection is ready: tells the peer what this device has. On v2 that is
   // a head and nothing else (the peer asks for what it is missing); on v1 the
-  // head of the old form when there are 2 or more entries, then the whole
-  // history.
+  // head of the old form when there are 2 or more entries, then the history's
+  // newest MAX_V1_BATCH_ITEMS entries. Only what the peer can take is named
+  // (see PeerCaps.entriesFor): a legacy-25 peer's head lists at most
+  // LEGACY_HEAD_KEYS keys, none at or before its floor.
   async announce(link: SyncLink): Promise<void> {
-    const history: ClipboardEntry[] = await this.host.getHistory();
+    const floor: number = link.peer.legacy25 ? await this.host.floor(link.peer.id) : 0;
+    const history: ClipboardEntry[] = entriesFor(await this.host.getHistory(), link.peer, floor);
     if (link.protocol >= PROTOCOL_VERSION) {
       const deleted: string[] = await this.host.deletedKeys(MAX_HEAD_DELETED);
-      await link.send(envelopeJson('history_head', buildHeadV2Payload(history, (entry: ClipboardEntry) => entryKey(entry), deleted)));
+      const maxKeys: number = link.peer.legacy25 ? LEGACY_HEAD_KEYS : MAX_HEAD_KEYS_V2;
+      await link.send(envelopeJson('history_head',
+        buildHeadV2Payload(history, (entry: ClipboardEntry) => entryKey(entry), deleted, maxKeys)));
       return;
     }
+    // The newest MAX_V1_BATCH_ITEMS, in the order the history holds them.
+    const kept: Set<ClipboardEntry> = new Set<ClipboardEntry>(newestFirst(history).slice(0, MAX_V1_BATCH_ITEMS));
+    const newest: ClipboardEntry[] = history.filter((entry: ClipboardEntry) => kept.has(entry));
     // The head first: the newest entry and the keys of the batch behind it,
     // a few KB where the batch can be tens of MB. Not for a history of 0 or 1.
-    const headPayload: string | null = buildHeadPayload(history, (entry: ClipboardEntry) => entryKey(entry));
+    const headPayload: string | null = buildHeadPayload(newest, (entry: ClipboardEntry) => entryKey(entry));
     if (headPayload !== null) {
       await link.send(envelopeJson('history_head', headPayload));
     }
-    await link.send(envelopeJson('history_batch', JSON.stringify(history)));
+    await link.send(envelopeJson('history_batch', JSON.stringify(newest)));
   }
 
   // ---- what the user deleted here -------------------------------------------
@@ -289,14 +309,19 @@ export class HistorySync {
     }
     link.lastKeys = head.keys;
     link.lastTimes = head.times;
-    if (head.deleted.length > 0) await this.applyDeleted(head.deleted);
+    if (head.deleted.length > 0) await this.applyDeleted(link, head.deleted);
     await this.askForMissing(link);
   }
 
   // Deletes what a peer says was deleted (its delete message, or the tombstones
   // in its head): the same as deleting here, but the clipboard is never touched
-  // and the UI hears of it once.
-  private async applyDeleted(keys: string[]): Promise<void> {
+  // and the UI hears of it once. A legacy-25 peer's floor first rises to the
+  // newest of the items it removes here, so they are not offered back to it.
+  private async applyDeleted(link: SyncLink, keys: string[]): Promise<void> {
+    if (link.peer.legacy25) {
+      const newest: number = newestTimeOf(await this.host.getHistory(), keys, (entry: ClipboardEntry) => entryKey(entry));
+      if (newest > 0) await this.host.raiseFloor(link.peer.id, newest);
+    }
     await this.host.deleteKeys(keys);
     this.host.log(`${keys.length} item(s) deleted by a peer`);
     this.host.deleted(keys);
@@ -304,7 +329,7 @@ export class HistorySync {
 
   // Works out which of the connection's last head's items this device is
   // missing and worth keeping, and asks for them: the newest alone first, then
-  // the rest. Items another connection is being asked for already are left to
+  // the rest in pieces (see requestPieces). Items another connection is being asked for already are left to
   // it (see close for what happens if that connection dies).
   private async askForMissing(link: SyncLink, allowFront: boolean = true): Promise<void> {
     const keys: string[] | null = link.lastKeys;
@@ -323,13 +348,8 @@ export class HistorySync {
     const convenience: boolean = allowFront && !link.askedFront;
     if (convenience) link.askedFront = true;
     const now: number = this.host.now();
-    const requests: SentRequest[] = [];
-    if (convenience && wanted.length > 1) {
-      requests.push(new SentRequest(wanted.slice(0, 1), true, now, wanted.length));
-      requests.push(new SentRequest(wanted.slice(1), false, now, wanted.length));
-    } else {
-      requests.push(new SentRequest(wanted, convenience, now, wanted.length));
-    }
+    const requests: SentRequest[] = requestPieces(wanted, convenience).map((keys: string[], i: number) =>
+      new SentRequest(keys, convenience && i === 0, now, wanted.length));
     for (const request of requests) {
       // A sync with no convenience request is never fresh: what it brings is
       // stored by time, quietly.
@@ -406,12 +426,16 @@ export class HistorySync {
         // keys were released when it expired.
         request = marker;
         late = true;
+        // The peer is still answering, in order: the next request's own
+        // timeout runs from now.
+        this.restartClock(link);
       } else {
         const asked: SentRequest | undefined = link.queue.shift();
         if (asked !== undefined) {
           request = asked;
           last = link.queue.length === 0;
           this.pending.release(link.id, asked.keys);
+          this.restartClock(link);
         }
       }
     }
@@ -425,6 +449,15 @@ export class HistorySync {
         if (counted) link.answering--;
       }
     });
+  }
+
+  // The peer answers one request at a time, in order: the next request's
+  // REQUEST_TIMEOUT_MS runs from now, when the answer before it came, not from
+  // when all of them were sent together.
+  private restartClock(link: SyncLink): void {
+    if (link.queue.length > 0) {
+      link.queue[0].sentAt = Math.max(link.queue[0].sentAt, this.host.now());
+    }
   }
 
   private async dealWithBatch(link: SyncLink, payload: string, answers: SentRequest | null, last: boolean, late: boolean): Promise<void> {
@@ -648,7 +681,7 @@ export class HistorySync {
     }
     link.replies = link.replies.then(async (): Promise<void> => {
       const history: ClipboardEntry[] = await this.host.getHistory();
-      const answer: ClipboardEntry[] = answerFor(history, keys, (entry: ClipboardEntry) => entryKey(entry));
+      const answer: ClipboardEntry[] = answerFor(entriesFor(history, link.peer, 0), keys, (entry: ClipboardEntry) => entryKey(entry));
       await link.send(envelopeJson('history_batch', JSON.stringify(answer)));
     }).catch((e: Error) => { /* the link is gone: nobody to answer */ });
   }
@@ -665,7 +698,7 @@ export class HistorySync {
       this.host.log('received invalid message from peer (bad delete)');
       return Promise.resolve();
     }
-    return this.enqueue(() => this.applyDeleted(keys));
+    return this.enqueue(() => this.applyDeleted(link, keys));
   }
 
   // ---- when a connection ends or goes quiet ---------------------------------
@@ -677,17 +710,16 @@ export class HistorySync {
   // here, so they never time out and never keep a stack waiting,
   // and so is the stack a head of the old form made, if its batch does not come.
   // When that was the last thing a stack waited for, the stack settles.
+  // Each request has its own timeout: one given up on starts the next one's
+  // clock, so the requests after it are not given up in the same tick.
   expire(link: SyncLink): void {
     const now: number = this.host.now();
-    let dropped: boolean = false;
-    while (link.queue.length > 0 && now - link.queue[0].sentAt > REQUEST_TIMEOUT_MS) {
+    if (link.queue.length > 0 && now - link.queue[0].sentAt > REQUEST_TIMEOUT_MS) {
       const request: SentRequest = link.queue.shift() as SentRequest;
       this.pending.release(link.id, request.keys);
       // Its answer may still come: the marker is kept for it (see onBatch).
       link.expired.push(request);
-      dropped = true;
-    }
-    if (dropped) {
+      this.restartClock(link);
       this.host.log(`gave up waiting for an answer from ${link.label}`);
       if (link.queue.length === 0 && link.waiting) {
         link.waiting = false;

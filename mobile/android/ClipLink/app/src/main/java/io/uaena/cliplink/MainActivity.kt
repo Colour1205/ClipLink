@@ -30,6 +30,7 @@ import io.uaena.cliplink.net.PairingLink
 import io.uaena.cliplink.service.ClipLinkService
 import io.uaena.cliplink.ui.AppActions
 import io.uaena.cliplink.ui.AppState
+import io.uaena.cliplink.ui.AutoConnectActions
 import io.uaena.cliplink.ui.ClipLinkApp
 import io.uaena.cliplink.ui.LocalOwnCopy
 import io.uaena.cliplink.ui.MeActions
@@ -81,10 +82,7 @@ class MainActivity : ComponentActivity() {
         when (granted[Manifest.permission.ACCESS_LOCAL_NETWORK]) {
             false -> if (!uiPrefs.getBoolean(KEY_LOCAL_NETWORK_NOTICE, false)) {
                 uiPrefs.edit().putBoolean(KEY_LOCAL_NETWORK_NOTICE, true).apply()
-                engine.showToast(
-                    "Local network access is off, so ClipLink can't find your devices. " +
-                        "Turn it on in App info → Permissions → Nearby devices.",
-                )
+                engine.showToast("Allow Nearby devices in App info.")
             }
 
             true -> uiPrefs.edit().putBoolean(KEY_LOCAL_NETWORK_NOTICE, false).apply()
@@ -168,7 +166,7 @@ class MainActivity : ComponentActivity() {
                 val deviceNameOverride by engine.deviceNameOverride.collectAsState()
                 val defaultDeviceName by engine.defaultDeviceName.collectAsState()
                 val toast by engine.toast.collectAsState()
-                val log by engine.log.collectAsState()
+                val autoConnect by engine.autoConnect.collectAsState()
                 // Follows the network (see rememberLocalAddresses): read once
                 // per device id, it showed the last network's addresses for good.
                 val localAddresses = rememberLocalAddresses(engine::localAddresses)
@@ -201,7 +199,7 @@ class MainActivity : ComponentActivity() {
                             autoCapture = autoCapture,
                             dynamicColor = dynamicColor.value,
                             localAddresses = localAddresses,
-                            log = log,
+                            autoConnect = autoConnect,
                             toast = toast,
                         ),
                         pairStatus = pairStatus,
@@ -222,13 +220,19 @@ class MainActivity : ComponentActivity() {
                                 onSaveFile = ::saveFile,
                                 dragClipFor = ::dragClipFor,
                             ),
-                            me = MeActions(
+                            autoConnect = AutoConnectActions(
+                                onAutoConnectChange = engine::setAutoConnect,
                                 onSetPassphrase = { passphrase ->
-                                    lifecycleScope.launch { engine.setPassphrase(passphrase) }
+                                    // The first passcode turns Auto connect on (it is
+                                    // what it is for); a changed one leaves the switch.
+                                    val first = !engine.hasPassphrase.value
+                                    lifecycleScope.launch {
+                                        if (engine.setPassphrase(passphrase) && first) engine.setAutoConnect(true)
+                                    }
                                 },
-                                onClearPassphrase = {
-                                    engine.clearPassphrase()
-                                },
+                                onClearPassphrase = engine::clearPassphrase,
+                            ),
+                            me = MeActions(
                                 onSaveTailscaleIp = engine::saveTailscaleIp,
                                 onSaveDeviceName = engine::saveDeviceName,
                                 onKeepAliveChange = { enabled ->
@@ -249,17 +253,11 @@ class MainActivity : ComponentActivity() {
                                     engine.deviceSettings.dynamicColor = enabled
                                 },
                                 onClearHistory = engine::clearHistory,
-                                onCopyDeviceId = {
-                                    copyPlainText(ownDeviceId)
-                                },
                             ),
                             onTrust = { engine.trustDevice(it.deviceId) },
                             onUntrust = { engine.untrustDevice(it.deviceId) },
                             onBlock = { engine.blockDevice(it.deviceId) },
                             onUnblock = { engine.unblockDevice(it.deviceId) },
-                            onCopyDeviceId = {
-                                copyPlainText(it.deviceId)
-                            },
                             onPairingScreenChange = { open ->
                                 // Opening it ends any quiet time; leaving it forgets what the last
                                 // attempt answered.
@@ -474,11 +472,6 @@ class MainActivity : ComponentActivity() {
             )
             is ClipboardBridge.SharePayload.Unavailable -> null
         }
-
-    /** A device id copied from a screen: ClipLink's own clip, recorded as such so it is never synced back out. */
-    private fun copyPlainText(text: String) {
-        engine.copyOwnText(text)
-    }
 
     private companion object {
         /** Set once the "local network access is off" toast has been shown; cleared when it is granted. */

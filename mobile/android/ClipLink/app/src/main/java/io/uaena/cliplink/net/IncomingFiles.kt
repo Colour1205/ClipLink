@@ -20,20 +20,27 @@ import java.security.MessageDigest
  * coroutine for exactly that. Different senders' calls may overlap.
  *
  * A peer is trusted, not infallible, and what it sends lands on this phone's
- * disk, so what it may do is bounded: no file over [maxFileBytes] (the same
- * 1 GB a file may be to send) nor over the size its signed entry says
- * ([sizeHint]), no more than [maxStreams] at once ([maxStreamsPerOwner] from
- * one sender), and a stream that stops getting chunks is let go after
- * [idleMs] (see [dropStale]) instead of keeping its .tmp for ever.
+ * disk, so what it may do is bounded: no file over the size its signed entry
+ * says ([sizeHint]) - there is no fixed cap - nor one that would leave less
+ * than [minFreeBytes] free ([freeBytes]), no more than [maxStreams] at once
+ * ([maxStreamsPerOwner] from one sender), and a stream that stops getting
+ * chunks is let go after [idleMs] - [pacedIdleMs] from a sender that paces
+ * its stream with file_ack ([isPaced]) - instead of keeping its .tmp for ever
+ * (see [dropStale]).
  */
 internal class IncomingFiles<O : Any>(
     private val fileStore: FileStore,
     /** How big [hash]'s entry says the file is, when a stream of it starts; null if nothing says. */
     private val sizeHint: (String) -> Long? = { null },
-    private val maxFileBytes: Long = Limits.MAX_FILE_BYTES,
+    /** The bytes free on the disk the files are written to. */
+    private val freeBytes: () -> Long = fileStore::freeBytes,
+    private val minFreeBytes: Long = Limits.MIN_FREE_BYTES,
     private val maxStreams: Int = Limits.MAX_INCOMING_STREAMS,
     private val maxStreamsPerOwner: Int = Limits.MAX_INCOMING_STREAMS_PER_PEER,
     private val idleMs: Long = Limits.INCOMING_STREAM_IDLE_MS,
+    /** Whether a sender paces its streams with file_ack: it stops for good once it has stopped for [pacedIdleMs]. */
+    private val isPaced: (O) -> Boolean = { false },
+    private val pacedIdleMs: Long = Limits.PACED_STREAM_IDLE_MS,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
 
@@ -54,6 +61,15 @@ internal class IncomingFiles<O : Any>(
          * there are already as many streams as are allowed.
          */
         data object Ignored : Result
+
+        /**
+         * Refused: the disk hasn't room for it. Asking again now would only bring the same bytes to be
+         * thrown away again - it waits for a later request (a device connecting), when there may be room.
+         */
+        data object NoRoom : Result
+
+        /** The rest of a stream refused as [NoRoom]: nothing to do with it, nor at its end. */
+        data object Discarded : Result
     }
 
     private class Transfer<T>(val owner: T, val file: RandomAccessFile, val expectedSize: Long?, now: Long) {
@@ -62,8 +78,8 @@ internal class IncomingFiles<O : Any>(
 
         /**
          * SHA-256 of every byte written so far, in order. Checking the file
-         * once the last chunk is in then needs no second pass over it - up to
-         * a gigabyte read back from flash while this sender's other messages
+         * once the last chunk is in then needs no second pass over it - the
+         * whole file read back from flash while this sender's other messages
          * wait. A stream that starts over gets a new Transfer, so a new digest.
          */
         val digest: MessageDigest = MessageDigest.getInstance("SHA-256")
@@ -73,6 +89,9 @@ internal class IncomingFiles<O : Any>(
     }
 
     private val transfers = HashMap<String, Transfer<O>>()
+
+    /** The streams refused as [Result.NoRoom] whose last chunk hasn't come yet: hash and sender. Under transfers' lock. */
+    private val refused = HashSet<Pair<String, O>>()
 
     fun isReceiving(hash: String): Boolean = synchronized(transfers) { hash in transfers }
 
@@ -93,6 +112,14 @@ internal class IncomingFiles<O : Any>(
                 }
             }
             transfers[hash] ?: run {
+                if (hash to owner in refused) {
+                    if (chunk.chunkIndex != 0) {
+                        if (chunk.isLast) refused.remove(hash to owner)
+                        return Result.Discarded
+                    }
+                    // Chunk 0 again: the sender starting over - weighed afresh.
+                    refused.remove(hash to owner)
+                }
                 // A stream whose start this device missed can never hash
                 // right, and a file already here needs nothing more.
                 if (chunk.chunkIndex != 0 || fileStore.exists(hash)) return Result.Ignored
@@ -100,20 +127,23 @@ internal class IncomingFiles<O : Any>(
                     return Result.Ignored
                 }
                 val expected = sizeHint(hash)
-                if (expected != null && expected > maxFileBytes) {
-                    return Result.Failed("file is larger than ${maxFileBytes shr 20} MB")
-                }
+                if (!roomFor(expected ?: 0L)) return refuse(hash, owner, chunk)
                 start(hash, owner, expected) ?: return Result.Failed("couldn't create a file for an incoming transfer")
             }
         }
 
         transfer.received += bytes.size
-        val limit = transfer.expectedSize ?: maxFileBytes
-        if (transfer.received > limit) {
+        val expected = transfer.expectedSize
+        if (expected != null && transfer.received > expected) {
             synchronized(transfers) { drop(hash, transfer) }
-            return Result.Failed(
-                if (transfer.expectedSize != null) "file is bigger than its entry says" else "file is larger than ${maxFileBytes shr 20} MB",
-            )
+            return Result.Failed("file is bigger than its entry says")
+        }
+        // A size nobody stated was not checked at the start: the disk is, as the bytes come.
+        if (expected == null && !roomFor(bytes.size.toLong())) {
+            return synchronized(transfers) {
+                drop(hash, transfer)
+                refuse(hash, owner, chunk)
+            }
         }
         try {
             transfer.file.write(bytes)
@@ -156,6 +186,7 @@ internal class IncomingFiles<O : Any>(
      * streams can't be resumed, only started over. Returns their hashes.
      */
     fun abandonAll(owner: O): List<String> = synchronized(transfers) {
+        refused.removeAll { it.second == owner }
         val owned = transfers.filterValues { it.owner == owner }
         owned.forEach { (hash, transfer) -> drop(hash, transfer) }
         owned.keys.toList()
@@ -164,14 +195,28 @@ internal class IncomingFiles<O : Any>(
     /**
      * Abandons the transfers that haven't written a chunk for [idleMs]: a
      * sender that started a file and never finished it - or a link that went
-     * quiet without closing - would otherwise leave its .tmp, up to a
-     * gigabyte of it, for as long as the app runs. Returns their hashes.
+     * quiet without closing - would otherwise leave its .tmp, however big,
+     * for as long as the app runs. A paced sender ([isPaced]) that stopped
+     * for [pacedIdleMs] has given its stream up (no ack came for its 30 s),
+     * and never sends the rest. Returns their hashes.
      */
     fun dropStale(): List<String> = synchronized(transfers) {
         val now = clock()
-        val stale = transfers.filterValues { now - it.lastWriteAt > idleMs }
+        val stale = transfers.filterValues { now - it.lastWriteAt > if (isPaced(it.owner)) pacedIdleMs else idleMs }
         stale.forEach { (hash, transfer) -> drop(hash, transfer) }
         stale.keys.toList()
+    }
+
+    /** Under the lock: [chunk]'s stream is refused for want of room - see [Result.NoRoom]. */
+    private fun refuse(hash: String, owner: O, chunk: FileChunkMessage): Result {
+        if (!chunk.isLast) refused.add(hash to owner)
+        return Result.NoRoom
+    }
+
+    /** Whether [bytes] more still leave [minFreeBytes] free. */
+    private fun roomFor(bytes: Long): Boolean {
+        val free = runCatching(freeBytes).getOrDefault(Long.MAX_VALUE)
+        return free - bytes >= minFreeBytes
     }
 
     /** Under the lock. */
