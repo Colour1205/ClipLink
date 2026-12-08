@@ -296,6 +296,7 @@ public sealed partial class ClipLinkEngine
             Console.WriteLine("Received invalid history head from peer, ignoring it.");
             return;
         }
+        NoteDeletingFor(conn, head.Deleted);
         int removed = ApplyDeletedKeys(head.Deleted);
         Console.WriteLine($"[sync] history head from {DeviceLabel.ShortId(conn.PeerDeviceId)}: {head.Keys.Count} entries, {head.Deleted.Count} deleted ({removed} removed here)");
         AskForMissing(conn, head);
@@ -328,6 +329,7 @@ public sealed partial class ClipLinkEngine
             return;
         }
         var keys = KeysMessage.Parse(payload);
+        NoteDeletingFor(conn, keys);
         int removed = ApplyDeletedKeys(keys);
         Console.WriteLine($"[sync] {DeviceLabel.ShortId(conn.PeerDeviceId)} deleted {keys.Count} item(s), {removed} removed here");
     }
@@ -432,8 +434,9 @@ public sealed partial class ClipLinkEngine
             return;
         }
         var keys = KeysMessage.Parse(payload).ToHashSet();
+        var peer = SyncFor(conn);
         var answer = historyAccess.GetHistory()
-            .Where(entry => keys.Contains(entry.Key()))
+            .Where(entry => keys.Contains(entry.Key()) && peer.Takes(entry))
             .OrderByDescending(entry => HistoryHead.UnixMs(entry.Timestamp))
             .ToList();
         Console.WriteLine($"[sync] {DeviceLabel.ShortId(conn.PeerDeviceId)} asked for {keys.Count} item(s), sending {answer.Count}");
@@ -511,6 +514,7 @@ public sealed partial class ClipLinkEngine
         if (!trustStore.IsTrusted(peer)) return;
         Console.WriteLine($"[pair] {DeviceLabel.ShortId(peer)} removed this device - it is no longer trusted here either");
         trustStore.Untrust(peer);
+        historyFloors.Drop(peer);
         connectionsByDeviceId.TryRemove(new KeyValuePair<string, PeerConnection>(peer, conn));
         conn.Close();
         NotifyDevicesChanged();
@@ -642,7 +646,7 @@ public sealed partial class ClipLinkEngine
             }
             wanted.Add(hash);
         }
-        var asking = wanted.Where(hash => !fileStore.Exists(hash) && !incomingFiles.IsReceiving(hash)).ToList();
+        var asking = wanted.Where(hash => !fileStore.Exists(hash) && !incomingFiles.IsReceiving(hash) && Fits(hash)).ToList();
         if (asking.Count == 0) return;
         Console.WriteLine($"[file] asking {DeviceLabel.ShortId(conn.PeerDeviceId)} for {asking.Count} missing file(s)");
         foreach (string hash in asking)
@@ -650,6 +654,10 @@ public sealed partial class ClipLinkEngine
             SendFileRequest(hash, new[] { conn });
         }
     }
+
+    // Whether fileHash's file would leave enough disk free (see DiskRoom): one
+    // that wouldn't is not asked for, only to be turned away.
+    private bool Fits(string fileHash) => DiskRoom.Fits(FileSizeOf(fileHash) ?? 0, fileStore.FreeBytes());
 
     // The files history entries point at whose bytes aren't here. A 0-byte
     // one is never missing: it's made here, not received (see
@@ -692,9 +700,11 @@ public sealed partial class ClipLinkEngine
         {
             return;
         }
-        if (live.Count == 0)
+        // (For the card: nobody to ask until a device connects. A file that
+        // wouldn't fit isn't asked for either: the sender would only stream
+        // it in full, to be turned away - see RequestMissingFiles.)
+        if (live.Count == 0 || !Fits(fileHash))
         {
-            // (For the card: nobody to ask until a device connects.)
             NoteTransfer(fileHash, TransferPhase.NoSender);
             return;
         }
@@ -847,7 +857,7 @@ public sealed partial class ClipLinkEngine
         if (incomingFiles.WouldIgnore(conn, hash, chunk.ChunkIndex))
         {
             AckChunk(conn, hash, chunk.ChunkIndex);
-            ChunkIgnored(conn, hash, chunk.IsLast);
+            ChunkIgnored(conn, hash, chunk.ChunkIndex, chunk.IsLast);
             return default;
         }
         if (!chunk.TryDecode(out var data))
@@ -886,20 +896,23 @@ public sealed partial class ClipLinkEngine
                 fileTransferState.Notes.TryRemove(fileHash, out _);
                 NotifyTransfersChanged();
                 break;
-            case IncomingFiles.Outcome.Stored or IncomingFiles.Outcome.Failed:
+            case IncomingFiles.Outcome.Stored or IncomingFiles.Outcome.Failed or IncomingFiles.Outcome.NoRoom:
                 // (Stored here: a transfer IncomingFiles.Receive started,
                 // never the engine's, but told the same way. Failed: a gap,
-                // or no file for it.)
+                // or no file for it. NoRoom: turned away at its start.)
                 TransferEnded(conn, fileHash, result);
                 break;
             case IncomingFiles.Outcome.Ignored:
-                ChunkIgnored(conn, fileHash, isLast);
+                ChunkIgnored(conn, fileHash, chunkIndex, isLast);
                 break;
         }
     }
 
-    private void ChunkIgnored(PeerConnection conn, string fileHash, bool isLast)
+    private void ChunkIgnored(PeerConnection conn, string fileHash, int chunkIndex, bool isLast)
     {
+        // The rest of a stream turned away for disk space: asked again, the
+        // sender would only stream it in full once more.
+        if (incomingFiles.IsNoRoomTail(conn, fileHash, chunkIndex, isLast)) return;
         // The end of a stream this PC couldn't use - one under way when
         // another sender's copy failed, say, which this sender then ignored
         // the request for. With nobody else sending the file now, this one
@@ -975,6 +988,13 @@ public sealed partial class ClipLinkEngine
                 Console.WriteLine($"[file] {shortHash}... from {DeviceLabel.ShortId(conn.PeerDeviceId)}: {result.Reason} - discarded");
                 RequestAgain(fileHash, connectionsByDeviceId.Values);
                 NotifyTransfersChanged();
+                break;
+            case IncomingFiles.Outcome.NoRoom:
+                // Not asked for again: every sender would stream it in full,
+                // to be turned away the same way. A device connecting asks
+                // once it fits (see RequestMissingFiles).
+                Console.WriteLine($"[file] {shortHash}... from {DeviceLabel.ShortId(conn.PeerDeviceId)}: {result.Reason} - refused");
+                NoteTransfer(fileHash, TransferPhase.NoSender);
                 break;
         }
     }
@@ -1060,6 +1080,7 @@ public sealed partial class ClipLinkEngine
     // was asked for.
     private async Task StreamFileToPeer(PeerConnection conn, string filePath, string fileHash)
     {
+        if (!MayStream(conn, filePath, fileHash)) return;
         string key = $"{conn.PeerDeviceId}:{fileHash}";
         if (!fileTransferState.StreamingInFlight.TryAdd(key, 0))
         {
@@ -1209,7 +1230,7 @@ public sealed partial class ClipLinkEngine
     {
         if (conn.Protocol >= 2)
         {
-            SendEnvelope(conn, "history_head", Wire.Envelope("history_head", historyAccess.SyncHead()));
+            SendEnvelope(conn, "history_head", Wire.Envelope("history_head", historyAccess.SyncHead(SyncFor(conn))));
             return;
         }
         SendHistoryBatch(conn);
@@ -1217,7 +1238,8 @@ public sealed partial class ClipLinkEngine
 
     private void SendHistoryBatch(PeerConnection conn)
     {
-        var history = HistoryBatch.ForVersion1(historyAccess.GetHistory());
+        var peer = SyncFor(conn);
+        var history = HistoryBatch.ForVersion1(historyAccess.GetHistory().Where(peer.Takes).ToList());
         // With two or more entries, the newest and the keys go first, in a
         // small message the other side can show at once (the batch can be
         // many MB). Send() writes in the order it is called. Builds that do
@@ -1273,6 +1295,7 @@ public sealed partial class ClipLinkEngine
             if (deferred) TakeOver(conn, previous!);
             _ = Task.Run(() =>
             {
+                DropFloorIfUpdated(conn);
                 RememberProvenName(conn);
                 if (provenAddress != null) RememberProvenAddress(conn, provenAddress);
             });

@@ -217,12 +217,52 @@ final class EngineIntegrationTests: XCTestCase {
     }
 
     /// The first run of a build with Auto connect: on exactly when a passcode
-    /// is stored; after that the saved setting wins.
+    /// is stored, even one that can't be read right now; settled (saved) only
+    /// when the store could tell.
     func testAutoConnectStartsOnOnlyWithAStoredPasscode() {
-        XCTAssertTrue(SyncEngine.initialAutoConnect(in: [:], hasPassphrase: true))
-        XCTAssertFalse(SyncEngine.initialAutoConnect(in: [:], hasPassphrase: false))
-        XCTAssertFalse(SyncEngine.initialAutoConnect(in: ["auto_connect": false], hasPassphrase: true))
-        XCTAssertTrue(SyncEngine.initialAutoConnect(in: ["auto_connect": true], hasPassphrase: false))
+        func answer(_ keyRead: Bool, _ presence: SecretPresence) -> (Bool, Bool) {
+            let result = SyncEngine.firstRunAutoConnect(keyRead: keyRead) { presence }
+            return (result.on, result.settled)
+        }
+        XCTAssertTrue(answer(true, .unknown) == (true, true), "a passcode read now")
+        XCTAssertTrue(answer(false, .present) == (true, true), "stored, unreadable now")
+        XCTAssertTrue(answer(false, .absent) == (false, true), "no passcode")
+        XCTAssertTrue(answer(false, .unknown) == (false, false), "can't tell: off for now, not saved")
+    }
+
+    /// A first run whose passcode can't be read saves no Auto connect answer,
+    /// so a later start that can read it turns it on; the saved setting wins
+    /// after that.
+    func testAutoConnectFirstRunWithAnUnreadablePasscodeSavesNothing() throws {
+        final class FlakySecrets: SecretStore {
+            var readable = false
+            let stored = Data(repeating: 7, count: 32)
+            func data(for key: String) -> Data? { readable ? stored : nil }
+            func set(_ data: Data?, for key: String) {}
+            func presence(for key: String) -> SecretPresence { readable ? .present : .unknown }
+        }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cliplink-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let secrets = FlakySecrets()
+        let identity = SoftwareIdentity()
+        func savedSetting() -> Any? {
+            let url = dir.appendingPathComponent("engine_settings.json")
+            guard let data = try? Data(contentsOf: url) else { return nil }
+            return (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["auto_connect"]
+        }
+
+        let first = SyncEngine(config: EngineConfig(storageDirectory: dir), identity: identity, secrets: secrets)
+        XCTAssertFalse(first.queue.sync { first.autoConnect })
+        first.setTailscaleIP("100.64.0.1")
+        first.queue.sync {}
+        XCTAssertNil(savedSetting(), "an unknown answer is never written, not even with other settings")
+        first.shutdown()
+
+        secrets.readable = true
+        let second = SyncEngine(config: EngineConfig(storageDirectory: dir), identity: identity, secrets: secrets)
+        XCTAssertTrue(second.queue.sync { second.autoConnect })
+        XCTAssertEqual(savedSetting() as? Bool, true)
+        second.shutdown()
     }
 
     /// Clearing the passcode turns Auto connect off; turning it on with no
@@ -575,9 +615,9 @@ final class EngineIntegrationTests: XCTestCase {
     /// Completes a handshake with `node` as `peer`, calling itself `name`. This
     /// side of the link stays held - it sends nothing - until it goes live.
     /// `protocolVersion`: the sync version it announces (none by default: a build
-    /// from before version 2).
-    private func handshake(with node: Node, as peer: SoftwareIdentity, named name: String, passcode: Data, protocolVersion: Int? = nil) throws -> PeerLink {
-        let context = HandshakeContext(identity: peer, trusted: [node.engine.ownId], passphraseKey: passcode, deviceName: name, protocolVersion: protocolVersion)
+    /// from before version 2). `caps`: the handshake's Caps (none by default).
+    private func handshake(with node: Node, as peer: SoftwareIdentity, named name: String, passcode: Data, protocolVersion: Int? = nil, caps: [String] = []) throws -> PeerLink {
+        let context = HandshakeContext(identity: peer, trusted: [node.engine.ownId], passphraseKey: passcode, deviceName: name, protocolVersion: protocolVersion, caps: caps)
         let done = expectation(description: "handshake as \(name)")
         var link: PeerLink?
         PeerLink.dial(host: "127.0.0.1", port: node.engine.config.listenPort, context: context, connectTimeout: 3,
@@ -1577,9 +1617,10 @@ final class EngineIntegrationTests: XCTestCase {
         return a
     }
 
-    private func connect(_ node: Node, protocolVersion: Int?) throws -> ScriptedPeer {
-        let identity = SoftwareIdentity()
-        let link = try handshake(with: node, as: identity, named: "Scripted", passcode: PassphraseAuth.deriveKey(passphrase: "pw"), protocolVersion: protocolVersion)
+    /// `caps`: what the peer's handshake names - a current build's by default;
+    /// none for an older build.
+    private func connect(_ node: Node, protocolVersion: Int?, caps: [String] = Wire.Caps.current, as identity: SoftwareIdentity = SoftwareIdentity()) throws -> ScriptedPeer {
+        let link = try handshake(with: node, as: identity, named: "Scripted", passcode: PassphraseAuth.deriveKey(passphrase: "pw"), protocolVersion: protocolVersion, caps: caps)
         let inbox = Inbox()
         link.onMessage = { _, text in
             if let envelope = Envelope.parse(text) { inbox.add(envelope) }
@@ -1647,6 +1688,122 @@ final class EngineIntegrationTests: XCTestCase {
         RunLoop.main.run(until: Date().addingTimeInterval(0.5))
         XCTAssertFalse(a.engine.files.exists(payload.fileHash), "14 bytes where 4 were declared")
         XCTAssertNil(a.engine.queue.sync { a.engine.incoming[FileStore.key(payload.fileHash)] }, "the transfer was dropped")
+    }
+
+    func testTheHandshakeCarriesCaps() throws {
+        let a = startedNode()
+        let newer = try connect(a, protocolVersion: Wire.protocolVersion)
+        let older = try connect(a, protocolVersion: Wire.protocolVersion, caps: ["file-ack"])
+        waitRegistered(a, count: 2)
+        XCTAssertEqual(newer.link.peerCaps, Set(Wire.Caps.current), "the node sends this build's caps")
+        let seen = a.engine.queue.sync { (a.engine.links[newer.identity.publicKeyBase64], a.engine.links[older.identity.publicKeyBase64]) }
+        XCTAssertEqual(seen.0?.keeps25, false)
+        XCTAssertEqual(seen.0?.takesBigFiles, true)
+        XCTAssertEqual(seen.1?.keeps25, true, "a version 2 build without history-100")
+        XCTAssertEqual(seen.1?.takesBigFiles, false)
+    }
+
+    /// An older build that keeps 25 items is sent the newest 25 keys only, and
+    /// after it deletes items, nothing at or before the newest of them - its
+    /// Clear all no longer pulls older items back. Upgrading drops the floor.
+    func testAnOlderPeerThatKeeps25GetsTheNewest25AboveItsFloor() throws {
+        let a = startedNode()
+        let feeder = try connect(a, protocolVersion: Wire.protocolVersion)
+        waitRegistered(a)
+        let entries = try feeder.batch(30)
+        for entry in entries { feeder.send(Wire.MessageType.entry, entry.jsonString()) }
+        func held() -> Int { a.engine.queue.sync { a.engine.history.entries.count } }
+        wait("A holds 30") { held() == 30 }
+        let newestFirst = Array(entries.reversed())
+
+        let older = try connect(a, protocolVersion: Wire.protocolVersion, caps: [])
+        let olderId = older.identity.publicKeyBase64
+        waitRegistered(a, count: 2)
+        wait("A sent its head") { !older.inbox.messages(ofType: Wire.MessageType.historyHead).isEmpty }
+        let head = try XCTUnwrap(HistoryHeadV2.parse(older.inbox.messages(ofType: Wire.MessageType.historyHead)[0].payload))
+        XCTAssertEqual(head.keys, newestFirst.prefix(25).map(sig))
+
+        // Clear all on the older build: its 25.
+        older.send(Wire.MessageType.delete, KeysMessage(keys: newestFirst.prefix(25).map(sig)).jsonString())
+        wait("A removed them") { held() == 5 }
+        XCTAssertEqual(a.engine.queue.sync { a.engine.floors.floor(for: olderId) }, HistoryHeadV2.unixMilliseconds(of: newestFirst[0]))
+        func headFor(_ id: String) throws -> [ClipboardEntry] {
+            let link = try XCTUnwrap(a.engine.queue.sync { a.engine.links[id] })
+            return a.engine.queue.sync { a.engine.headEntries(for: link) }
+        }
+        XCTAssertEqual(try headFor(olderId), [], "the five older ones are not offered again")
+        XCTAssertEqual(try headFor(feeder.identity.publicKeyBase64).count, 5, "a current build still gets everything")
+
+        // Something new still goes.
+        let fresh = try feeder.sign("fresh", at: 1_790_000_100)
+        feeder.send(Wire.MessageType.entry, fresh.jsonString())
+        wait("A holds the new one") { held() == 6 }
+        XCTAssertEqual(try headFor(olderId).map(\.content), ["fresh"])
+
+        // A delete from a current build sets no floor.
+        feeder.send(Wire.MessageType.delete, KeysMessage(keys: [sig(fresh)]).jsonString())
+        wait("A removed it") { held() == 5 }
+        XCTAssertNil(a.engine.queue.sync { a.engine.floors.floor(for: feeder.identity.publicKeyBase64) })
+
+        // Removed here: its floor goes too.
+        a.engine.untrustDevice(olderId)
+        XCTAssertNil(a.engine.queue.sync { a.engine.floors.floor(for: olderId) })
+    }
+
+    /// An older build keeps its floor across reconnects; once it connects
+    /// with history-100 (updated), the floor is gone.
+    func testTheFloorGoesWhenThePeerConnectsWithHistory100() throws {
+        let a = startedNode()
+        let peer = SoftwareIdentity()
+        let id = peer.publicKeyBase64
+        a.engine.queue.sync { a.engine.floors.raise(id, to: 1_790_000_000_000) }
+
+        let older = try connect(a, protocolVersion: Wire.protocolVersion, caps: [], as: peer)
+        waitRegistered(a)
+        wait("A sent its head") { !older.inbox.messages(ofType: Wire.MessageType.historyHead).isEmpty }
+        XCTAssertEqual(a.engine.queue.sync { a.engine.floors.floor(for: id) }, 1_790_000_000_000, "still an older build")
+        older.link.close()
+        wait("A dropped the link") { a.engine.queue.sync { a.engine.links.isEmpty } }
+
+        let updated = try connect(a, protocolVersion: Wire.protocolVersion, as: peer)
+        waitRegistered(a)
+        wait("A sent its head") { !updated.inbox.messages(ofType: Wire.MessageType.historyHead).isEmpty }
+        XCTAssertNil(a.engine.queue.sync { a.engine.floors.floor(for: id) })
+    }
+
+    /// A file over 1 GiB is never offered to a peer without big-files: no
+    /// entry, nothing in its head, no stream.
+    func testAFileOver1GiBIsNotOfferedToAPeerWithoutBigFiles() throws {
+        let a = startedNode()
+        let newer = try connect(a, protocolVersion: Wire.protocolVersion)
+        let older = try connect(a, protocolVersion: Wire.protocolVersion, caps: ["file-ack"])
+        waitRegistered(a, count: 2)
+        wait("both heads sent") {
+            !newer.inbox.messages(ofType: Wire.MessageType.historyHead).isEmpty && !older.inbox.messages(ofType: Wire.MessageType.historyHead).isEmpty
+        }
+
+        // A stored file one byte over 1 GiB (sparse: nothing is written).
+        let hash = String(repeating: "b", count: 64)
+        let url = a.engine.files.url(for: hash)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        XCTAssertTrue(FileManager.default.createFile(atPath: url.path, contents: nil))
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.truncate(atOffset: UInt64(Wire.legacyMaxFileBytes) + 1)
+        try handle.close()
+        let payload = FilePayload(fileName: "disk.iso", fileHash: hash.uppercased(), fileSize: Wire.legacyMaxFileBytes + 1)
+        a.engine.queue.sync { _ = a.engine.broadcast(content: payload.jsonString(), type: Wire.EntryType.file, name: "disk.iso", completion: nil) }
+
+        wait("the current build got the entry") { !newer.inbox.messages(ofType: Wire.MessageType.entry).isEmpty }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertTrue(older.inbox.messages(ofType: Wire.MessageType.entry).isEmpty, "no entry for the older build")
+
+        let links = a.engine.queue.sync { (a.engine.links[newer.identity.publicKeyBase64]!, a.engine.links[older.identity.publicKeyBase64]!) }
+        XCTAssertEqual(a.engine.queue.sync { a.engine.headEntries(for: links.0) }.count, 1)
+        XCTAssertEqual(a.engine.queue.sync { a.engine.headEntries(for: links.1) }, [], "nor in its head")
+        XCTAssertTrue(a.engine.queue.sync { a.engine.mayStream(hash: hash, to: links.0) })
+        XCTAssertFalse(a.engine.queue.sync { a.engine.mayStream(hash: hash, to: links.1) }, "nor streamed, asked for or not")
+        XCTAssertTrue(a.engine.queue.sync { a.engine.historyBatchEntries(for: links.1) }.isEmpty)
+        try? FileManager.default.removeItem(at: url)
     }
 
     func testTheHandshakeSaysWhichSyncVersionEachSideSpeaks() throws {

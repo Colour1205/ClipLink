@@ -80,13 +80,14 @@ extension SyncEngine {
     /// The first thing a version 2 connection says: what this device has and what
     /// it deleted. Sent even with nothing in it, the deleted list matters alone.
     func sendHistoryHead(to link: PeerLink) {
-        let head = HistoryHeadV2.make(newestFirst: history.newestFirst, deleted: deleted.recentKeys(limit: Wire.maxHeadDeleted))
+        let head = HistoryHeadV2.make(newestFirst: headEntries(for: link), deleted: deleted.recentKeys(limit: Wire.maxHeadDeleted))
         link.send(Envelope(type: Wire.MessageType.historyHead, payload: head.jsonString()).jsonString())
     }
 
     /// A version 2 link just came up: remember it, and tell it what we have.
     func startHistorySync(with link: PeerLink) {
         peerSyncs[ObjectIdentifier(link)] = PeerSync(link: link)
+        forgetFloorIfUpgraded(link)
         sendHistoryHead(to: link)
     }
 
@@ -113,7 +114,7 @@ extension SyncEngine {
         peerSyncs[connection] = sync
         // Its tombstones, most recently deleted first: stored oldest first, so
         // they keep their order.
-        applyRemoteDeletions(Array(head.deleted.reversed()))
+        applyRemoteDeletions(Array(head.deleted.reversed()), from: link)
         requestMissing(using: head, on: link)
     }
 
@@ -229,14 +230,17 @@ extension SyncEngine {
     /// Keys a peer says were deleted (a `delete`, or the `Deleted` of a head): they
     /// become tombstones - even the ones we never had - and the entries leave
     /// history, their stack, and their file blob if nothing else uses it. The
-    /// clipboard is never touched. True when an entry went.
+    /// clipboard is never touched. True when an entry went. `link`: the peer
+    /// that deleted them - an older one that keeps 25 items gets a floor (see
+    /// `raiseFloor`).
     @discardableResult
-    func applyRemoteDeletions(_ keys: [String]) -> Bool {
+    func applyRemoteDeletions(_ keys: [String], from link: PeerLink? = nil) -> Bool {
         guard !keys.isEmpty else { return false }
         deleted.addRemote(keys: keys)
         let gone = Set(keys)
         let doomed = history.entries.filter { gone.contains(DeletedStore.key(of: $0)) }
         guard !doomed.isEmpty else { return false }
+        if let link { raiseFloor(for: link, removing: doomed) }
         removeFromHistory(doomed)
         log("\(doomed.count) item(s) deleted on another device")
         schedulePublish()
@@ -253,8 +257,8 @@ extension SyncEngine {
         batchGroups.prune(keeping: Set(history.entries.map(HistoryStore.identity(of:))))
     }
 
-    func handleDelete(_ message: KeysMessage) {
-        applyRemoteDeletions(message.keys)
+    func handleDelete(_ message: KeysMessage, from link: PeerLink) {
+        applyRemoteDeletions(message.keys, from: link)
     }
 
     // MARK: - Answering a request
@@ -266,7 +270,8 @@ extension SyncEngine {
     func answerHistoryRequest(_ message: KeysMessage, to link: PeerLink) {
         let wanted = Set(message.keys)
         // Pictures kept in files of their own go inline, as ever.
-        let entries = history.withContent(history.newestFirst.filter { wanted.contains(DeletedStore.key(of: $0)) })
+        // A file over 1 GiB is never offered to a peer that can't take it.
+        let entries = history.withContent(history.newestFirst.filter { wanted.contains(DeletedStore.key(of: $0)) && link.mayOffer($0) })
         link.send(Envelope(type: Wire.MessageType.historyBatch, payload: ClipboardEntry.listJSONString(entries)).jsonString())
     }
 

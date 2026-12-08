@@ -58,6 +58,28 @@ public enum Wire {
     /// history_request, delete). A connection speaks the lower of the two sides.
     public static let protocolVersion = 2
 
+    /// Handshake `Caps` names: what a build can do besides its `Protocol`. A
+    /// name nobody knows is ignored, and a peer that sends none (every build
+    /// before these, all of iOS before 2.4.0) can do none of them.
+    public enum Caps {
+        /// Keeps a 100-item history. A version 2 peer without it is an older
+        /// build that keeps 25 (see `LegacyHistory`).
+        public static let history100 = "history-100"
+        /// Takes files over `Wire.legacyMaxFileBytes`. Older builds refuse
+        /// them and, on iOS and Android, ask for them again and again.
+        public static let bigFiles = "big-files"
+        /// What this build sends in every handshake.
+        public static let current = [history100, bigFiles]
+    }
+
+    /// Files bigger than this (1 GiB) are offered only to a peer that names
+    /// `Caps.bigFiles`. Exactly 1 GiB still goes: older builds took it.
+    public static let legacyMaxFileBytes: Int64 = 1 << 30
+
+    /// A history_head to a version 2 peer that keeps 25 items lists at most
+    /// this many keys.
+    public static let legacyHeadKeys = 25
+
     /// The version a connection speaks: the lower of what both sides announced.
     /// A side that announced nothing (or less than 1) is a version 1 build.
     public static func negotiatedProtocol(own: Int?, peer: Int?) -> Int {

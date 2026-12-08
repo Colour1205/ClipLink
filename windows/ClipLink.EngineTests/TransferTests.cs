@@ -487,7 +487,7 @@ public class TransferTests
 
             var refused = incoming.Receive(owner, new FileChunkMessage(hash, 0, true, ""), data);
 
-            Assert.Equal(IncomingFiles.Outcome.Failed, refused.Outcome);
+            Assert.Equal(IncomingFiles.Outcome.NoRoom, refused.Outcome);
             Assert.False(incoming.IsReceiving(hash));
             Assert.False(store.Exists(hash));
             Assert.Empty(Partials(store, hash));
@@ -529,7 +529,7 @@ public class TransferTests
                 result = incoming.Receive(owner, new FileChunkMessage(hash, index, index == pieces.Count - 1, ""), pieces[index]);
             }
 
-            Assert.Equal(IncomingFiles.Outcome.Failed, result.Outcome);
+            Assert.Equal(IncomingFiles.Outcome.NoRoom, result.Outcome);
             Assert.Contains("disk space", result.Reason!);
             Assert.Equal((int)(IncomingFiles.RoomCheckBytes / Chunk), index); // at the first check, not at the end
             Assert.False(incoming.IsReceiving(hash));

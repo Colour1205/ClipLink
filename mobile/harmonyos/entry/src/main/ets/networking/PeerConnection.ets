@@ -23,6 +23,7 @@ import { releaseBuffer } from './FreeOnWorker';
 import { OpenedLine, nonceKey, openLine } from './LineOpener';
 import { PROTOCOL_VERSION, negotiatedProtocol, peerProtocolOf } from './SyncProtocol';
 import { OWN_CAPS, acksFiles, peerCapsOf } from './FileFlow';
+import { PeerTraits, traitsOf } from './PeerCaps';
 
 const base64Helper = new util.Base64Helper();
 const decoder = util.TextDecoder.create('utf-8');
@@ -775,6 +776,12 @@ export class PeerConnection {
   // The protocol this connection speaks: 2 only if both sides sent 2 or more.
   get protocol(): number {
     return negotiatedProtocol(this.peerProtocol);
+  }
+
+  // What the peer can take (see PeerCaps.ets): whether it keeps 25 items, and
+  // whether it accepts files over 1 GiB.
+  get peerTraits(): PeerTraits {
+    return traitsOf(this.peerDeviceId, this.peerProtocol, this.peerCaps);
   }
 
   // An untrusted peer's handshake completes once its signature verifies, so

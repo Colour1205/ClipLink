@@ -142,6 +142,15 @@ final class KeychainSecretStore: SecretStore {
         return nil
     }
 
+    /// Unlike `data(for:)`, tells "not stored" apart from "can't read it now".
+    func presence(for key: String) -> SecretPresence {
+        switch Keychain.read("secret." + key) {
+        case .found: return .present
+        case .notFound: return .absent
+        case .unavailable: return .unknown
+        }
+    }
+
     func set(_ data: Data?, for key: String) {
         if let data {
             Keychain.write(data, account: "secret." + key)

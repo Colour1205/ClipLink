@@ -118,6 +118,8 @@ public sealed partial class ClipLinkEngine : IDisposable
     private readonly SendWindows sendWindows = new();
     private HistoryAccess historyAccess = null!;
     private TrustStore trustStore = null!;
+    // Each legacy-25 peer's floor (see PeerSync).
+    private HistoryFloors historyFloors = null!;
     private BlockStore blockStore = null!;
     private PassphraseKeyStore passphraseKeyStore = null!;
     private DeviceNameStore deviceName = null!;
@@ -229,6 +231,7 @@ public sealed partial class ClipLinkEngine : IDisposable
             incomingFiles.ChunkDone += OnChunkDone;
             historyAccess = new HistoryAccess(label, fileStore, new DeletedEntries(label));
             trustStore = new TrustStore(label);
+            historyFloors = HistoryFloors.ForLabel(label);
             blockStore = new BlockStore(label);
             passphraseKeyStore = new PassphraseKeyStore(label);
             deviceName = new DeviceNameStore(label);
@@ -718,7 +721,9 @@ public sealed partial class ClipLinkEngine : IDisposable
         var signedEntry = SigningService.Sign(entry, identity);
         // Made once, as UTF-8, for every peer (see Wire.Envelope).
         var envelope = Wire.Envelope("entry", signedEntry);
-        foreach (var conn in connectionsByDeviceId.Values)
+        // (A file over 1 GiB is not offered to a peer that refuses one.)
+        bool big = PeerSync.IsBig(signedEntry);
+        foreach (var conn in connectionsByDeviceId.Values.Where(conn => !big || conn.BigFiles))
         {
             string peerShort = DeviceLabel.ShortId(conn.PeerDeviceId);
             _ = conn.Send(envelope).ContinueWith(t =>

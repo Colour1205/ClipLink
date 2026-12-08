@@ -26,6 +26,15 @@ class AutoConnectTest {
     }
 
     @Test
+    fun aStoredKeyTheKeystoreWontOpenStillCountsOnTheFirstRun() {
+        assertTrue(AutoConnect.resolve(stored = null, hasPassphrase = false, hasStoredKey = true))
+        assertFalse(AutoConnect.resolve(stored = null, hasPassphrase = false, hasStoredKey = false))
+        assertFalse(AutoConnect.resolve(stored = false, hasPassphrase = false, hasStoredKey = true))
+        // On, but the proof stays off until the key can be read.
+        assertFalse(AutoConnect.usesPassphrase(autoConnect = true, hasPassphrase = false))
+    }
+
+    @Test
     fun thePasscodeIsUsedOnlyWhenOnAndStored() {
         assertTrue(AutoConnect.usesPassphrase(autoConnect = true, hasPassphrase = true))
         assertFalse(AutoConnect.usesPassphrase(autoConnect = false, hasPassphrase = true))

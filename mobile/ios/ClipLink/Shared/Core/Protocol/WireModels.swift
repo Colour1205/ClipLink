@@ -429,14 +429,20 @@ public struct HandshakeMessage: Equatable {
     /// safe fallback, and one who adds it gets nothing a peer would not
     /// answer anyway - every message is still encrypted and checked.
     public var protocolVersion: Int?
+    /// What else the sender can do (`Caps`, see `Wire.Caps`). Nil when it sent
+    /// none, or something that is not a list; a name that is not a string is
+    /// skipped. Not signed: a man in the middle who strips a name only turns
+    /// that feature off, back to how older builds work.
+    public var caps: [String]?
 
-    public init(ephemeralPublicKey: String, identityPublicKey: String, signature: String, passphraseProof: String?, deviceName: String? = nil, protocolVersion: Int? = nil) {
+    public init(ephemeralPublicKey: String, identityPublicKey: String, signature: String, passphraseProof: String?, deviceName: String? = nil, protocolVersion: Int? = nil, caps: [String]? = nil) {
         self.ephemeralPublicKey = ephemeralPublicKey
         self.identityPublicKey = identityPublicKey
         self.signature = signature
         self.passphraseProof = passphraseProof
         self.deviceName = deviceName
         self.protocolVersion = protocolVersion
+        self.caps = caps
     }
 
     public func jsonString() -> String {
@@ -448,6 +454,8 @@ public struct HandshakeMessage: Equatable {
         if let passphraseProof { obj["PassphraseProof"] = passphraseProof }
         if let name = DeviceName.clean(deviceName) { obj["DeviceName"] = name }
         if let protocolVersion { obj["Protocol"] = NSNumber(value: protocolVersion) }
+        // Left out with none, so the line is an older build's exactly.
+        if let caps, !caps.isEmpty { obj["Caps"] = caps }
         return WireJSON.string(obj)
     }
 
@@ -465,7 +473,9 @@ public struct HandshakeMessage: Equatable {
             passphraseProof: proof,
             deviceName: DeviceName.sanitize(WireJSON.str(obj, "DeviceName")),
             // A number, else nothing: absent, null and text all mean version 1.
-            protocolVersion: WireJSON.int64(obj, "Protocol").map { Int(clamping: $0) }
+            protocolVersion: WireJSON.int64(obj, "Protocol").map { Int(clamping: $0) },
+            // A list, else nothing: never a reason to fail the handshake.
+            caps: (obj["Caps"] as? [Any])?.compactMap { $0 as? String }
         )
     }
 }

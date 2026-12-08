@@ -206,7 +206,8 @@ extension SyncEngine {
             deviceName: ownDeviceName,
             blocked: Set(blocks.all.map(\.publicKey)),
             acceptRequests: acceptsRequests,
-            protocolVersion: Wire.protocolVersion
+            protocolVersion: Wire.protocolVersion,
+            caps: Wire.Caps.current
         )
     }
 

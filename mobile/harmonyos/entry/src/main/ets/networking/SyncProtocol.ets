@@ -96,8 +96,10 @@ interface HeadV2Wire {
 // (most recently deleted first). There is no Newest: the peer may have that
 // item already, and a big one would be sent for nothing. Always sent, even for
 // a history of 0 or 1: the key list and the tombstones matter on their own.
-export function buildHeadV2Payload(history: ClipboardEntry[], keyOf: (entry: ClipboardEntry) => string, deleted: string[]): string {
-  const sorted: ClipboardEntry[] = newestFirst(history).slice(0, MAX_HEAD_KEYS_V2);
+// maxKeys: fewer keys for a peer that keeps fewer items (see PeerCaps.ets).
+export function buildHeadV2Payload(history: ClipboardEntry[], keyOf: (entry: ClipboardEntry) => string, deleted: string[],
+  maxKeys: number = MAX_HEAD_KEYS_V2): string {
+  const sorted: ClipboardEntry[] = newestFirst(history).slice(0, Math.min(maxKeys, MAX_HEAD_KEYS_V2));
   const head: HeadV2Wire = {
     Keys: sorted.map((entry: ClipboardEntry) => keyOf(entry)),
     Times: sorted.map((entry: ClipboardEntry) => unixMillis(canonicalTimestamp(entry.Timestamp))),

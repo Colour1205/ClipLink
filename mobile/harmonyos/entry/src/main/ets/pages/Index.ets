@@ -1144,6 +1144,8 @@ struct Index {
     this.pairingSlot = makePairingSwitchSlot(this.getUIContext(), this.pairingSwitch);
     try {
       const ctx = getContext(this) as common.UIAbilityContext;
+      // First, before this run stores anything: it tells an upgrade from a fresh install.
+      this.deviceSettings.settleNotifyReceivedSync(ctx);
       this.accentTheme = this.deviceSettings.getAccentThemeSync(ctx);
       this.bottomGlowOn = this.deviceSettings.getBottomGlowSync(ctx);
       this.cardTransparency = this.deviceSettings.getCardTransparencySync(ctx);

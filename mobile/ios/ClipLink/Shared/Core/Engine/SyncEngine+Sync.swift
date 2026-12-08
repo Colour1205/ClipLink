@@ -97,7 +97,7 @@ extension SyncEngine {
                 log("received invalid message from peer (bad delete JSON)")
                 return
             }
-            handleDelete(message)
+            handleDelete(message, from: link)
 
         case Wire.MessageType.fileChunk:
             guard !config.sendOnly else { return }
@@ -121,6 +121,7 @@ extension SyncEngine {
             let id = link.peerDeviceId
             guard trust.isTrusted(id) else { return }
             trust.untrust(id)
+            floors.drop(id)
             links.removeValue(forKey: id)?.close()
             link.close()
             backoff[id] = nil
@@ -390,14 +391,16 @@ extension SyncEngine {
     /// still the first bytes HarmonyOS waits for - and the app sends
     /// everything on its next connection.
     /// At most the newest `Wire.v1HistoryLimit`: the old receiver keeps no more.
-    func historyBatchEntries() -> [ClipboardEntry] {
+    /// For `link`, none it can't take (a file over 1 GiB, see `BigFiles`).
+    func historyBatchEntries(for link: PeerLink? = nil) -> [ClipboardEntry] {
         var entries = history.newestFirst
         if config.sendOnly { entries = entries.filter { storedHere.contains(HistoryStore.identity(of: $0)) } }
+        if let link { entries = entries.filter(link.mayOffer) }
         return history.withContent(Array(entries.prefix(Wire.v1HistoryLimit)))
     }
 
     func sendHistoryBatch(to link: PeerLink) {
-        let newestFirst = historyBatchEntries()
+        let newestFirst = historyBatchEntries(for: link)
         // With 2 or more entries, the newest one and every key go first in a
         // small line, so the peer can show the stack while the big batch is
         // still on its way. The batch itself is the same as ever, and a peer
@@ -773,6 +776,8 @@ extension SyncEngine {
         // still waiting its turn counts: it will go.
         let inFlightKey = "\(ObjectIdentifier(link).hashValue)|\(key)"
         guard !streaming.contains(inFlightKey) else { return }
+        // Pushed or asked for, a file over 1 GiB never goes to an older build.
+        guard mayStream(hash: wireHash, to: link) else { return }
         streaming.insert(inFlightKey)
         let stream = OutgoingStream(wireHash: wireHash, link: link, inFlightKey: inFlightKey)
         let id = ObjectIdentifier(link)
@@ -897,7 +902,7 @@ extension SyncEngine {
         // Unsigned, like the rest of the hint: added after the signature.
         entry.batch = batch
         let json = Envelope(type: Wire.MessageType.entry, payload: entry.jsonString()).jsonString()
-        for link in links.values { link.send(json) }
+        for link in links.values where link.mayOffer(entry) { link.send(json) }
         // Recorded even with nobody connected: a history_batch or head carries it
         // to peers the next time they connect. Our own copy is a block of one, on
         // top of the Synced list.

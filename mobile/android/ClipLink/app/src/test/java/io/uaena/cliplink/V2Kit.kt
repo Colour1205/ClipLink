@@ -13,7 +13,9 @@ import io.uaena.cliplink.net.Protocol
 import io.uaena.cliplink.net.SyncHead
 import io.uaena.cliplink.net.SyncManager
 import io.uaena.cliplink.store.FileStore
+import io.uaena.cliplink.store.HistoryFloors
 import io.uaena.cliplink.store.HistoryStore
+import io.uaena.cliplink.store.MemoryHistoryFloors
 import io.uaena.cliplink.store.TrustCheck
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -108,11 +110,14 @@ internal class Tombstones {
     fun all(): List<String> = keys.toList()
 }
 
+/** The caps of a current peer, without file-ack pacing (a test names that when it wants it). */
+internal val CURRENT_CAPS = setOf(Protocol.CAP_HISTORY_100, Protocol.CAP_BIG_FILES)
+
 /** A connection that records what it is sent and lets the test play the read loop. */
 internal class V2Link(
     override val peerDeviceId: String,
     override val peerProtocol: Int = 2,
-    override val peerCaps: Set<String> = emptySet(),
+    override val peerCaps: Set<String> = CURRENT_CAPS,
 ) : PeerLink {
     val sent = CopyOnWriteArrayList<String>()
 
@@ -159,7 +164,11 @@ internal class V2Link(
 }
 
 /** One end of a pair of connections that hand each other what they send. */
-internal class WireLink(override val peerDeviceId: String, override val peerProtocol: Int = 2) : PeerLink {
+internal class WireLink(
+    override val peerDeviceId: String,
+    override val peerProtocol: Int = 2,
+    override val peerCaps: Set<String> = CURRENT_CAPS,
+) : PeerLink {
     val sent = CopyOnWriteArrayList<String>()
     var other: WireLink? = null
 
@@ -208,6 +217,7 @@ internal class V2Peer(
     maxStoredChars: Long = Limits.MAX_STORED_CHARS,
     /** The clipboard's generation, as ClipboardBridge counts it - see SyncManager's pending files. */
     generation: () -> Long = { 0L },
+    val floors: HistoryFloors = MemoryHistoryFloors(),
 ) {
     val tomb = Tombstones()
     val trusted: MutableSet<String> = ConcurrentHashMap.newKeySet()
@@ -230,6 +240,7 @@ internal class V2Peer(
 
     val sync: SyncManager = SyncManager(
         scope, history, TrustCheck { it in trusted }, files, { it }, Limits.MAX_ENTRY_CONTENT_CHARS, clock, generation,
+        floors = floors,
     ).also { sync ->
         sync.onLog = { log.add(it) }
         sync.onEntryApplied = { applied.add(it) }

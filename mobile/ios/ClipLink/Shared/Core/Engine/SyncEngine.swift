@@ -7,6 +7,21 @@ import Network
 public protocol SecretStore: AnyObject {
     func data(for key: String) -> Data?
     func set(_ data: Data?, for key: String)
+    /// Whether a secret is stored, even one that can't be read right now.
+    func presence(for key: String) -> SecretPresence
+}
+
+/// What a store can tell about a secret: `unknown` when it can't say right
+/// now (the Keychain before the first unlock, or any other failure).
+public enum SecretPresence {
+    case present, absent, unknown
+}
+
+public extension SecretStore {
+    /// A store that can always read what it holds.
+    func presence(for key: String) -> SecretPresence {
+        data(for: key) == nil ? .absent : .present
+    }
 }
 
 public final class MemorySecretStore: SecretStore {
@@ -106,6 +121,9 @@ public final class SyncEngine {
     let history: HistoryStore
     /// Items deleted or cleared here: never taken back from a peer.
     let deleted: DeletedStore
+    /// Per older peer that keeps 25 items, the floor of the heads it is sent
+    /// (see LegacyHistory).
+    let floors: HistoryFloorStore
     let settingsFile: JSONFile
 
     // Networking
@@ -155,6 +173,9 @@ public final class SyncEngine {
     var cachedProof: String?
     /// The user's Auto connect setting (engine_settings.json "auto_connect").
     var autoConnect = false
+    /// Whether `autoConnect` may be saved: false while the first-run answer
+    /// is unknown (see settleAutoConnect).
+    var autoConnectSettled = true
     var tailscaleIP = ""
     var nicknames: [String: String] = [:]
     /// The user's "Device name" setting; "" means use `systemDeviceName`.
@@ -264,6 +285,7 @@ public final class SyncEngine {
         files = FileStore(directory: config.storageDirectory)
         history = HistoryStore(directory: config.storageDirectory, fileStore: files)
         deleted = DeletedStore(directory: config.storageDirectory)
+        floors = HistoryFloorStore(directory: config.storageDirectory)
         settingsFile = JSONFile(url: config.storageDirectory.appendingPathComponent("engine_settings.json"))
         let settings = settingsFile.read() as? [String: Any] ?? [:]
         tailscaleIP = settings["tailscale_ip"] as? String ?? ""
@@ -272,10 +294,16 @@ public final class SyncEngine {
         systemDeviceName = settings["system_device_name"] as? String ?? ""
         passphraseKey = secrets.data(for: Self.passphraseSecretKey)
         cachedProof = passphraseKey.map { PassphraseAuth.proof(key: $0, deviceId: ownId) }
-        autoConnect = Self.initialAutoConnect(in: settings, hasPassphrase: passphraseKey != nil)
         // The first run of a build with Auto connect writes down what it chose,
-        // so a passcode set or cleared later does not change the answer.
-        if !config.sendOnly && settings[Self.autoConnectSetting] == nil { saveSettings() }
+        // so a passcode set or cleared later does not change the answer - but
+        // only a definite answer: one that rests on a passcode the Keychain
+        // could not read right now would turn it off for good.
+        if let saved = settings[Self.autoConnectSetting] as? Bool {
+            autoConnect = saved
+        } else {
+            settleAutoConnect()
+            if !config.sendOnly && autoConnectSettled { saveSettings() }
+        }
         // Human-named copies of files that left the history before builds that
         // drop them with their blob (HistoryStore.releaseBlobIfUnreferenced).
         // The app's node only: the Share extension leaves the store to it.
@@ -361,7 +389,7 @@ public final class SyncEngine {
             guard let full = history.withContent(entry) else { continue }
             batchGroups.registerLive(HistoryStore.identity(of: entry))
             let json = Envelope(type: Wire.MessageType.entry, payload: full.jsonString()).jsonString()
-            for link in links.values { link.send(json) }
+            for link in links.values where link.mayOffer(entry) { link.send(json) }
             if entry.type == Wire.EntryType.file, let payload = FilePayload.parse(entry.content), files.exists(payload.fileHash) {
                 for link in links.values { streamFile(hash: payload.fileHash, to: link) }
             }
@@ -522,6 +550,7 @@ public final class SyncEngine {
         blocks.reload()
         history.reload()
         deleted.reload()
+        floors.reload()
         let settings = settingsFile.read() as? [String: Any] ?? [:]
         tailscaleIP = settings["tailscale_ip"] as? String ?? tailscaleIP
         nicknames = settings["nicknames"] as? [String: String] ?? nicknames
@@ -529,7 +558,14 @@ public final class SyncEngine {
         systemDeviceName = settings["system_device_name"] as? String ?? systemDeviceName
         passphraseKey = secrets.data(for: Self.passphraseSecretKey)
         cachedProof = passphraseKey.map { PassphraseAuth.proof(key: $0, deviceId: ownId) }
-        autoConnect = settings[Self.autoConnectSetting] as? Bool ?? autoConnect
+        if let saved = settings[Self.autoConnectSetting] as? Bool {
+            autoConnect = saved
+            autoConnectSettled = true
+        } else if !autoConnectSettled {
+            // The passcode may be readable now: the first-run answer, at last.
+            settleAutoConnect()
+            if !config.sendOnly && autoConnectSettled { saveSettings() }
+        }
         schedulePublish()
     }
 
@@ -694,6 +730,7 @@ public final class SyncEngine {
             guard !isOwnIdentity(deviceId) else { return }
             blocks.block(deviceId, name: peerName(for: deviceId))
             trust.untrust(deviceId)
+            floors.drop(deviceId)
             if let link = links.removeValue(forKey: deviceId) { link.close() }
             for request in pendingRequests where request.link.peerDeviceId == deviceId { request.link.close() }
             pendingRequests.removeAll { $0.link.peerDeviceId == deviceId }
@@ -756,6 +793,7 @@ public final class SyncEngine {
     public func untrustDevice(_ deviceId: String) {
         queue.async { [self] in
             trust.untrust(deviceId)
+            floors.drop(deviceId)
             // Still trusted at the other end, it redials, and each connection used to
             // be a new request here: quiet for a while (see RequestQuiet).
             // A device that is not connected cannot be told now, and a link held for a
@@ -840,6 +878,7 @@ public final class SyncEngine {
                 // A first passcode is set to be used: Auto connect comes on.
                 if passphraseKey == nil && !autoConnect {
                     autoConnect = true
+                    autoConnectSettled = true
                     saveSettings()
                 }
                 passphraseKey = key
@@ -863,6 +902,7 @@ public final class SyncEngine {
             cachedProof = nil
             secrets.set(nil, for: Self.passphraseSecretKey)
             // Nothing to connect with: the next passcode turns it on again.
+            autoConnectSettled = true
             if autoConnect {
                 autoConnect = false
                 saveSettings()
@@ -884,13 +924,15 @@ public final class SyncEngine {
     }
 
     func saveSettings() {
-        settingsFile.write([
+        var settings: [String: Any] = [
             "tailscale_ip": tailscaleIP,
             "nicknames": nicknames,
             "device_name": deviceNameOverride,
             "system_device_name": systemDeviceName,
-            Self.autoConnectSetting: autoConnect,
-        ])
+        ]
+        // Left out until it rests on a definite answer (see settleAutoConnect).
+        if autoConnectSettled { settings[Self.autoConnectSetting] = autoConnect }
+        settingsFile.write(settings)
     }
 
     // MARK: - History API

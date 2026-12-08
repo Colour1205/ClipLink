@@ -40,7 +40,12 @@ daemon process, so the iOS interop harness and old notes still line up.
   rest - each answered with one `history_batch`, in order. A delete on one device
   is sent to the others as a `delete` message (`ClipLinkEngine.BroadcastDelete`).
   An older peer keeps getting the head and the whole batch, and never a request
-  or a delete. What just arrived is listed on top, whatever its time, with the
+  or a delete. A version 2 peer whose handshake `Caps` lack `history-100` keeps
+  25 items: its heads list at most 25 keys, none at or before its floor (the
+  newest time among the entries it deleted here, kept per peer by
+  `Storage/HistoryFloors.cs`). A peer whose `Caps` lack `big-files` is never
+  offered a file over 1 GiB (no live entry, head, answer or stream). Both rules
+  are `Storage/PeerSync.cs`, wired in `ClipLinkEngine.Compat.cs`. What just arrived is listed on top, whatever its time, with the
   convenience item first and kept by the trim (`BatchGroups.Order`) - but only
   a sync whose newest item is newer than everything this PC already has puts
   anything on the clipboard or on top; an older one is stored quietly, by time.

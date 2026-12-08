@@ -152,13 +152,14 @@ public class HistoryAccess
     }
 
     // The head this device sends a version 2 peer on connect: the keys and times
-    // of its history, and its latest tombstones. Taken under the lock a delete
-    // holds, so a key is never in both lists.
-    public HistoryHead.SyncHead SyncHead()
+    // of its history that peer may be offered (see PeerSync), and its latest
+    // tombstones. Taken under the lock a delete holds, so a key is never in
+    // both lists.
+    public HistoryHead.SyncHead SyncHead(PeerSync peer)
     {
         lock (gate)
         {
-            return HistoryHead.ForSync(inMemoryHistory, deletedEntries.Recent(HistoryHead.MaxDeleted));
+            return peer.Head(inMemoryHistory, deletedEntries.Recent(HistoryHead.MaxDeleted));
         }
     }
     /*

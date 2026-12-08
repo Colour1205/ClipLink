@@ -67,7 +67,7 @@ class FileAckTest {
         scope.cancel()
     }
 
-    private fun pacedLink() = V2Link("PEER", peerCaps = setOf(Protocol.CAP_FILE_ACK)).also(sync::registerConnection)
+    private fun pacedLink() = V2Link("PEER", peerCaps = CURRENT_CAPS + Protocol.CAP_FILE_ACK).also(sync::registerConnection)
 
     private fun V2Link.chunks(): List<FileChunkMessage> =
         sentOfType(Protocol.TYPE_FILE_CHUNK).map { FileChunkMessage.parse(Wire.payload(it))!! }
@@ -91,8 +91,11 @@ class FileAckTest {
     @Test
     fun `the handshake names file-ack, and a peer's caps are read as a set of text names`() {
         val mine = HandshakeMessage("e", "i", "s", null, caps = Protocol.CAPS.toSet())
-        assertEquals(listOf("file-ack"), JSONObject(mine.toJson()).getJSONArray("Caps").let { a -> (0 until a.length()).map(a::getString) })
-        assertEquals(setOf("file-ack"), HandshakeMessage.parse(mine.toJson())!!.caps)
+        assertEquals(
+            listOf("file-ack", "history-100", "big-files"),
+            JSONObject(mine.toJson()).getJSONArray("Caps").let { a -> (0 until a.length()).map(a::getString) },
+        )
+        assertEquals(setOf("file-ack", "history-100", "big-files"), HandshakeMessage.parse(mine.toJson())!!.caps)
 
         val theirs = """{"EphemeralPublicKey":"e","IdentityPublicKey":"i","Signature":"s","Caps":["file-ack",7,null,"later"]}"""
         assertEquals(setOf("file-ack", "later"), HandshakeMessage.parse(theirs)!!.caps)

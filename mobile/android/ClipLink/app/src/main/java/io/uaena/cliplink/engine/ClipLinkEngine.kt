@@ -36,6 +36,7 @@ import io.uaena.cliplink.store.DeviceSettings
 import io.uaena.cliplink.store.FileStore
 import io.uaena.cliplink.store.HistoryStore
 import io.uaena.cliplink.store.PassphraseKeyStore
+import io.uaena.cliplink.store.PrefsHistoryFloors
 import io.uaena.cliplink.store.TrustStore
 import io.uaena.cliplink.store.sameDeviceId
 import kotlinx.coroutines.CancellationException
@@ -127,7 +128,15 @@ class ClipLinkEngine(context: Context) {
 
     private val identity = DeviceIdentity()
     private val discovery = Discovery()
-    private val syncManager = SyncManager(scope, historyStore, trustStore, fileStore, clipboardGeneration = { clipboard.generation })
+    private val historyFloors = PrefsHistoryFloors(appContext)
+    private val syncManager = SyncManager(
+        scope,
+        historyStore,
+        trustStore,
+        fileStore,
+        clipboardGeneration = { clipboard.generation },
+        floors = historyFloors,
+    )
 
     /** Each history entry's content print, worked out once - see [ContentKeys]. */
     private val contentKeys = ContentKeys()
@@ -332,7 +341,7 @@ class ClipLinkEngine(context: Context) {
         syncManager.onLog = { message -> log(message) }
         syncManager.onUnpaired = { id ->
             // The peer removed this device (or ignored its request): drop it here too.
-            trustStore.untrust(id)
+            forgetTrust(id)
             connectionAddresses.remove(id)
             refreshDevices()
             log("${shortIdOf(id)} removed this device - it is no longer trusted here either")
@@ -1309,9 +1318,10 @@ class ClipLinkEngine(context: Context) {
         synchronized(passphraseStateLock) {
             val has = passphraseKeyStore.hasPassphrase()
             _hasPassphrase.value = has
-            // First run of a build with the switch: on if a passcode is stored.
+            // First run of a build with the switch: on if a passcode is stored, even one the Keystore
+            // won't unwrap on this run - usesPassphrase still keeps the proof off until it does.
             val stored = deviceSettings.autoConnect
-            val on = AutoConnect.resolve(stored, has)
+            val on = AutoConnect.resolve(stored, has, passphraseKeyStore.hasStoredKey())
             if (stored == null) deviceSettings.autoConnect = on
             _autoConnect.value = on
             val id = _ownDeviceId.value
@@ -1384,8 +1394,14 @@ class ClipLinkEngine(context: Context) {
         scope.launch { beacon?.let { connectToAddress(it.senderIp, it.tcpPort) } }
     }
 
-    fun untrustDevice(deviceId: String) {
+    /** No longer paired: its trust goes, and what it deleted while it kept 25 items with it. */
+    private fun forgetTrust(deviceId: String) {
         trustStore.untrust(deviceId)
+        historyFloors.drop(deviceId)
+    }
+
+    fun untrustDevice(deviceId: String) {
+        forgetTrust(deviceId)
         // Still trusted at the other end, it redials, and each connection used to be
         // a new request here: quiet for a while (see RequestQuiet).
         // And its link with it: a removed device must not keep receiving what
@@ -1421,7 +1437,7 @@ class ClipLinkEngine(context: Context) {
         // Blocked first: the next handshake from it is refused from here on,
         // whatever the rest of this takes to finish.
         blockStore.block(deviceId, name)
-        trustStore.untrust(deviceId)
+        forgetTrust(deviceId)
         syncManager.close(deviceId, "blocked")
         connectionAddresses.remove(deviceId)
         rejectPairing(expecting = deviceId)

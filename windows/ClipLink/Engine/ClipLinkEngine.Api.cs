@@ -197,6 +197,7 @@ public sealed partial class ClipLinkEngine
     {
         RequireStores();
         trustStore.Untrust(deviceId);
+        historyFloors.Drop(deviceId);
         // Still trusted at the other end, it redials, and each connection used
         // to be a new request here: quiet for a while (see RequestQuiet).
         if (connectionsByDeviceId.TryRemove(deviceId, out var conn))
@@ -231,6 +232,7 @@ public sealed partial class ClipLinkEngine
         // whatever the rest of this takes to finish.
         blockStore.Block(deviceId, name);
         trustStore.Untrust(deviceId);
+        historyFloors.Drop(deviceId);
         if (connectionsByDeviceId.TryRemove(deviceId, out var conn))
         {
             conn.Close();

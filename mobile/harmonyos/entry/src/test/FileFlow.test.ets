@@ -97,14 +97,14 @@ function handshakeWith(caps: string): HandshakeMessage {
 
 export default function fileFlowTest() {
   describe('FileFlow', () => {
-    it('theHandshakeListsFileAck', 0, () => {
-      expect(OWN_CAPS.length).assertEqual(1);
+    it('theHandshakeListsFileAckHistory100AndBigFiles', 0, () => {
+      expect(OWN_CAPS.length).assertEqual(3);
       expect(OWN_CAPS[0]).assertEqual('file-ack');
       const handshake: HandshakeMessage = {
         EphemeralPublicKey: 'E', IdentityPublicKey: 'I', Signature: 'S', Protocol: 2, Caps: OWN_CAPS,
       };
       expect(handshakeLine(handshake))
-        .assertEqual('{"EphemeralPublicKey":"E","IdentityPublicKey":"I","Signature":"S","Protocol":2,"Caps":["file-ack"]}');
+        .assertEqual('{"EphemeralPublicKey":"E","IdentityPublicKey":"I","Signature":"S","Protocol":2,"Caps":["file-ack","history-100","big-files"]}');
     });
 
     it('readsAPeersCapabilities', 0, () => {

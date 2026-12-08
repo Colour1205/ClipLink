@@ -28,6 +28,7 @@ import autoConnectTest from './AutoConnect.test';
 import rootTabsTest from './RootTabs.test';
 import beaconRepliesTest from './BeaconReplies.test';
 import entryBatchTest from './EntryBatch.test';
+import peerCapsTest from './PeerCaps.test';
 
 export default function testsuite() {
   localUnitTest();
@@ -60,4 +61,5 @@ export default function testsuite() {
   rootTabsTest();
   beaconRepliesTest();
   entryBatchTest();
+  peerCapsTest();
 }

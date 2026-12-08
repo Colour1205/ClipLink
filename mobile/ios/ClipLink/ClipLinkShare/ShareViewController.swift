@@ -158,8 +158,12 @@ final class ShareModel: ObservableObject {
         }
         // Several items shared at once were copied together: a receiver puts
         // them on its clipboard in one write. Only what the filter lets through
-        // is tagged, or receivers would wait for members that never come.
-        let tags = EntryBatch.tags(prints: captures.map(Self.contentPrint(of:)), skipping: filter.prints, id: EntryBatch.newID())
+        // is tagged, or receivers would wait for members that never come - so
+        // files are hashed first (off the main thread), and one that can't be
+        // read is left out of the count too.
+        let prints = await Task.detached(priority: .userInitiated) { captures.map(ShareModel.contentPrint(of:)) }.value
+        let unreadable = Set(prints.compactMap { $0 }.filter { $0.hasPrefix(Self.unreadablePrefix) })
+        let tags = EntryBatch.tags(prints: prints, skipping: filter.prints.union(unreadable), id: EntryBatch.newID())
         sendNext(captures[...], tags: tags, with: engine, filter: filter)
         poll()
     }
@@ -186,15 +190,22 @@ final class ShareModel: ObservableObject {
         }
     }
 
-    /// A capture's print (see SendFilter) when it is known without reading a
-    /// file; a file's comes from its hash, taken as it is stored.
+    /// A capture's print (see SendFilter); a file's from its hash, read here.
+    /// The engine hashes it again as it stores it: the same hash, the same
+    /// print. A file that can't be read gets a print of its own, starting with
+    /// `unreadablePrefix`: it will not be sent.
     nonisolated private static func contentPrint(of capture: Capture) -> String? {
         switch capture {
         case .text(let text): return ContentPrint.text(text)
         case .image(let png): return ContentPrint.image(png)
-        case .file: return nil
+        case .file(let url, _):
+            guard let hash = try? ContentHash.sha256Hex(fileAt: url) else { return unreadablePrefix + url.path }
+            return ContentPrint.file(hash: hash)
         }
     }
+
+    /// Never the start of a real print (see ContentPrint).
+    nonisolated private static var unreadablePrefix: String { "unreadable:" }
 
     /// The engine signed and stored one item (or gave up on it).
     private func stored(_ result: SendResult) {

@@ -4,7 +4,8 @@
        Windows UI: the updater (ClipLink\Updates) and the engine's beacon codec
        and dial decision (ClipLink\Engine\Networking), and how a history batch is
        applied and shown as a stack (HistoryBatch.cs, BatchGrouping.cs), with the
-       history_head that comes first (HistoryHead.cs, BatchGroups.cs), and the
+       history_head that comes first (HistoryHead.cs, BatchGroups.cs), what an
+       older peer is sent (PeerSync.cs, HistoryFloors.cs), and the
        version 2 sync: handshake, head, requests and where items are placed
        (HandshakeMessage.cs, KeysMessage.cs, SyncRequests.cs, Wire.cs), and how content
        is recognised whoever copied it (ContentPrint.cs, LastWrite.cs), and a
@@ -44,6 +45,8 @@
     <Compile Include="..\ClipLink\Engine\Storage\FileNames.cs" Link="Engine\FileNames.cs" />
     <Compile Include="..\ClipLink\Engine\Storage\HistoryBatch.cs" Link="Engine\HistoryBatch.cs" />
     <Compile Include="..\ClipLink\Engine\Storage\HistoryHead.cs" Link="Engine\HistoryHead.cs" />
+    <Compile Include="..\ClipLink\Engine\Storage\PeerSync.cs" Link="Engine\PeerSync.cs" />
+    <Compile Include="..\ClipLink\Engine\Storage\HistoryFloors.cs" Link="Engine\HistoryFloors.cs" />
     <Compile Include="..\ClipLink\Engine\Storage\BatchGroups.cs" Link="Engine\BatchGroups.cs" />
     <Compile Include="..\ClipLink\Engine\Storage\SyncRequests.cs" Link="Engine\SyncRequests.cs" />
     <Compile Include="..\ClipLink\Engine\Storage\ContentPrint.cs" Link="Engine\ContentPrint.cs" />

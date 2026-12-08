@@ -55,10 +55,11 @@ public static class HistoryHead
     }
 
     // The version 2 head for this history and these tombstones (the most
-    // recently deleted first). Always made, even for an empty history.
-    public static SyncHead ForSync(IReadOnlyList<ClipboardEntry> history, IEnumerable<string> deletedNewestFirst)
+    // recently deleted first), listing at most maxKeys keys (a peer that keeps
+    // 25 is sent 25: see PeerSync). Always made, even for an empty history.
+    public static SyncHead ForSync(IEnumerable<ClipboardEntry> history, IEnumerable<string> deletedNewestFirst, int maxKeys = MaxKeys)
     {
-        var newestFirst = history.OrderByDescending(entry => UnixMs(entry.Timestamp)).Take(MaxKeys).ToList();
+        var newestFirst = history.OrderByDescending(entry => UnixMs(entry.Timestamp)).Take(Math.Min(maxKeys, MaxKeys)).ToList();
         return new SyncHead(
             newestFirst.Select(entry => entry.Key()).ToList(),
             newestFirst.Select(entry => UnixMs(entry.Timestamp)).ToList(),

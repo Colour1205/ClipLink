@@ -44,8 +44,20 @@ object Protocol {
     /** The handshake `Caps` name for file_ack flow control - see docs/protocol.md "Flow control". */
     const val CAP_FILE_ACK = "file-ack"
 
+    /**
+     * The handshake `Caps` name for a 100-item history. A v2 peer without it keeps 25 items: it is sent a
+     * head of at most 25 keys, cut below what it deleted - see [LegacyPeers] and docs/protocol.md.
+     */
+    const val CAP_HISTORY_100 = "history-100"
+
+    /**
+     * The handshake `Caps` name for files over [LegacyPeers.MAX_FILE_BYTES]. A peer without it is never
+     * offered one: older builds refused them, and re-requested them forever.
+     */
+    const val CAP_BIG_FILES = "big-files"
+
     /** What this build names in its handshake's `Caps`. */
-    val CAPS: List<String> = listOf(CAP_FILE_ACK)
+    val CAPS: List<String> = listOf(CAP_FILE_ACK, CAP_HISTORY_100, CAP_BIG_FILES)
 
     /** "I no longer trust you": sent when a device is removed, or its pairing request ignored. */
     const val TYPE_UNPAIR = "unpair"
@@ -199,11 +211,15 @@ data class SyncHead(val keys: List<String>, val times: List<Long>?, val deleted:
     }.toString()
 
     companion object {
-        /** The head for [entries] (any order) and the [deleted] keys, most recent first. */
-        fun forHistory(entries: List<ClipboardEntry>, deleted: List<String>): SyncHead {
+        /** The head for [entries] (any order, the newest [maxKeys] of them) and the [deleted] keys, most recent first. */
+        fun forHistory(
+            entries: List<ClipboardEntry>,
+            deleted: List<String>,
+            maxKeys: Int = Protocol.MAX_HEAD_KEYS,
+        ): SyncHead {
             val newestFirst = entries
                 .sortedByDescending { DotNetTimestamp.canonical(it.timestamp) }
-                .take(Protocol.MAX_HEAD_KEYS)
+                .take(maxKeys)
             return SyncHead(
                 keys = newestFirst.map { it.deletionKey },
                 times = newestFirst.map { DotNetTimestamp.epochMillis(it.timestamp) ?: 0L },

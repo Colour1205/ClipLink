@@ -22,7 +22,7 @@ const PREFERENCES_NAME = 'cliplink_history';
 const HISTORY_KEY = 'entries';
 // The history now, under filesDir: written whole to HISTORY_FILE + '.tmp',
 // then renamed over it, so a crash mid-write leaves the last good copy.
-const HISTORY_FILE = 'cliplink_history.json';
+export const HISTORY_FILE = 'cliplink_history.json';
 const TEMP_SUFFIX = '.tmp';
 export const MAX_HISTORY_ITEMS = 100;
 

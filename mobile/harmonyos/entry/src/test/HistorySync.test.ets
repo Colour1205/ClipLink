@@ -7,6 +7,7 @@ import { MAX_HISTORY_ITEMS } from '../main/ets/storage/HistoryAccess';
 import { MergeResult, buildHeadPayload, mergeBatch } from '../main/ets/storage/HistoryBatch';
 import { ClipboardEntry } from '../main/ets/crypto/Signing';
 import { ApplyResult } from '../main/ets/clipboard/ClipboardApply';
+import { BIG_FILE_BYTES, PeerTraits } from '../main/ets/networking/PeerCaps';
 
 interface Envelope {
   Type: string;
@@ -51,6 +52,21 @@ function peerItem(i: number): ClipboardEntry {
     Content: `text p${i}`, Type: 'text', DeviceId: 'peer', Timestamp: `2026-01-01T10:${mm}:${ss < 10 ? '0' : ''}${ss}.0000000Z`,
     Signature: `p${i}`
   };
+}
+
+// A file entry whose descriptor says it is `size` bytes.
+function sizedFile(signature: string, minute: number, size: number): ClipboardEntry {
+  const entry: ClipboardEntry = fileEntry(signature, minute);
+  entry.Content = JSON.stringify({ FileName: 'f.bin', FileHash: signature, FileSize: size });
+  return entry;
+}
+
+// An older build (2.2.x, 2.3.x): sync v2, 25 items, no files over 1 GiB.
+const OLD_PEER: PeerTraits = { id: 'old', legacy25: true, bigFiles: false };
+
+// The keys of a head a port sent.
+function headKeys(sent: Sent): string[] {
+  return (JSON.parse(sent.payload) as KeysBody).Keys;
 }
 
 // A v2 head of the peer's items p(count-1) .. p0, newest first.
@@ -170,6 +186,8 @@ class Device {
   // Putting an item on the clipboard takes a few ms (a place to close the link in).
   slowClipboard: boolean = false;
   reads: number = 0;
+  // Each legacy-25 peer's floor, as HistoryFloors keeps it.
+  floors: Map<string, number> = new Map<string, number>();
   engine: HistorySync;
 
   constructor() {
@@ -229,6 +247,11 @@ class Device {
       syncApplied: (sync: SyncApplied) => { this.syncs.push(sync); },
       settled: (link: string) => { this.settled.push(link); },
       deleted: (keys: string[]) => { this.deletedEvents.push(keys); },
+      floor: (peer: string) => Promise.resolve(this.floors.get(peer) ?? 0),
+      raiseFloor: (peer: string, millis: number) => {
+        this.floors.set(peer, Math.max(this.floors.get(peer) ?? 0, millis));
+        return Promise.resolve();
+      },
     };
   }
 
@@ -1334,6 +1357,105 @@ export default function historySyncTest() {
       await flush();
       expect(pair.atA.ofType('delete').length).assertEqual(0);
       expect(b.keys()).assertEqual('a1,a2,a3,b4');
+      done();
+    });
+
+    // ---- older peers: 25 items, no big files (PeerCaps.ets) ----
+
+    it('aLegacy25PeerGetsAHeadOfTheNewest25', 0, async (done: Function) => {
+      const d: Device = new Device();
+      for (let i = 0; i < MAX_HISTORY_ITEMS; i++) d.entries.push(local(i));
+      const port: Port = d.port('l', 2);
+      port.link.peer = OLD_PEER;
+      await d.engine.announce(port.link);
+      const keys: string[] = headKeys(port.sent[0]);
+      expect(keys.length).assertEqual(25);
+      expect(keys[0]).assertEqual(`l${MAX_HISTORY_ITEMS - 1}`);
+      expect(keys[24]).assertEqual(`l${MAX_HISTORY_ITEMS - 25}`);
+      const times: number[] = (JSON.parse(port.sent[0].payload) as Record<string, number[]>)['Times'];
+      expect(times.length).assertEqual(25);
+      expect(times[0]).assertEqual(unixMillis(local(MAX_HISTORY_ITEMS - 1).Timestamp));
+      done();
+    });
+
+    it('aNewPeerStillGetsAllHundredKeys', 0, async (done: Function) => {
+      const d: Device = new Device();
+      for (let i = 0; i < MAX_HISTORY_ITEMS; i++) d.entries.push(local(i));
+      const port: Port = d.port('l', 2);
+      await d.engine.announce(port.link);
+      expect(headKeys(port.sent[0]).length).assertEqual(MAX_HISTORY_ITEMS);
+      done();
+    });
+
+    it('aClearAllOnALegacy25PeerIsNotUndoneByOlderItems', 0, async (done: Function) => {
+      const d: Device = new Device();
+      for (let i = 0; i < MAX_HISTORY_ITEMS; i++) d.entries.push(local(i));
+      const port: Port = d.port('l', 2);
+      port.link.peer = OLD_PEER;
+      // The older build clears its 25 items: its delete names only those.
+      const cleared: string[] = [];
+      for (let i = MAX_HISTORY_ITEMS - 25; i < MAX_HISTORY_ITEMS; i++) cleared.push(`l${i}`);
+      await d.engine.onDelete(port.link, buildKeysPayload(cleared));
+      expect(d.entries.length).assertEqual(MAX_HISTORY_ITEMS - 25);
+      expect(d.floors.get('old')).assertEqual(unixMillis(local(MAX_HISTORY_ITEMS - 1).Timestamp));
+      // Its next connection lists none of the older items this device kept.
+      await d.engine.announce(port.link);
+      expect(headKeys(port.sent[0]).length).assertEqual(0);
+      // A newer item still gets through.
+      d.entries.push(e('new', 59));
+      await d.engine.announce(port.link);
+      expect(headKeys(port.sent[1]).join(',')).assertEqual('new');
+      done();
+    });
+
+    it('aLegacy25PeersHeadTombstonesRaiseItsFloorButNeverLowerIt', 0, async (done: Function) => {
+      const d: Device = new Device();
+      d.entries = [e('a', 1), e('b', 2), e('c', 3)];
+      const port: Port = d.port('l', 2);
+      port.link.peer = OLD_PEER;
+      await d.engine.onHead(port.link, headJson([], [], ['c']));
+      expect(d.floors.get('old')).assertEqual(t(3));
+      await d.engine.onHead(port.link, headJson([], [], ['a']));
+      expect(d.floors.get('old')).assertEqual(t(3));
+      // A key this device never had sets nothing.
+      const other: Device = new Device();
+      const otherPort: Port = other.port('m', 2);
+      otherPort.link.peer = OLD_PEER;
+      await other.engine.onDelete(otherPort.link, buildKeysPayload(['zz']));
+      expect(other.floors.has('old')).assertFalse();
+      done();
+    });
+
+    it('aNewPeersDeleteSetsNoFloor', 0, async (done: Function) => {
+      const d: Device = new Device();
+      d.entries = [e('a', 1), e('b', 2)];
+      const port: Port = d.port('l', 2);
+      await d.engine.onDelete(port.link, buildKeysPayload(['b']));
+      expect(d.keys()).assertEqual('a');
+      expect(d.floors.size).assertEqual(0);
+      done();
+    });
+
+    it('aFileOver1GiBIsNeverOfferedToAPeerWithoutBigFiles', 0, async (done: Function) => {
+      const d: Device = new Device();
+      d.entries = [e('a', 1), sizedFile('big', 2, BIG_FILE_BYTES + 1), sizedFile('edge', 3, BIG_FILE_BYTES)];
+      const old: Port = d.port('o', 2);
+      old.link.peer = OLD_PEER;
+      await d.engine.announce(old.link);
+      expect(headKeys(old.sent[0]).join(',')).assertEqual('edge,a');
+      // Asked for by key anyway: left out of the answer.
+      d.engine.onRequest(old.link, buildKeysPayload(['big', 'a']));
+      await flush();
+      expect(sigs(old.ofType('history_batch')[0].entries())).assertEqual('a');
+      // A v1 peer (no caps at all) is not sent it in its batch either.
+      const v1: Port = d.port('v', 1);
+      v1.link.peer = { id: 'v1', legacy25: false, bigFiles: false };
+      await d.engine.announce(v1.link);
+      expect(sigs(v1.ofType('history_batch')[0].entries()).indexOf('big')).assertEqual(-1);
+      // A new build gets it.
+      const fresh: Port = d.port('n', 2);
+      await d.engine.announce(fresh.link);
+      expect(headKeys(fresh.sent[0]).join(',')).assertEqual('edge,big,a');
       done();
     });
   });

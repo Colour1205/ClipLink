@@ -9,8 +9,10 @@ import io.uaena.cliplink.core.untrusted
 import io.uaena.cliplink.engine.GROUP_MIN_ITEMS
 import io.uaena.cliplink.engine.shortIdOf
 import io.uaena.cliplink.store.FileStore
+import io.uaena.cliplink.store.HistoryFloors
 import io.uaena.cliplink.store.HistoryStore
 import io.uaena.cliplink.store.HistoryStore.Arrival
+import io.uaena.cliplink.store.MemoryHistoryFloors
 import io.uaena.cliplink.store.newestOf
 import io.uaena.cliplink.store.TrustCheck
 import kotlinx.coroutines.CancellationException
@@ -74,6 +76,8 @@ class SyncManager(
     private val codec: Base64Codec = B64,
     /** The bytes free where incoming files are written - see [IncomingFiles]. */
     freeBytes: () -> Long = fileStore::freeBytes,
+    /** What each 25-item peer deleted here, as the time its heads are cut below - see [LegacyPeers]. */
+    private val floors: HistoryFloors = MemoryHistoryFloors(),
 ) {
 
     private val connections = ConcurrentHashMap<String, PeerLink>()
@@ -391,6 +395,8 @@ class SyncManager(
         // A message that never reaches its handler - the inbox was cancelled
         // with it inside - still gives its large-message permit back.
         val inbox = Channel<Inbound>(Limits.INBOX_CAPACITY) { it.release() }
+        // It keeps 100 items now: what it deleted while it kept 25 no longer cuts its heads.
+        if (conn.history100) floors.drop(conn.peerDeviceId)
         // Before anything can be read: the peer's head may be the first line.
         val sync = if (conn.isV2) SyncState(conn).also { syncStates[conn] = it } else null
         if (sync != null) scope.launch { writeOutbox(sync) }
@@ -575,7 +581,7 @@ class SyncManager(
 
     private suspend fun sendHistoryBatch(conn: PeerLink) {
         if (!trust.isTrusted(conn.peerDeviceId)) return
-        val selection = selectForRelay(newestForV1(history.all()))
+        val selection = selectForRelay(newestForV1(LegacyPeers.offerableTo(history.all(), conn)))
         if (selection.skipped > 0) {
             onLog?.invoke("${selection.skipped} large item(s) left out of the history sent to ${shortIdOf(conn.peerDeviceId)}")
         }
@@ -608,7 +614,12 @@ class SyncManager(
             val message = when (item) {
                 Outgoing.Head -> Protocol.envelope(
                     Protocol.TYPE_HISTORY_HEAD,
-                    SyncHead.forHistory(history.all(), history.recentDeletedKeys(Protocol.MAX_HEAD_DELETED)).toJson(),
+                    LegacyPeers.headFor(
+                        conn,
+                        history.all(),
+                        history.recentDeletedKeys(Protocol.MAX_HEAD_DELETED),
+                        floors.floorOf(conn.peerDeviceId),
+                    ).toJson(),
                 )
                 is Outgoing.Ready -> item.message
                 is Outgoing.Answer -> answerFor(item.keys, conn)
@@ -631,7 +642,7 @@ class SyncManager(
     private fun answerFor(keys: List<String>, conn: PeerLink): String {
         val wanted = keys.toHashSet()
         val newestFirst = history.all()
-            .filter { it.deletionKey in wanted }
+            .filter { it.deletionKey in wanted && LegacyPeers.offerable(it, conn) }
             .sortedByDescending { DotNetTimestamp.canonical(it.timestamp) }
         val selection = selectForRelay(newestFirst)
         if (selection.skipped > 0) {
@@ -681,16 +692,22 @@ class SyncManager(
             onLog?.invoke("received invalid message from peer (bad history_head JSON)")
             return
         }
-        applyPeerDeletes(head.deleted)
+        applyPeerDeletes(head.deleted, conn)
         synchronized(syncLock) {
             state.head = head
             ask(state, convenienceOwed = true)
         }
     }
 
-    /** The peer deleted [keys]: the same as a delete here, and one update of the list for all of them. */
-    private fun applyPeerDeletes(keys: List<String>) {
-        if (history.applyDeleted(keys).isNotEmpty()) onHistoryChanged?.invoke()
+    /**
+     * The peer deleted [keys]: the same as a delete here, and one update of the list for all of them. A
+     * 25-item peer's floor rises to what that removed, so its heads never offer back what lay behind it.
+     */
+    private fun applyPeerDeletes(keys: List<String>, conn: PeerLink) {
+        val removed = history.applyDeleted(keys)
+        if (removed.isEmpty()) return
+        if (conn.isLegacy25) LegacyPeers.floorFor(removed)?.let { floors.raise(conn.peerDeviceId, it) }
+        onHistoryChanged?.invoke()
     }
 
     /**
@@ -740,12 +757,12 @@ class SyncManager(
     }
 
     /** The peer deleted these items and says so: gone here too, tombstoned, and the clipboard left alone. */
-    private fun handleDelete(payload: String) {
+    private fun handleDelete(payload: String, conn: PeerLink) {
         val message = KeyListMessage.parse(payload) ?: run {
             onLog?.invoke("received invalid message from peer (bad delete JSON)")
             return
         }
-        applyPeerDeletes(message.keys)
+        applyPeerDeletes(message.keys, conn)
     }
 
     /**
@@ -961,7 +978,7 @@ class SyncManager(
         val peers = trustedConnections()
         for (entry in entries) {
             val json = Protocol.envelope(Protocol.TYPE_ENTRY, entry.toJson().toString())
-            peers.forEach { conn ->
+            peers.filter { LegacyPeers.offerable(entry, it) }.forEach { conn ->
                 scope.launch { runCatching { conn.send(json) } }
             }
         }
@@ -1052,7 +1069,7 @@ class SyncManager(
             Protocol.TYPE_HISTORY_REQUEST ->
                 if (conn.isV2) handleHistoryRequest(envelope.payload, conn) else logUnknownType(envelope.type)
 
-            Protocol.TYPE_DELETE -> if (conn.isV2) handleDelete(envelope.payload) else logUnknownType(envelope.type)
+            Protocol.TYPE_DELETE -> if (conn.isV2) handleDelete(envelope.payload, conn) else logUnknownType(envelope.type)
 
             // Every FileHash below has passed FileStore.isValidHash - the
             // parsers refuse anything else - so a peer can only ever name a
@@ -1362,6 +1379,8 @@ class SyncManager(
             withContext(Dispatchers.IO) {
                 if (!file.exists()) return@withContext
                 val totalSize = file.length()
+                // Never to an older build: it refuses a file this big and asks for it again and again.
+                if (!LegacyPeers.mayStream(totalSize, conn)) return@withContext
                 if (totalSize == 0L) {
                     // One empty, final chunk, as iOS sends: older Windows and
                     // HarmonyOS builds complete an empty file from it, and

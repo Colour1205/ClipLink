@@ -328,6 +328,32 @@ final class ProtocolInteropTests: XCTestCase {
         XCTAssertEqual(newer?.protocolVersion, 3)
     }
 
+    /// Caps as Windows writes them (HandshakeMessage.CurrentCaps): a list of
+    /// names, left out when there is none, and anything odd read as none.
+    func testHandshakeCapsAreSentAndReadTolerantly() {
+        XCTAssertEqual(Wire.Caps.current, ["history-100", "big-files"])
+        let sent = HandshakeMessage(ephemeralPublicKey: "E", identityPublicKey: "I", signature: "S", passphraseProof: nil, protocolVersion: 2, caps: Wire.Caps.current)
+        XCTAssertEqual(WireJSON.object(sent.jsonString())?["Caps"] as? [String], ["history-100", "big-files"])
+        XCTAssertEqual(HandshakeMessage.parse(sent.jsonString())?.caps, Wire.Caps.current)
+        XCTAssertFalse(HandshakeMessage(ephemeralPublicKey: "E", identityPublicKey: "I", signature: "S", passphraseProof: nil, caps: []).jsonString().contains("Caps"))
+
+        // Windows' own line, with a name this build does not know.
+        let windows = HandshakeMessage.parse(#"{"EphemeralPublicKey":"E","IdentityPublicKey":"I","Signature":"S","Protocol":2,"Caps":["file-ack","history-100","big-files"]}"#)
+        XCTAssertEqual(windows?.caps, ["file-ack", "history-100", "big-files"])
+        // A name that is not a string is skipped; a Caps that is not a list is none.
+        XCTAssertEqual(HandshakeMessage.parse(#"{"EphemeralPublicKey":"E","IdentityPublicKey":"I","Signature":"S","Caps":[1,"big-files",null]}"#)?.caps, ["big-files"])
+        for json in [
+            #"{"EphemeralPublicKey":"E","IdentityPublicKey":"I","Signature":"S"}"#,
+            #"{"EphemeralPublicKey":"E","IdentityPublicKey":"I","Signature":"S","Caps":null}"#,
+            #"{"EphemeralPublicKey":"E","IdentityPublicKey":"I","Signature":"S","Caps":"big-files"}"#,
+            #"{"EphemeralPublicKey":"E","IdentityPublicKey":"I","Signature":"S","Caps":{"big-files":true}}"#,
+        ] {
+            let hs = HandshakeMessage.parse(json)
+            XCTAssertNotNil(hs, json)
+            XCTAssertNil(hs?.caps, json)
+        }
+    }
+
     func testTheConnectionSpeaksTheLowerOfTheTwoVersions() {
         XCTAssertEqual(Wire.negotiatedProtocol(own: 2, peer: 2), 2)
         XCTAssertEqual(Wire.negotiatedProtocol(own: 2, peer: 3), 2, "min(2, PeerProtocol)")

@@ -22,6 +22,8 @@ import {
   stallVerdict
 } from './FileFlow';
 import { TrustStore } from '../identity/TrustStore';
+import { HistoryFloors, preferencesFloors } from '../identity/HistoryFloors';
+import { HISTORY_100_CAP, isBigFile, offerable } from './PeerCaps';
 import { shortDeviceId } from '../identity/DeviceName';
 import { HistoryAccess } from '../storage/HistoryAccess';
 import { MergeResult } from '../storage/HistoryBatch';
@@ -305,6 +307,8 @@ export class SyncManager {
   private sync: HistorySync;
   // Numbers the connections (SyncLink.id).
   private linkSerial: number = 0;
+  // Each legacy-25 peer's floor (see PeerCaps.ets).
+  private floors: HistoryFloors;
 
   constructor(fileStore: FileStore, trustStore: TrustStore, context: common.UIAbilityContext) {
     this.history = new HistoryAccess(fileStore);
@@ -313,6 +317,9 @@ export class SyncManager {
     this.trustStore = trustStore;
     this.context = context;
     this.fileStore = fileStore;
+    this.floors = new HistoryFloors(preferencesFloors(context));
+    // A removed peer's floor goes with it, whichever way it was removed.
+    trustStore.onUntrusted((deviceId: string) => { void this.floors.drop(deviceId); });
     this.sync = new HistorySync({
       verified: (entry: ClipboardEntry) => this.verifiedAndTrusted(entry),
       getHistory: () => this.history.getHistory(this.context),
@@ -337,6 +344,8 @@ export class SyncManager {
       syncApplied: (sync: SyncApplied) => { this.syncAppliedCallback?.(sync); },
       settled: (link: string) => { this.headSettledCallback?.(link); },
       deleted: (keys: string[]) => { this.entriesDeletedCallback?.(keys); },
+      floor: (peer: string) => this.floors.get(peer),
+      raiseFloor: (peer: string, millis: number) => this.floors.raise(peer, millis),
     });
   }
 
@@ -562,6 +571,9 @@ export class SyncManager {
     this.linkSerial++;
     const link: SyncLink = new SyncLink(`link-${this.linkSerial}`, shortDeviceId(conn.peerDeviceId), conn.protocol,
       (json: string) => conn.send(json));
+    link.peer = conn.peerTraits;
+    // It keeps 100 items now: a floor it set while it kept 25 no longer applies.
+    if (conn.peerCaps.includes(HISTORY_100_CAP)) void this.floors.drop(conn.peerDeviceId);
     this.sync.open(link);
     // The peer answering changes what the Devices tab shows (waiting -> connected).
     conn.onSessionProven(() => { this.connectionsChangedCallback?.(this.connections.size); });
@@ -692,8 +704,9 @@ export class SyncManager {
   async broadcastEntry(entry: ClipboardEntry): Promise<void> {
     const envelope: Envelope = { Type: 'entry', Payload: JSON.stringify(entry) };
     const json = JSON.stringify(envelope);
+    // A file over 1 GiB is not offered to a peer that refuses it (see PeerCaps.ets).
     for (const conn of this.connections.values()) {
-      sendQuietly(conn, json);
+      if (offerable(entry, conn.peerTraits)) sendQuietly(conn, json);
     }
     await this.history.addToHistory(this.context, entry);
 
@@ -1029,6 +1042,10 @@ export class SyncManager {
       } catch (e) {
         return; // source file vanished - nothing to stream
       }
+      // An older build refuses a file over 1 GiB and asks for it again, over
+      // and over: it is never streamed one (see PeerCaps.ets). This covers the
+      // push on copy and every file_request.
+      if (isBigFile(totalSize) && !conn.peerTraits.bigFiles) return;
       if (totalSize === 0) {
         // Still one chunk - empty, and the last - as every other platform
         // sends: an older receiver only finishes an empty file on it.

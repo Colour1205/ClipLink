@@ -94,6 +94,13 @@ public class PeerConnection
     // side sends file_ack or waits for one, as before.
     public bool FileAck => HandshakeMessage.Has(ownCaps, HandshakeMessage.FileAckCap) && HandshakeMessage.Has(PeerCaps, HandshakeMessage.FileAckCap);
 
+    // Whether the peer keeps only 25 items: it speaks version 2 but didn't
+    // name "history-100" (see PeerSync).
+    public bool Legacy25 => Protocol >= 2 && !HandshakeMessage.Has(PeerCaps, HandshakeMessage.HistoryCap);
+
+    // Whether the peer takes files over 1 GiB: it named "big-files".
+    public bool BigFiles => HandshakeMessage.Has(PeerCaps, HandshakeMessage.BigFilesCap);
+
     // Cancelled once the connection has closed (its read loop has ended, or
     // Close was called): what a file stream waiting for an ack gives up on.
     public CancellationToken Closed => closed.Token;

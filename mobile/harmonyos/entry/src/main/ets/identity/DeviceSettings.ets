@@ -11,7 +11,11 @@
 
 import { preferences } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
+import fs from '@ohos.file.fs';
 import { autoConnectAtFirstRun } from './AutoConnect';
+import { InstallTraces, notifyReceivedAtFirstRun } from './InstallAge';
+import { PREFERENCES_NAME as TRUST_STORE_NAME } from './TrustStore';
+import { HISTORY_FILE } from '../storage/HistoryAccess';
 
 const PREFERENCES_NAME = 'cliplink_device_settings';
 const TAILSCALE_IP_KEY = 'tailscale_ip';
@@ -41,6 +45,14 @@ const DEVICE_NAME_KEY = 'device_name';
 // Auto connect (the passcode's auto-trust) on or off; see AutoConnect.ets.
 // Absent until the first run of the build that added it.
 const AUTO_CONNECT_KEY = 'auto_connect';
+
+function fileThere(path: string): boolean {
+  try {
+    return fs.accessSync(path);
+  } catch (e) {
+    return false;
+  }
+}
 
 export class DeviceSettings {
   private async getPrefs(context: common.UIAbilityContext): Promise<preferences.Preferences> {
@@ -98,9 +110,28 @@ export class DeviceSettings {
     return this.setBool(context, PASTEBOARD_ASKED_KEY, value);
   }
 
-  // A notification for an item that arrives while ClipLink is out of view. Off by default.
-  getNotifyReceived(context: common.UIAbilityContext): Promise<boolean> {
-    return this.getBool(context, NOTIFY_RECEIVED_KEY, false);
+  // A notification for an item that arrives while ClipLink is out of view.
+  // Off on a fresh install, kept on after an upgrade (see settleNotifyReceivedSync).
+  async getNotifyReceived(context: common.UIAbilityContext): Promise<boolean> {
+    return this.settleNotifyReceivedSync(context);
+  }
+
+  // Stores the switch's starting value the first time a build that has the
+  // off default runs, so it never changes behind the user's back. Called
+  // first thing at start, before anything of this run is stored: that is
+  // what tells a fresh install from an upgrade (see InstallAge.ets).
+  settleNotifyReceivedSync(context: common.UIAbilityContext): boolean {
+    const prefs = preferences.getPreferencesSync(context, { name: PREFERENCES_NAME });
+    if (prefs.hasSync(NOTIFY_RECEIVED_KEY)) return prefs.getSync(NOTIFY_RECEIVED_KEY, false) as boolean;
+    const traces: InstallTraces = {
+      settingsKeys: Object.keys(prefs.getAllSync()),
+      hasHistory: fileThere(`${context.filesDir}/${HISTORY_FILE}`),
+      hasTrustStore: fileThere(`${context.preferencesDir}/${TRUST_STORE_NAME}`),
+    };
+    const initial: boolean = notifyReceivedAtFirstRun(traces);
+    prefs.putSync(NOTIFY_RECEIVED_KEY, initial);
+    void prefs.flush();
+    return initial;
   }
 
   setNotifyReceived(context: common.UIAbilityContext, value: boolean): Promise<void> {

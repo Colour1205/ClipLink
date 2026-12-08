@@ -34,9 +34,17 @@ object Limits {
 
     /**
      * What the history keeps in memory and on disk, in characters of content - see HistoryStore. Sized so
-     * that a full history of 100 items is not trimmed below 100 in normal use (it was 64M for 25).
+     * that a full history of 100 items is not trimmed below 100 in normal use (it was 64M for 25), but never
+     * more than a quarter of the heap: the whole history is held in memory, and an out-of-memory load
+     * loses items for good.
      */
-    const val MAX_STORED_CHARS = 256L * 1024 * 1024
+    val MAX_STORED_CHARS: Long = storedCharsFor(Runtime.getRuntime().maxMemory())
+
+    /** The most the history is allowed to hold. */
+    const val STORED_CHARS_CEILING = 256L * 1024 * 1024
+
+    /** [MAX_STORED_CHARS] for a heap of [maxHeapBytes]: a quarter of it, up to [STORED_CHARS_CEILING]. */
+    fun storedCharsFor(maxHeapBytes: Long): Long = minOf(STORED_CHARS_CEILING, maxHeapBytes / 4)
 
     /**
      * Free space an incoming file must leave on this device's disk, or its stream is refused. There is no

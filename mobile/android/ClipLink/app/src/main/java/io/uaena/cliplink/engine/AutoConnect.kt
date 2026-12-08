@@ -19,6 +19,13 @@ object AutoConnect {
      */
     fun resolve(stored: Boolean?, hasPassphrase: Boolean): Boolean = stored ?: hasPassphrase
 
+    /**
+     * The switch's value when the passcode key may be stored but not readable right now: a stored key
+     * counts, readable or not, so a Keystore that refuses on the first run doesn't save the switch off.
+     */
+    fun resolve(stored: Boolean?, hasPassphrase: Boolean, hasStoredKey: Boolean): Boolean =
+        resolve(stored, hasPassphrase || hasStoredKey)
+
     /** Whether the passcode is used at all: a proof sent, a proof checked, a device trusted by it. */
     fun usesPassphrase(autoConnect: Boolean, hasPassphrase: Boolean): Boolean = autoConnect && hasPassphrase
 }
