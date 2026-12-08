@@ -34,7 +34,8 @@ namespace ClipboardDaemon.Networking;
 //
 // No fixed size cap: a stream is refused at its start when the file would
 // leave less than DiskRoom.MinFreeBytes free, and fails as soon as it brings
-// more bytes than its signed entry declared (when this PC knows the entry).
+// more bytes than its signed entry declared (when this PC knows the entry),
+// or as soon as the disk no longer has room for it (checked again as it goes).
 //
 // Calls for one owner must come one at a time, in the order its chunks
 // arrived - a connection's read loop handles its messages one by one.
@@ -258,6 +259,22 @@ public sealed class IncomingFiles
     // Whether a stream of a file of this size (null: unknown) may start.
     private bool HasRoom(long? total) => DiskRoom.Fits(total ?? 0, freeBytes());
 
+    // How often (in bytes received) a stream checks the disk again.
+    public const long RoomCheckBytes = 4L * 1024 * 1024;
+
+    // The check at a stream's start knows only its own size: one with no
+    // declared size, or several streams at once, can still fill the disk. So
+    // every RoomCheckBytes the room is checked again, for what the stream
+    // still needs (its declared rest, or the chunk at hand when undeclared),
+    // against what is free now that the others have written too.
+    private bool StillFits(Transfer transfer, int length)
+    {
+        long received = Interlocked.Read(ref transfer.Received);
+        if (received / RoomCheckBytes == (received + length) / RoomCheckBytes) return true;
+        long need = transfer.Total is { } total ? total - received : length;
+        return DiskRoom.Fits(need, freeBytes());
+    }
+
     // room: false when a stream starting here would leave too little disk free.
     private Admission Admit(object owner, string hash, int chunkIndex, bool isLast, long? total, bool room, bool queued)
     {
@@ -305,6 +322,11 @@ public sealed class IncomingFiles
         {
             lock (transfers) { Drop(transfer.Hash, transfer); }
             return new(Outcome.Failed, "more bytes than its entry declared");
+        }
+        if (!StillFits(transfer, bytes.Length))
+        {
+            lock (transfers) { Drop(transfer.Hash, transfer); }
+            return new(Outcome.Failed, "not enough free disk space left for it");
         }
         try
         {

@@ -17,7 +17,8 @@ public sealed class SyncRequests
     // one of the old 25-item histories.
     public const int MaxKeysPerRequest = 20;
 
-    // One history_request that was sent. Convenience: it is for the
+    // One history_request that was sent. SentAt: when its clock started - when
+    // it was queued, or the latest answer on its connection since. Convenience: it is for the
     // convenience item (the single newest entry this PC did not have), which
     // is the only one answered onto the clipboard. Expired: nobody answered in
     // time; it stays in the queue as a marker, so its late answer is still
@@ -128,7 +129,12 @@ public sealed class SyncRequests
     // still open after this one (expired ones do not count). The request's keys
     // stay pending until Done, so there is no moment when they are neither
     // pending nor in history.
-    public Request? Answered(object conn, out int open)
+    //
+    // The answer also restarts the clock of every request still open on conn
+    // (nowMs): answers come in order, so the timeout counts from the last
+    // answer, not from when they were all queued - a long sync that keeps
+    // answering never expires halfway (and breaks its stack up).
+    public Request? Answered(object conn, long nowMs, out int open)
     {
         lock (gate)
         {
@@ -136,6 +142,10 @@ public sealed class SyncRequests
             if (!queues.TryGetValue(conn, out var queue) || queue.Count == 0) return null;
             var request = queue[0];
             queue.RemoveAt(0);
+            for (int i = 0; i < queue.Count; i++)
+            {
+                if (!queue[i].Expired && queue[i].SentAt < nowMs) queue[i] = queue[i] with { SentAt = nowMs };
+            }
             open = queue.Count(other => !other.Expired);
             if (queue.Count == 0) queues.Remove(conn);
             return request;

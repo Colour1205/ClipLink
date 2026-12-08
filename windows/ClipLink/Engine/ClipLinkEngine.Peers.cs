@@ -190,7 +190,7 @@ public sealed partial class ClipLinkEngine
     // nobody asked for is handled like a version 1 batch.
     private void HandleHistoryBatch(List<ClipboardEntry> entries, PeerConnection conn)
     {
-        if (conn.Protocol >= 2 && syncRequests.Answered(conn, out int open) is { } request)
+        if (conn.Protocol >= 2 && syncRequests.Answered(conn, Environment.TickCount64, out int open) is { } request)
         {
             try
             {

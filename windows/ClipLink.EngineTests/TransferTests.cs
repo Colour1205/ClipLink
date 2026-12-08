@@ -504,6 +504,44 @@ public class TransferTests
     }
 
     [Fact]
+    public void A_stream_with_no_declared_size_fails_once_the_disk_runs_out_of_room()
+    {
+        string label = TestData.NewLabel("undeclared");
+        try
+        {
+            var store = new FileStore(label);
+            int chunks = (int)(2 * IncomingFiles.RoomCheckBytes / Chunk);
+            byte[] data = RandomNumberGenerator.GetBytes(chunks * Chunk);
+            string hash = Convert.ToHexString(SHA256.HashData(data));
+            long free = long.MaxValue / 2;
+            var incoming = new IncomingFiles(store, _ => null, () => free); // no entry says how big it is
+            var owner = new object();
+            var pieces = data.Chunk(Chunk).ToList();
+
+            var first = incoming.Receive(owner, new FileChunkMessage(hash, 0, false, ""), pieces[0]);
+            Assert.Equal(IncomingFiles.Outcome.Written, first.Outcome);
+            free = DiskRoom.MinFreeBytes; // another stream filled the disk meanwhile
+
+            IncomingFiles.Result result = first;
+            int index = 1;
+            for (; index < pieces.Count && result.Outcome == IncomingFiles.Outcome.Written; index++)
+            {
+                result = incoming.Receive(owner, new FileChunkMessage(hash, index, index == pieces.Count - 1, ""), pieces[index]);
+            }
+
+            Assert.Equal(IncomingFiles.Outcome.Failed, result.Outcome);
+            Assert.Contains("disk space", result.Reason!);
+            Assert.Equal((int)(IncomingFiles.RoomCheckBytes / Chunk), index); // at the first check, not at the end
+            Assert.False(incoming.IsReceiving(hash));
+            Assert.False(store.Exists(hash));
+        }
+        finally
+        {
+            TestData.Delete(label);
+        }
+    }
+
+    [Fact]
     public async Task A_stream_that_brings_more_bytes_than_its_entry_declared_fails_at_once()
     {
         string label = TestData.NewLabel("oversize");

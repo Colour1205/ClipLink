@@ -226,7 +226,7 @@ public class SyncRequestsTests
 
         var opens = new List<int>();
         var sizes = new List<int>();
-        while (requests.Answered(None, out int open) is { } request)
+        while (requests.Answered(None, 0, out int open) is { } request)
         {
             opens.Add(open);
             sizes.Add(request.Keys.Count);
@@ -235,6 +235,42 @@ public class SyncRequestsTests
 
         Assert.Equal(new[] { 1, 20, 9 }, sizes);
         Assert.Equal(new[] { 2, 1, 0 }, opens);
+        Assert.False(requests.IsPending("k1"));
+    }
+
+    [Fact]
+    public void Split_requests_answered_one_a_minute_never_expire_the_timeout_runs_from_the_last_answer()
+    {
+        var requests = new SyncRequests();
+        // 81 missing: the convenience one, then 4 of at most 20 - 5 requests, all queued at 0.
+        requests.Reserve(None, Head(Enumerable.Range(1, 81).Reverse().ToArray()), Nothing, Nothing, Array.Empty<long>(), nowMs: 0);
+        Assert.Equal(5, requests.Open(None));
+
+        var expired = new List<bool>();
+        var opens = new List<int>();
+        for (long now = 60_000; requests.Open(None) > 0; now += 60_000)
+        {
+            Assert.Empty(requests.Expire(now, SyncRequests.TimeoutMs));
+            var request = requests.Answered(None, now, out int open)!;
+            expired.Add(request.Expired);
+            opens.Add(open);
+            requests.Done(None, request);
+        }
+
+        Assert.All(expired, Assert.False);
+        Assert.Equal(new[] { 4, 3, 2, 1, 0 }, opens); // only the last answer ends the sync: one stack
+    }
+
+    [Fact]
+    public void Split_requests_still_expire_together_when_the_answers_stop()
+    {
+        var requests = new SyncRequests();
+        requests.Reserve(None, Head(Enumerable.Range(1, 41).Reverse().ToArray()), Nothing, Nothing, Array.Empty<long>(), nowMs: 0);
+        requests.Done(None, requests.Answered(None, 60_000, out _)!);
+
+        Assert.Empty(requests.Expire(60_000 + SyncRequests.TimeoutMs - 1, SyncRequests.TimeoutMs));
+        Assert.Equal(new[] { None }, requests.Expire(60_000 + SyncRequests.TimeoutMs, SyncRequests.TimeoutMs));
+        Assert.Equal(0, requests.Open(None));
         Assert.False(requests.IsPending("k1"));
     }
 
@@ -294,7 +330,7 @@ public class SyncRequestsTests
         var requests = new SyncRequests();
         requests.Reserve(None, Head(4, 3, 2, 1), Nothing, Nothing, Array.Empty<long>(), nowMs: 0);
 
-        var first = requests.Answered(None, out int openAfterFirst);
+        var first = requests.Answered(None, 0, out int openAfterFirst);
         Assert.NotNull(first);
         Assert.True(first!.Convenience);
         Assert.Equal(Keys(4), first.Keys);
@@ -305,7 +341,7 @@ public class SyncRequestsTests
         Assert.False(requests.IsPending("k4"));
         Assert.True(requests.IsPending("k3"));
 
-        var second = requests.Answered(None, out int openAfterSecond);
+        var second = requests.Answered(None, 0, out int openAfterSecond);
         Assert.NotNull(second);
         Assert.False(second!.Convenience);
         Assert.Equal(Keys(3, 2, 1), second.Keys);
@@ -319,13 +355,13 @@ public class SyncRequestsTests
     {
         var requests = new SyncRequests();
 
-        Assert.Null(requests.Answered(None, out int open));
+        Assert.Null(requests.Answered(None, 0, out int open));
         Assert.Equal(0, open);
 
         requests.Reserve(None, Head(2, 1), Nothing, Nothing, Array.Empty<long>(), nowMs: 0);
-        requests.Answered(None, out _);
-        requests.Answered(None, out _);
-        Assert.Null(requests.Answered(None, out _)); // more answers than requests
+        requests.Answered(None, 0, out _);
+        requests.Answered(None, 0, out _);
+        Assert.Null(requests.Answered(None, 0, out _)); // more answers than requests
     }
 
     [Fact]
@@ -335,7 +371,7 @@ public class SyncRequestsTests
         var other = new object();
         requests.Reserve(None, Head(2, 1), Nothing, Nothing, Array.Empty<long>(), nowMs: 0);
 
-        Assert.Null(requests.Answered(other, out _));
+        Assert.Null(requests.Answered(other, 0, out _));
         Assert.Equal(2, requests.Open(None));
     }
 
@@ -355,7 +391,7 @@ public class SyncRequestsTests
         Assert.False(requests.IsPending("k3"));
         Assert.False(requests.IsPending("k1"));
         // (Its late answer is still known for what it is: see the markers below.)
-        Assert.True(requests.Answered(None, out _)!.Expired);
+        Assert.True(requests.Answered(None, 0, out _)!.Expired);
     }
 
     // ---- expired requests stay as markers ----
@@ -367,17 +403,17 @@ public class SyncRequestsTests
         requests.Reserve(None, Head(3, 2, 1), Nothing, Nothing, Array.Empty<long>(), nowMs: 0);
         requests.Expire(SyncRequests.TimeoutMs, SyncRequests.TimeoutMs);
 
-        var first = requests.Answered(None, out int openAfterFirst);
+        var first = requests.Answered(None, 0, out int openAfterFirst);
         Assert.NotNull(first);
         Assert.True(first!.Expired);
         Assert.True(first.Convenience);
         Assert.Equal(Keys(3), first.Keys);
         Assert.Equal(0, openAfterFirst); // the other marker is not an open request
 
-        var second = requests.Answered(None, out _);
+        var second = requests.Answered(None, 0, out _);
         Assert.True(second!.Expired);
         Assert.Equal(Keys(2, 1), second.Keys);
-        Assert.Null(requests.Answered(None, out _)); // now nothing is left: a batch is unexpected
+        Assert.Null(requests.Answered(None, 0, out _)); // now nothing is left: a batch is unexpected
     }
 
     [Fact]
@@ -392,11 +428,11 @@ public class SyncRequestsTests
         Assert.Empty(requests.Expire(96_000, SyncRequests.TimeoutMs)); // the markers do not count again
 
         // The late answer comes first (it is the oldest); what is open after it is the live pair only.
-        Assert.True(requests.Answered(None, out int open)!.Expired);
+        Assert.True(requests.Answered(None, 0, out int open)!.Expired);
         Assert.Equal(2, open);
-        Assert.True(requests.Answered(None, out open)!.Expired);
+        Assert.True(requests.Answered(None, 0, out open)!.Expired);
         Assert.Equal(2, open);
-        Assert.False(requests.Answered(None, out open)!.Expired);
+        Assert.False(requests.Answered(None, 0, out open)!.Expired);
         Assert.Equal(1, open);
     }
 
@@ -410,7 +446,7 @@ public class SyncRequestsTests
         requests.Reserve(None, Head(2), Nothing, Nothing, Array.Empty<long>(), nowMs: SyncRequests.TimeoutMs); // asked again
         Assert.True(requests.IsPending("k2"));
 
-        var late = requests.Answered(None, out _)!;
+        var late = requests.Answered(None, 0, out _)!;
         requests.Done(None, late);
 
         Assert.True(late.Expired);
@@ -429,7 +465,7 @@ public class SyncRequestsTests
 
         Assert.Equal(2, dropped.Count);
         Assert.All(dropped, request => Assert.False(request.Expired));
-        Assert.Null(requests.Answered(None, out _));
+        Assert.Null(requests.Answered(None, 0, out _));
         Assert.False(requests.IsPending("k4"));
     }
 
