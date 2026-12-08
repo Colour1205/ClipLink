@@ -16,8 +16,6 @@ enum Capture {
 struct SharedItems {
     /// In the order shared.
     var captures: [Capture] = []
-    /// Files over the 1 GB every platform syncs at most, by name - never copied.
-    var tooLarge: [String] = []
     var folders = 0
     /// Items there was no reading at all.
     var unreadable = 0
@@ -88,8 +86,6 @@ enum ItemLoader {
             switch file {
             case .copied(let url, let name):
                 items.captures.append(.file(url, name: name))
-            case .tooLarge(let name):
-                items.tooLarge.append(name)
             case .folder:
                 items.folders += 1
             case .unreadable:
@@ -127,7 +123,6 @@ enum ItemLoader {
 
     private enum SharedFile {
         case copied(URL, name: String)
-        case tooLarge(String)
         case folder
         case unreadable
         /// Nothing on disk behind it: text, a web link, an image in memory.
@@ -159,14 +154,13 @@ enum ItemLoader {
     }
 
     /// Nil when the copy itself failed. Folders (and packages) aren't synced
-    /// on any platform, and nothing over 1 GB is copied at all.
+    /// on any platform. A file of any size is copied.
     private static func copySharedFile(_ url: URL, suggestedName: String?) -> SharedFile? {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let name = sharedFileName(url, suggested: suggestedName)
-        let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey])
+        let values = try? url.resourceValues(forKeys: [.isDirectoryKey])
         if values?.isDirectory == true { return .folder }
-        if let size = values?.fileSize, Int64(size) > Wire.maxFileBytes { return .tooLarge(name) }
         let temp = tempURL(named: name)
         guard (try? FileManager.default.copyItem(at: url, to: temp)) != nil else {
             discardTemp(temp)

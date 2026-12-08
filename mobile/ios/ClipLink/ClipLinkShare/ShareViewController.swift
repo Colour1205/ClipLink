@@ -131,7 +131,7 @@ final class ShareModel: ObservableObject {
             }
             problems = ShareModel.leftOut(in: shared)
             guard !shared.captures.isEmpty else {
-                let nothingSaid = shared.tooLarge.isEmpty && shared.folders == 0
+                let nothingSaid = shared.folders == 0
                 phase = .failed(nothingSaid ? "ClipLink can't send this kind of item." : problems.joined(separator: " "))
                 return
             }
@@ -156,27 +156,32 @@ final class ShareModel: ObservableObject {
         let filter: SendFilter = await withCheckedContinuation { continuation in
             engine.makeSendFilter(newest: captures.count) { continuation.resume(returning: $0) }
         }
-        sendNext(captures[...], with: engine, filter: filter)
+        // Several items shared at once were copied together: a receiver puts
+        // them on its clipboard in one write.
+        let tags = EntryBatch.tags(count: captures.count, id: EntryBatch.newID())
+        sendNext(captures[...], tags: tags, with: engine, filter: filter)
         poll()
     }
 
     /// One at a time, in the order shared: each file is hashed and stored
-    /// before the next, and the entries go out in that order.
-    private func sendNext(_ rest: ArraySlice<Capture>, with engine: SyncEngine, filter: SendFilter) {
+    /// before the next, and the entries go out in that order. `tags` has one
+    /// (optional) batch per capture, by the same index.
+    private func sendNext(_ rest: ArraySlice<Capture>, tags: [EntryBatch?], with engine: SyncEngine, filter: SendFilter) {
         guard let capture = rest.first else { return allStored() }
+        let batch = tags.indices.contains(rest.startIndex) ? tags[rest.startIndex] : nil
         let then: (SendResult) -> Void = { [weak self] result in
             ItemLoader.discard(capture)
             self?.stored(result)
-            self?.sendNext(rest.dropFirst(), with: engine, filter: filter)
+            self?.sendNext(rest.dropFirst(), tags: tags, with: engine, filter: filter)
         }
         switch capture {
         case .text(let text):
-            engine.sendText(text, filter: filter, completion: then)
+            engine.sendText(text, filter: filter, batch: batch, completion: then)
         case .image(let png):
             // Within maxInlineImageBytes: shareCaptures made any more a file.
-            engine.sendImage(png: png, filter: filter, completion: then)
+            engine.sendImage(png: png, filter: filter, batch: batch, completion: then)
         case .file(let url, let name):
-            engine.sendFile(at: url, name: name, moveIntoStore: true, filter: filter, completion: then)
+            engine.sendFile(at: url, name: name, moveIntoStore: true, filter: filter, batch: batch, completion: then)
         }
     }
 
@@ -257,11 +262,6 @@ final class ShareModel: ObservableObject {
     /// What of the share didn't make it, in words.
     private static func leftOut(in shared: SharedItems) -> [String] {
         var out: [String] = []
-        switch shared.tooLarge.count {
-        case 0: break
-        case 1: out.append("\(shared.tooLarge[0]) is over 1 GB, too big to sync.")
-        default: out.append("\(shared.tooLarge.count) files are over 1 GB, too big to sync.")
-        }
         if shared.folders > 0 { out.append("ClipLink syncs files, not folders.") }
         if shared.unreadable > 0 { out.append("Couldn't read \(shared.unreadable) item\(shared.unreadable == 1 ? "" : "s").") }
         if shared.skipped > 0 {

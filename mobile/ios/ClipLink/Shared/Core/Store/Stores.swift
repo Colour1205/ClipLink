@@ -580,7 +580,7 @@ struct InlineRef: Equatable {
     }
 }
 
-/// The synced-item history. Mirrors HistoryAccess.cs: 25-item cap,
+/// The synced-item history. Mirrors HistoryAccess.cs: 100-item cap,
 /// oldest-first eviction, file blobs released with their entries.
 public final class HistoryStore {
     /// A picture whose base64 is longer than this is kept in a file of its own
@@ -710,7 +710,7 @@ public final class HistoryStore {
     /// Adds every entry not already present (by identity, also within the
     /// batch), trims once and saves once. Returns the new entries that are
     /// still in history after trimming - one evicted straight away by the
-    /// 25-item cap isn't "new" in any useful sense. `protecting` names entries
+    /// 100-item cap isn't "new" in any useful sense. `protecting` names entries
     /// (by identity) the trim must spare while any other one can go instead: the
     /// item a reconnect put on the clipboard, which may be older than the rest.
     @discardableResult
@@ -786,7 +786,7 @@ public final class HistoryStore {
     /// Only drops the blob when no remaining entry still points at the same
     /// bytes (two devices can sync the same file under two entries). Its
     /// human-named copies go with it: each is an APFS clone that keeps all the
-    /// bytes, up to 1 GB, once the blob itself is gone.
+    /// bytes, however big, once the blob itself is gone.
     private func releaseBlobIfUnreferenced(_ entry: ClipboardEntry) {
         guard entry.type == Wire.EntryType.file, let payload = FilePayload.parse(entry.content) else { return }
         let key = FileStore.key(payload.fileHash)

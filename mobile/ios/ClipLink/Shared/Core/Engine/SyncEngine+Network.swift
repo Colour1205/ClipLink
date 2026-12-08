@@ -68,6 +68,7 @@ extension SyncEngine {
             self?.beaconTick()
             self?.retryStalledFiles()
             self?.expireHistoryRequests()
+            self?.collectQuietGroups()
         }
         tick.resume()
         tickTimer = tick

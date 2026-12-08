@@ -660,19 +660,20 @@ final class ProtocolInteropTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = HistoryStore(directory: dir, fileStore: FileStore(directory: dir))
         func entry(_ i: Int) -> ClipboardEntry {
-            ClipboardEntry(content: "\(i)", type: "text", deviceId: "d", timestamp: String(format: "2026-09-27T10:00:%02d.0000001Z", i), signature: "s\(i)")
+            ClipboardEntry(content: "\(i)", type: "text", deviceId: "d", timestamp: String(format: "2026-09-27T10:%02d:%02d.0000001Z", i / 60, i % 60), signature: "s\(i)")
         }
-        let batch = (0..<30).map(entry) + [entry(29)]
+        let total = Wire.historyCap + 5
+        let batch = (0..<total).map(entry) + [entry(total - 1)]
         let fresh = store.add(contentsOf: batch)
         XCTAssertEqual(store.entries.count, Wire.historyCap)
         XCTAssertEqual(fresh.count, Wire.historyCap, "the 5 oldest were evicted straight away and aren't 'new'")
-        XCTAssertEqual(Set(fresh.map(\.content)), Set((5..<30).map(String.init)))
+        XCTAssertEqual(Set(fresh.map(\.content)), Set((5..<total).map(String.init)))
         XCTAssertTrue(store.add(contentsOf: batch).isEmpty)
         // A second store instance (the other process) sees and merges.
         let other = HistoryStore(directory: dir, fileStore: FileStore(directory: dir))
-        other.add(entry(40))
-        XCTAssertTrue(store.add(entry(41)))
-        XCTAssertTrue(store.entries.contains { $0.content == "40" }, "merged the other process's write instead of overwriting it")
+        other.add(entry(total + 10))
+        XCTAssertTrue(store.add(entry(total + 11)))
+        XCTAssertTrue(store.entries.contains { $0.content == "\(total + 10)" }, "merged the other process's write instead of overwriting it")
     }
 
     func testDeletedStoreKeysBySignatureCapsAndPersists() {

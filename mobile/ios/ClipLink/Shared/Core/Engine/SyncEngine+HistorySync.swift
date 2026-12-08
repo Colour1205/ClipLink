@@ -107,12 +107,12 @@ extension SyncEngine {
     /// Which keys of a head are worth asking for, newest first:
     /// - the keys we do not have, did not delete and are not already asking
     ///   another connection for (`missing`);
-    /// - of those, the ones among the 25 newest by time of our history and the
+    /// - of those, the ones among the 100 newest by time of our history and the
     ///   missing together - what the history would keep. Nothing older, not
     ///   even the first one: an item this device trimmed (or one a partly
     ///   paired peer still holds) was asked for again on every reconnect, put
     ///   on the clipboard, and trimmed again by the next new item;
-    /// - all of `missing` (up to 25) when the head has no usable times.
+    /// - all of `missing` (up to 100) when the head has no usable times.
     /// `local` is the key and Unix-millisecond time of every entry we have.
     static func wantedKeys(head: HistoryHeadV2, local: [(key: String, time: Int64)], isGone: (String) -> Bool, isPending: (String) -> Bool) -> [String] {
         struct Candidate {

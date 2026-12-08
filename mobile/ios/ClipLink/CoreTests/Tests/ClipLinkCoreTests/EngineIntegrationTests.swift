@@ -1571,6 +1571,32 @@ final class EngineIntegrationTests: XCTestCase {
         XCTAssertEqual(a.engine.queue.sync { a.engine.badCopies[FileStore.key(payload.fileHash)]?[peer.identity.publicKeyBase64] }, SyncEngine.maxBadCopies)
     }
 
+    /// No fixed cap on a file's size any more: what stops a peer streaming
+    /// until the disk is full is the size its signed entry declared. A stream
+    /// longer than that is abandoned - even one whose bytes match the hash.
+    func testAStreamLongerThanTheDeclaredSizeIsAbandoned() throws {
+        let a = startedNode()
+        let peer = try connect(a, protocolVersion: nil)
+        waitRegistered(a)
+        let real = Data("the real bytes".utf8)
+        let payload = FilePayload(fileName: "short.txt", fileHash: ContentHash.sha256Hex(real).uppercased(), fileSize: 4)
+        let entry = try EntrySigning.sign(content: payload.jsonString(), type: Wire.EntryType.file, identity: peer.identity)
+        let inbox = peer.inbox
+        peer.link.onMessage = { link, text in
+            guard let envelope = Envelope.parse(text) else { return }
+            inbox.add(envelope)
+            guard envelope.type == Wire.MessageType.fileRequest else { return }
+            let chunk = FileChunkMessage(fileHash: payload.fileHash, chunkIndex: 0, isLast: true, dataBase64: real.base64EncodedString())
+            link.send(Envelope(type: Wire.MessageType.fileChunk, payload: chunk.jsonString()).jsonString())
+        }
+        peer.send(Wire.MessageType.entry, entry.jsonString())
+
+        wait("asked for the bytes") { inbox.messages(ofType: Wire.MessageType.fileRequest).count >= 1 }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertFalse(a.engine.files.exists(payload.fileHash), "14 bytes where 4 were declared")
+        XCTAssertNil(a.engine.queue.sync { a.engine.incoming[FileStore.key(payload.fileHash)] }, "the transfer was dropped")
+    }
+
     func testTheHandshakeSaysWhichSyncVersionEachSideSpeaks() throws {
         let a = startedNode()
         let newer = try connect(a, protocolVersion: Wire.protocolVersion)
