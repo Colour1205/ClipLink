@@ -93,7 +93,7 @@ import { fileGlyphFor } from '../ui/FileGlyph';
 import { NearbyPeer, NearbyPeersMemo, PAIRING_MAX_WIDTH_VP, PAIRING_QR_MAX_WIDTH_VP, pairingQrCompact } from '../pairing/PairingModel';
 import { PairingQrCard } from '../ui/pairing/PairingQrCard';
 import { NearbyList } from '../ui/pairing/NearbyList';
-import { PAIRING_ACTIONS_HEIGHT, PairingActions } from '../ui/pairing/PairingActions';
+import { PAIRING_ACTIONS_GAP, PAIRING_ACTIONS_HEIGHT, PairingActions } from '../ui/pairing/PairingActions';
 import { PAIRING_NEARBY, PAIRING_SWITCH_SLOT_HEIGHT, PairingSwitchParams, makePairingSwitchSlot } from '../ui/pairing/PairingSwitch';
 import { AutoConnectPage } from '../ui/AutoConnectPage';
 import socket from '@ohos.net.socket';
@@ -8449,7 +8449,7 @@ struct Index {
         onConnect: (): Promise<void> => this.pairByAddress(),
         onAutoConnect: () => { this.openAutoConnectFromPairing(); },
       })
-        .margin({ bottom: this.bottomInsetVp + this.tabPillClearance() })
+        .margin({ bottom: this.bottomInsetVp + this.tabPillClearance() + PAIRING_ACTIONS_GAP })
     }
     .width('100%')
     .height('100%')
@@ -8473,7 +8473,7 @@ struct Index {
 
   // Over the floating buttons, which sit over the tab pill.
   private pairingBottomClearance(): number {
-    return this.bottomInsetVp + this.tabPillClearance() + PAIRING_ACTIONS_HEIGHT + 16;
+    return this.bottomInsetVp + this.tabPillClearance() + PAIRING_ACTIONS_GAP + PAIRING_ACTIONS_HEIGHT + 16;
   }
 
   // This device: its QR card, centred. The QR is a link to the website's /pair

@@ -12,6 +12,8 @@ const ADDRESS_INPUT_ID: string = 'pairAddressInput';
 // How tall the floating row is: the page keeps this much more room under its
 // content so the last row can scroll clear of it.
 export const PAIRING_ACTIONS_HEIGHT: number = PILL_H;
+// Air between the pill and the tab bar under it, as above the Synced paste dock.
+export const PAIRING_ACTIONS_GAP: number = 10;
 
 // The pairing page's three other ways, floating at the bottom centre on one
 // piece of glass: Scan QR code, Enter address (a small sheet with the field
