@@ -284,7 +284,7 @@ class ShareTest {
         val store = FileStore(base, temp.newFolder("shared"))
         val bytes = ByteArray(700_000) { (it % 251).toByte() } // several buffers' worth
 
-        val stored = store.importStream(ByteArrayInputStream(bytes), ShareIntake.MAX_FILE_BYTES)!!
+        val stored = store.importStream(ByteArrayInputStream(bytes))!!
         assertEquals(FileStore.hashOf(bytes), stored.hash)
         assertEquals(bytes.size.toLong(), stored.size)
         assertArrayEquals(bytes, store.path(stored.hash).readBytes())
@@ -292,7 +292,7 @@ class ShareTest {
         assertEquals(listOf(stored.hash), base.list()!!.toList())
 
         // The same bytes again: same blob, still one file.
-        assertEquals(stored, store.importStream(ByteArrayInputStream(bytes), ShareIntake.MAX_FILE_BYTES))
+        assertEquals(stored, store.importStream(ByteArrayInputStream(bytes)))
         assertEquals(listOf(stored.hash), base.list()!!.toList())
 
         // Empty is a file too.
@@ -357,14 +357,9 @@ class ShareTest {
             "Synced a.png. Couldn't read 2 files.",
             ShareOutcome(files = listOf("a.png"), unreadable = 2, connected = 1).message,
         )
-        assertEquals("movie.mkv is over 1 GB, too big to sync.", ShareOutcome(tooLarge = listOf("movie.mkv")).message)
         assertEquals(
-            "2 files are over 1 GB, too big to sync. Couldn't read 1 file.",
-            ShareOutcome(tooLarge = listOf("a", "b"), unreadable = 1).message,
-        )
-        assertEquals(
-            "Synced 25 files. ClipLink keeps 25 items, so 5 more files were left out.",
-            ShareOutcome(files = List(25) { "f$it" }, skipped = 5, connected = 1).message,
+            "Synced 100 files. ClipLink keeps 100 items, so 5 more files were left out.",
+            ShareOutcome(files = List(100) { "f$it" }, skipped = 5, connected = 1).message,
         )
         assertEquals(
             "ClipLink couldn't share that - open it and try again.",
@@ -389,7 +384,6 @@ class ShareTest {
         assertFalse(synced.needsAttentionInApp) // in the app the new card and the Devices tab already do
         assertFalse(ShareOutcome(files = listOf("a.txt"), connected = 2).needsAttentionInApp)
         // Something went wrong, was left out or came to nothing: still said.
-        assertTrue(ShareOutcome(files = listOf("a.txt"), tooLarge = listOf("big.bin")).needsAttentionInApp)
         assertTrue(ShareOutcome(files = listOf("a.txt"), unreadable = 1).needsAttentionInApp)
         assertTrue(ShareOutcome(files = listOf("a.txt"), skipped = 3).needsAttentionInApp)
         assertTrue(ShareOutcome(failed = true).needsAttentionInApp)

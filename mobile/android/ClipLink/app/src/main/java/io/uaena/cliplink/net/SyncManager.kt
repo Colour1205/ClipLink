@@ -1,6 +1,7 @@
 package io.uaena.cliplink.net
 
 import io.uaena.cliplink.core.B64
+import io.uaena.cliplink.core.Base64Codec
 import io.uaena.cliplink.core.ClipboardEntry
 import io.uaena.cliplink.core.DotNetTimestamp
 import io.uaena.cliplink.core.Signing
@@ -67,6 +68,12 @@ class SyncManager(
      * its bytes arrive is not put there if this moved meanwhile.
      */
     private val clipboardGeneration: () -> Long = { 0L },
+    /** How long a paced file stream waits for an ack before it is given up - see [AckWindow]. */
+    private val fileAckTimeoutMs: Long = Limits.FILE_ACK_TIMEOUT_MS,
+    /** Base64 for file chunks - android.util.Base64 on a device, a plain-JVM one in a test. */
+    private val codec: Base64Codec = B64,
+    /** The bytes free where incoming files are written - see [IncomingFiles]. */
+    freeBytes: () -> Long = fileStore::freeBytes,
 ) {
 
     private val connections = ConcurrentHashMap<String, PeerLink>()
@@ -94,7 +101,26 @@ class SyncManager(
     }
 
     /** Incoming chunk streams, one sender's per file - see [IncomingFiles]. */
-    private val incoming = IncomingFiles<PeerLink>(fileStore, sizeHint = ::expectedSizeOf)
+    private val incoming = IncomingFiles<PeerLink>(
+        fileStore,
+        sizeHint = ::expectedSizeOf,
+        freeBytes = freeBytes,
+        isPaced = { it.fileAck },
+    )
+
+    /**
+     * The file streams going out that file_ack paces, by [streamKey]: the window each ack moves - see
+     * [AckWindow] and [streamFileToPeer].
+     */
+    private val ackWindows = ConcurrentHashMap<String, AckWindow>()
+
+    /**
+     * Acks waiting to go out, one queue per paced link, written in order by their own coroutine - see
+     * [ackChunk]. Never from the inbound handler itself: a send waits behind this device's own chunk
+     * writes, and a read loop stuck there could leave two devices streaming to each other each waiting
+     * on the other. A sender keeps at most a window of chunks out per stream, so a queue stays short.
+     */
+    private val ackOutboxes = ConcurrentHashMap<PeerLink, Channel<String>>()
 
     /** See [takeConvenienceSlot]: the time (Unix milliseconds) of the last convenience item applied, and when. */
     private var lastConvenience: Pair<Long, Long>? = null
@@ -197,6 +223,12 @@ class SyncManager(
 
         /** Answers in [outbox] not written yet. */
         val answersQueued = AtomicInteger()
+
+        /**
+         * When the last answer came (by [clock]), 0 before any: the request after it has [REQUEST_TIMEOUT_MS]
+         * from then, since the peer answers one request after the other - see [expireRequests].
+         */
+        var lastAnswerAt = 0L
     }
 
     private val syncStates = ConcurrentHashMap<PeerLink, SyncState>()
@@ -227,6 +259,15 @@ class SyncManager(
      * bytes are here) - and is reported, whatever it does with the clipboard.
      */
     var onEntryApplied: ((ClipboardEntry) -> Unit)? = null
+
+    /**
+     * A live entry that is one of several copied together (it carries a valid
+     * [ClipboardEntry.batch]) has just been stored. Its file's bytes, if it is
+     * a file, have been asked for, but it is not armed to go on the clipboard
+     * on its own: whoever set this collects the group and writes it in one go
+     * (see engine/IncomingBatches). Unset, such an entry is applied like any other.
+     */
+    var onBatchMember: ((ClipboardEntry) -> Unit)? = null
 
     /**
      * A live entry was stored without being applied yet: a file's, still
@@ -346,7 +387,7 @@ class SyncManager(
         // handler that is slower than the network (two JSON parses, a base64
         // decode and a disk write per 256 KB chunk) then slows the sender
         // through TCP, where an unbounded queue used to hold however much of
-        // a 1 GB file the phone could be sent before it ran out of memory.
+        // a big file the phone could be sent before it ran out of memory.
         // A message that never reaches its handler - the inbox was cancelled
         // with it inside - still gives its large-message permit back.
         val inbox = Channel<Inbound>(Limits.INBOX_CAPACITY) { it.release() }
@@ -368,11 +409,13 @@ class SyncManager(
             }
         }
         scope.launch { handleInOrder(inbox, conn) }
+        if (conn.fileAck) startAckOutbox(conn)
         // Off the read loop - what comes of it is a trust-store write.
         conn.onSessionProven = { scope.launch(Dispatchers.IO) { onSessionProven?.invoke(conn) } }
         conn.onDisconnected = {
             // Whatever it delivered before it went is still handled.
             inbox.close()
+            ackOutboxes.remove(conn)?.close()
             onConnectionClosed?.invoke(conn)
             // Evict only if the map still points at THIS connection. Removing
             // by device id alone meant a stale link's teardown deleted the
@@ -401,6 +444,7 @@ class SyncManager(
         // this peer (if anything) is left exactly as it was.
         if (conn.isClosed) {
             inbox.close()
+            ackOutboxes.remove(conn)?.close()
             return
         }
 
@@ -474,10 +518,15 @@ class SyncManager(
         onConnectionsChanged?.invoke(0)
     }
 
-    /** Periodic housekeeping: gives up on file streams and requests that have gone quiet. */
+    /**
+     * Periodic housekeeping: gives up on file streams and requests that have gone quiet. A file whose stream
+     * stopped is asked for again, as for any stream that broke off: a paced sender gave it up after 30 s
+     * without an ack, and an older one's link would have closed if it were gone.
+     */
     fun tidyTransfers() {
         val stale = incoming.dropStale()
         if (stale.isNotEmpty()) onLog?.invoke("${stale.size} stalled file transfer(s) abandoned")
+        stale.forEach { requestAgain(it, connections.values) }
         expireRequests()
     }
 
@@ -526,7 +575,7 @@ class SyncManager(
 
     private suspend fun sendHistoryBatch(conn: PeerLink) {
         if (!trust.isTrusted(conn.peerDeviceId)) return
-        val selection = selectForRelay(history.all())
+        val selection = selectForRelay(newestForV1(history.all()))
         if (selection.skipped > 0) {
             onLog?.invoke("${selection.skipped} large item(s) left out of the history sent to ${shortIdOf(conn.peerDeviceId)}")
         }
@@ -646,9 +695,10 @@ class SyncManager(
 
     /**
      * Asks [state]'s peer for what its last head lists and this device lacks (and has not asked someone else
-     * for): the newest of those first and alone, which will go on the clipboard, then the rest in one request.
+     * for): the newest of those first and alone, which will go on the clipboard, then the rest in requests of
+     * at most [Protocol.SPLIT_REQUEST_KEYS] keys, newest first, all sent straight away (see [splitRequests]).
      * With [convenienceOwed] false there is no such item to wait for (it came already from a peer that went
-     * away), and what is wanted goes in a single request that applies nothing. Under [syncLock].
+     * away), and what is wanted goes in requests that apply nothing. Under [syncLock].
      */
     private fun ask(state: SyncState, convenienceOwed: Boolean): Boolean {
         val head = state.head ?: return false
@@ -662,15 +712,9 @@ class SyncManager(
         if (wanted.isEmpty()) return false
         val now = clock()
         val sync = ++state.syncCount
-        val requests = if (convenienceOwed) {
-            listOfNotNull(
-                Outstanding(listOf(wanted.first()), convenience = true, sentAt = now, expectedSize = wanted.size, sync = sync),
-                wanted.drop(1).takeIf { it.isNotEmpty() }?.let {
-                    Outstanding(it, convenience = false, sentAt = now, expectedSize = 0, sync = sync)
-                },
-            )
-        } else {
-            listOf(Outstanding(wanted, convenience = false, sentAt = now, expectedSize = 0, sync = sync))
+        val requests = splitRequests(wanted, convenienceOwed).mapIndexed { i, keys ->
+            val convenience = convenienceOwed && i == 0
+            Outstanding(keys, convenience, sentAt = now, expectedSize = if (convenience) wanted.size else 0, sync = sync)
         }
         for (request in requests) {
             state.queue.addLast(request)
@@ -712,7 +756,7 @@ class SyncManager(
      */
     private fun takeOutstanding(conn: PeerLink): Outstanding? = synchronized(syncLock) {
         val state = syncStates[conn] ?: return null
-        state.queue.removeFirstOrNull()
+        state.queue.removeFirstOrNull()?.also { state.lastAnswerAt = clock() }
     }
 
     /**
@@ -870,18 +914,23 @@ class SyncManager(
     }
 
     /**
-     * Gives up on every request that has gone unanswered for [REQUEST_TIMEOUT_MS] (no retry on the same
-     * connection - the next one does the work), and on a v1.5 head whose batch never came. A stack that was
-     * waiting for them stops waiting. A request given up on stays in its queue as an expired marker, so that
-     * its answer, if it comes after all, is paired with it (see [Outstanding.expired]).
+     * Gives up on the requests of a peer that has answered nothing for [REQUEST_TIMEOUT_MS] (no retry on the
+     * same connection - the next one does the work), and on a v1.5 head whose batch never came. The timeout
+     * is per request: the peer answers in order, so the one at the front of the queue has its 90 s from when it
+     * was sent or the answer before it came, whichever is later; when it runs out, the peer is not answering,
+     * and the requests behind it are given up with it. A stack that was waiting for them stops waiting. A
+     * request given up on stays in its queue as an expired marker, so that its answer, if it comes after all,
+     * is paired with it (see [Outstanding.expired]).
      */
     fun expireRequests(now: Long = clock()) {
         val settled = ArrayList<Long>()
         synchronized(syncLock) {
             for (state in syncStates.values) {
+                val front = state.queue.firstOrNull { !it.expired } ?: continue
+                if (now - maxOf(front.sentAt, state.lastAnswerAt) < REQUEST_TIMEOUT_MS) continue
                 var dropped = 0
                 for (request in state.queue) {
-                    if (request.expired || now - request.sentAt < REQUEST_TIMEOUT_MS) continue
+                    if (request.expired) continue
                     request.expired = true
                     request.keys.forEach { if (pending[it] === state.conn) pending.remove(it) }
                     dropped++
@@ -966,7 +1015,14 @@ class SyncManager(
                 // so old that it was stored only to be evicted at once, so a
                 // deleted or ancient item is neither stored nor applied.
                 if (history.addAllNew(listOf(entry), Arrival.Live) { stored -> onLiveStored?.invoke(stored) }.isEmpty()) return
-                applyAndReport(entry)
+                val collect = onBatchMember
+                if (entry.batch != null && collect != null) {
+                    // Its bytes are wanted, but it goes on the clipboard with its group, not on its own.
+                    fetchWithoutApplying(entry)
+                    collect(entry)
+                } else {
+                    applyAndReport(entry)
+                }
             }
 
             // On a v2 connection the head is the keys and tombstones of the peer's history, and a
@@ -1002,6 +1058,8 @@ class SyncManager(
             // parsers refuse anything else - so a peer can only ever name a
             // blob in the FileStore, never a path to one of this app's files.
             Protocol.TYPE_FILE_CHUNK -> handleFileChunk(envelope.payload, conn)
+
+            Protocol.TYPE_FILE_ACK -> if (conn.fileAck) handleFileAck(envelope.payload, conn) else logUnknownType(envelope.type)
 
             Protocol.TYPE_FILE_REQUEST -> {
                 val request = FileRequestMessage.parse(envelope.payload) ?: return
@@ -1288,11 +1346,18 @@ class SyncManager(
         sendFileRequest(fileHash, live)
     }
 
-    /** Reads incrementally so memory stays bounded to one chunk regardless of file size. */
+    /**
+     * Reads incrementally so memory stays bounded to one chunk regardless of file size. On a link that
+     * paces with file_ack ([PeerLink.fileAck]) at most [Limits.FILE_ACK_WINDOW] chunks are out unacknowledged,
+     * and the stream is given up when no ack comes for [Limits.FILE_ACK_TIMEOUT_MS] while chunks wait.
+     */
     suspend fun streamFileToPeer(conn: PeerLink, file: File, fileHash: String) {
         if (!trust.isTrusted(conn.peerDeviceId)) return
         val key = "${conn.peerDeviceId}:$fileHash"
         if (!streamingInFlight.add(key)) return // see streamingInFlight's comment
+        val window = if (conn.fileAck) AckWindow(Limits.FILE_ACK_WINDOW, fileAckTimeoutMs) else null
+        val ackKey = streamKey(conn, fileHash)
+        window?.let { ackWindows[ackKey] = it }
         try {
             withContext(Dispatchers.IO) {
                 if (!file.exists()) return@withContext
@@ -1311,14 +1376,21 @@ class SyncManager(
                 }
                 var sent = 0L
                 var chunkIndex = 0
+                var complete = false
                 file.inputStream().use { stream ->
                     val buffer = ByteArray(CHUNK_SIZE)
                     while (sent < totalSize) {
                         // Stops mid-file for a peer removed while it was streaming.
                         if (conn.isClosed || !trust.isTrusted(conn.peerDeviceId)) return@use
+                        if (window != null && !window.awaitRoom()) {
+                            onLog?.invoke("no file_ack from ${shortIdOf(conn.peerDeviceId)} for a while - file stream given up")
+                            return@use
+                        }
                         val read = stream.read(buffer)
                         if (read <= 0) break
                         sent += read
+                        // Counted before it is written: an ack for it may be handled before send returns.
+                        window?.onSent(chunkIndex)
                         conn.send(
                             Protocol.envelope(
                                 Protocol.TYPE_FILE_CHUNK,
@@ -1326,29 +1398,80 @@ class SyncManager(
                                     fileHash = fileHash,
                                     chunkIndex = chunkIndex,
                                     isLast = sent >= totalSize,
-                                    dataBase64 = B64.encode(buffer.copyOfRange(0, read)),
+                                    dataBase64 = codec.encode(buffer.copyOfRange(0, read)),
                                 ).toJson(),
                             ),
                         )
                         chunkIndex++
                     }
+                    complete = sent >= totalSize
                 }
+                // Still this stream's until the receiver is done with it: a request for the same file
+                // meanwhile must not start a second one beside it. A stream given up or cut short is
+                // let go at once, so the receiver's request for it starts a new one.
+                if (complete) window?.awaitAll()
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
             // Peer disconnected mid-transfer - nothing further to do.
         } finally {
+            window?.let { ackWindows.remove(ackKey, it) }
             streamingInFlight.remove(key)
         }
     }
 
+    /** An ack for a stream this device is sending to [conn]: it may send more. Any other is ignored. */
+    private fun handleFileAck(payload: String, conn: PeerLink) {
+        val ack = FileAckMessage.parse(payload) ?: return
+        ackWindows[streamKey(conn, ack.fileHash)]?.onAck(ack.chunkIndex)
+    }
+
+    /** One outgoing stream: a peer and a file, the hash in either spelling. */
+    private fun streamKey(conn: PeerLink, fileHash: String) = "${conn.peerDeviceId}:${fileHash.lowercase()}"
+
+    /** The queue [ackChunk] fills for [conn] and the coroutine that writes it - see [ackOutboxes]. */
+    private fun startAckOutbox(conn: PeerLink) {
+        val outbox = Channel<String>(Channel.UNLIMITED)
+        ackOutboxes[conn] = outbox
+        scope.launch(Dispatchers.IO) {
+            for (message in outbox) {
+                try {
+                    conn.send(message)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    // The link ended; its read loop says so.
+                }
+            }
+        }
+    }
+
+    /**
+     * Tells a sender that paces with file_ack that this chunk is dealt with - written, or ignored, or of no
+     * use - so it may send more. Every chunk gets one, or its sender would stall. Queued, never written
+     * here - see [ackOutboxes].
+     */
+    private fun ackChunk(conn: PeerLink, fileHash: String, chunkIndex: Int) {
+        if (!conn.fileAck) return
+        val message = Protocol.envelope(Protocol.TYPE_FILE_ACK, FileAckMessage(fileHash, chunkIndex).toJson())
+        ackOutboxes[conn]?.trySend(message)
+    }
+
     private suspend fun handleFileChunk(payload: String, conn: PeerLink) = withContext(Dispatchers.IO) {
         val chunk = FileChunkMessage.parse(payload) ?: return@withContext
+        try {
+            receiveChunk(chunk, conn)
+        } finally {
+            ackChunk(conn, chunk.fileHash, chunk.chunkIndex)
+        }
+    }
+
+    private fun receiveChunk(chunk: FileChunkMessage, conn: PeerLink) {
         // Empty is a chunk too: iOS ends an empty file - or one that shrank
         // while it was sending - with one.
-        val bytes = if (chunk.dataBase64.isEmpty()) ByteArray(0) else B64.decodeOrNull(chunk.dataBase64)
-        if (bytes == null) return@withContext
+        val bytes = if (chunk.dataBase64.isEmpty()) ByteArray(0) else codec.decodeOrNull(chunk.dataBase64)
+        if (bytes == null) return
 
         when (val result = incoming.receive(conn, chunk, bytes)) {
             IncomingFiles.Result.Written -> Unit
@@ -1367,6 +1490,9 @@ class SyncManager(
             // under way when another sender's copy failed, say. With nobody
             // else sending it now, this one may as well start over.
             IncomingFiles.Result.Ignored -> if (chunk.isLast) requestAgain(chunk.fileHash, listOf(conn))
+            // Not asked for again while the disk is full: a device connecting asks once more.
+            IncomingFiles.Result.NoRoom -> onLog?.invoke("not enough free space for an incoming file - discarding")
+            IncomingFiles.Result.Discarded -> Unit
         }
     }
 
@@ -1424,6 +1550,27 @@ class SyncManager(
 
     companion object {
         const val CHUNK_SIZE = 256 * 1024
+
+        /**
+         * The requests one sync sends for its [wanted] keys (newest first): with [convenienceOwed], the newest
+         * alone first - it is the one for the clipboard, and comes fast - then the rest in requests of at most
+         * [Protocol.SPLIT_REQUEST_KEYS] keys, newest first. Each is answered by its own history_batch, so no
+         * answer is much bigger than a 25-item history's whole batch was.
+         */
+        internal fun splitRequests(wanted: List<String>, convenienceOwed: Boolean): List<List<String>> {
+            if (wanted.isEmpty()) return emptyList()
+            val first = if (convenienceOwed) listOf(listOf(wanted.first())) else emptyList()
+            val rest = if (convenienceOwed) wanted.drop(1) else wanted
+            return first + rest.chunked(Protocol.SPLIT_REQUEST_KEYS)
+        }
+
+        /** The newest [Protocol.V1_HISTORY_ITEMS] of [entries], in their own order: what a version 1 peer is sent. */
+        internal fun newestForV1(entries: List<ClipboardEntry>): List<ClipboardEntry> {
+            if (entries.size <= Protocol.V1_HISTORY_ITEMS) return entries
+            val newest = Collections.newSetFromMap(java.util.IdentityHashMap<ClipboardEntry, Boolean>())
+            entries.sortedByDescending { DotNetTimestamp.canonical(it.timestamp) }.take(Protocol.V1_HISTORY_ITEMS).forEach { newest.add(it) }
+            return entries.filter { it in newest }
+        }
 
         /** See [requestAgain]. */
         private const val MAX_RETRIES = 3

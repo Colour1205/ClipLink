@@ -14,7 +14,6 @@ import io.uaena.cliplink.core.B64
 import io.uaena.cliplink.core.ClipboardEntry
 import io.uaena.cliplink.core.ContentPrint
 import io.uaena.cliplink.net.FilePayload
-import io.uaena.cliplink.share.ShareIntake
 import io.uaena.cliplink.share.isShareableUri
 import io.uaena.cliplink.store.FileNames
 import io.uaena.cliplink.store.FileStore
@@ -36,9 +35,6 @@ sealed interface Capture {
 
     /** A copied file, already in the FileStore under [hash]. */
     data class Payload(val fileName: String, val hash: String, val size: Long) : Capture
-
-    /** A copied file over the 1 GB a synced file may be - nothing of it kept. */
-    data class TooLarge(val fileName: String) : Capture
 
     /** A clip this app put there itself - already synced, so nothing to send. */
     data object Ours : Capture
@@ -173,9 +169,6 @@ class ClipboardBridge(private val context: Context, private val fileStore: FileS
         false
     }
 
-    /** Too big to remember by identity: a file over 1 GB, which a repeat tap would otherwise stream and hash again. */
-    private var tooLargeMemo: Pair<String, Capture.TooLarge>? = null
-
     /**
      * Null when the clipboard is empty, unreadable (backgrounded), or holds
      * nothing we handle. [known] says whether content is already synced, by
@@ -206,7 +199,7 @@ class ClipboardBridge(private val context: Context, private val fileStore: FileS
         item.uri?.let { uri ->
             // The same clip as last time: another app's file left on the
             // clipboard is still there on every resume, and reading it means
-            // streaming up to 1 GB into the store and hashing it, only for the
+            // streaming all of it into the store and hashing it, only for the
             // engine to find it already synced afterwards (see [lastWrite]) - so
             // it is recognised first, by what is cheap to compare.
             val identity = clipIdentity(uri, description)
@@ -235,8 +228,7 @@ class ClipboardBridge(private val context: Context, private val fileStore: FileS
      * `file:///data/user/0/io.uaena.cliplink/shared_prefs/...` on the
      * clipboard would get this app's private files synced out.
      *
-     * Never read whole: streamed into the FileStore, up to the 1 GB a share
-     * may be. Only an image small enough to travel inline is held in memory,
+     * Never read whole: streamed into the FileStore, however big it is. Only an image small enough to travel inline is held in memory,
      * to become a PNG; a bigger one, or one that doesn't decode - an empty
      * file, an SVG - goes as the file it is. Every miss is null rather than a
      * crash: the on-open capture would otherwise crash the app on every open
@@ -307,7 +299,6 @@ class ClipboardBridge(private val context: Context, private val fileStore: FileS
      * as the same bytes are the same content either way.
      */
     private fun unchangedUriClip(identity: String, known: (Set<String>, Set<String>) -> Boolean): Capture? {
-        tooLargeMemo?.takeIf { it.first == identity }?.let { return it.second }
         val hash = prefs.getString(URI_CLIP_HASH_KEY, null)?.lowercase() ?: return null
         if (prefs.getString(URI_CLIP_KEY, null) != identity) return null
         return if (known(setOf("f:$hash", "i:$hash"), setOf(hash))) Capture.Ours else null
@@ -317,11 +308,6 @@ class ClipboardBridge(private val context: Context, private val fileStore: FileS
         val hash = when (capture) {
             is Capture.Payload -> capture.hash
             is Capture.Image -> FileStore.hashOf(capture.pngBytes)
-            is Capture.TooLarge -> {
-                tooLargeMemo = identity to capture
-                return
-            }
-
             else -> return
         }
         // Persisted: the clipboard outlives this process, and without it the
@@ -331,7 +317,7 @@ class ClipboardBridge(private val context: Context, private val fileStore: FileS
 
     private fun store(uri: Uri, input: InputStream): Capture {
         val name = displayName(uri)
-        val stored = fileStore.importStream(input, ShareIntake.MAX_FILE_BYTES) ?: return Capture.TooLarge(name)
+        val stored = fileStore.importStream(input) ?: throw IOException("couldn't store $name")
         return Capture.Payload(name, stored.hash, stored.size)
     }
 
@@ -406,48 +392,62 @@ class ClipboardBridge(private val context: Context, private val fileStore: FileS
      * copied to a human-named file first (see [contentUriFor]). [counted]:
      * [noteIncoming] counted this write already, when it was queued.
      */
-    fun apply(entry: ClipboardEntry, counted: Boolean = false): Boolean {
+    fun apply(entry: ClipboardEntry, counted: Boolean = false): Boolean = applyAll(listOf(entry), counted)
+
+    /**
+     * Writes several received entries - a group copied together on another
+     * device - onto the clipboard in ONE write, in the order given: one clip
+     * with an item per entry (a text's text, a picture's or file's URI), so a
+     * paste target that takes several gets every one, not only the last. A
+     * member that can't be put there (an evicted blob, a bad picture) is left
+     * out; false when none could, and the clipboard keeps what it had. Same
+     * rules as [apply] otherwise.
+     */
+    fun applyAll(entries: List<ClipboardEntry>, counted: Boolean = false): Boolean {
         return try {
-            val written: String = when (entry.type) {
-                ClipboardEntry.TYPE_TEXT -> {
-                    manager.setPrimaryClip(ClipData.newPlainText(CLIP_LABEL, entry.content))
-                    ContentPrint.text(entry.content)
-                }
-
-                ClipboardEntry.TYPE_IMAGE -> {
-                    val bytes = B64.decodeOrNull(entry.content) ?: return false
-                    val hash = FileStore.hashOf(bytes)
-                    // Images travel inline in the entry, but the clipboard
-                    // needs a URI - so the bytes get parked in the blob cache
-                    // purely to have something FileProvider can hand out.
-                    if (!fileStore.exists(hash)) fileStore.write(hash, bytes)
-                    manager.setPrimaryClip(uriClip(fileStore.path(hash), "$hash.png", "image/png"))
-                    ContentPrint.image(bytes)
-                }
-
-                ClipboardEntry.TYPE_FILE -> {
-                    val payload = FilePayload.parse(entry.content) ?: return false
-                    if (!fileStore.exists(payload.fileHash)) return false
-                    manager.setPrimaryClip(
-                        uriClip(
-                            fileStore.path(payload.fileHash),
-                            payload.fileName,
-                            guessMimeType(payload.fileName),
-                        ),
-                    )
-                    ContentPrint.file(payload.fileHash)
-                }
-
-                else -> null
-            } ?: return false
+            val parts = entries.mapNotNull(::clipPartOf)
+            if (parts.isEmpty()) return false
+            val clip = ClipData(ClipDescription(CLIP_LABEL, parts.map { it.mimeType }.distinct().toTypedArray()), parts[0].item)
+            parts.drop(1).forEach { clip.addItem(it.item) }
+            manager.setPrimaryClip(clip)
             if (!counted) generationCounter.incrementAndGet()
-            rememberWrite(setOf(written))
+            rememberWrite(parts.mapTo(LinkedHashSet()) { it.print })
             true
         } catch (e: Exception) {
             false
         } catch (e: OutOfMemoryError) {
             false // an image's base64 and bytes at once, for one
         }
+    }
+
+    /** One entry as a clip item: the item, its MIME type, and the print [lastWrite] records it by. */
+    private class ClipPart(val item: ClipData.Item, val mimeType: String, val print: String)
+
+    /** [entry] made ready for the clipboard, or null when it can't go there. BLOCKING, and it can throw. */
+    private fun clipPartOf(entry: ClipboardEntry): ClipPart? = when (entry.type) {
+        ClipboardEntry.TYPE_TEXT ->
+            ClipPart(ClipData.Item(entry.content), ClipDescription.MIMETYPE_TEXT_PLAIN, ContentPrint.text(entry.content))
+
+        ClipboardEntry.TYPE_IMAGE -> B64.decodeOrNull(entry.content)?.let { bytes ->
+            val hash = FileStore.hashOf(bytes)
+            // Images travel inline in the entry, but the clipboard
+            // needs a URI - so the bytes get parked in the blob cache
+            // purely to have something FileProvider can hand out.
+            if (!fileStore.exists(hash)) fileStore.write(hash, bytes)
+            ClipPart(ClipData.Item(contentUriFor(fileStore.path(hash), "$hash.png")), "image/png", ContentPrint.image(bytes))
+        }
+
+        ClipboardEntry.TYPE_FILE -> FilePayload.parse(entry.content)
+            ?.takeIf { fileStore.exists(it.fileHash) }
+            ?.let { payload ->
+                ClipPart(
+                    ClipData.Item(contentUriFor(fileStore.path(payload.fileHash), payload.fileName)),
+                    guessMimeType(payload.fileName),
+                    ContentPrint.file(payload.fileHash) ?: return@let null,
+                )
+            }
+
+        else -> null
     }
 
     /**
@@ -462,7 +462,7 @@ class ClipboardBridge(private val context: Context, private val fileStore: FileS
      * One copy per blob (see [sharedCopyOf]); the length check only repairs a
      * copy that was cut short.
      *
-     * BLOCKING, and it can fail: a blob can be a gigabyte, the disk can be
+     * BLOCKING, and it can fail: a blob can be many gigabytes, the disk can be
      * full, the blob can have been evicted meanwhile, and FileProvider throws
      * for a path it doesn't cover. Never call it on the main thread, and
      * expect an IOException or IllegalArgumentException (see [prepareShare]).
@@ -497,7 +497,7 @@ class ClipboardBridge(private val context: Context, private val fileStore: FileS
     /**
      * Gets one history item ready for the share sheet. BLOCKING - for the IO
      * dispatcher: a file is copied into [FileStore.sharedDir] under its own
-     * name (up to a gigabyte, hence the dispatcher), an image is decoded from
+     * name (any size, hence the dispatcher), an image is decoded from
      * its base64 and parked in the store.
      *
      * NEVER THROWS. Sharing was unguarded while Copy never was: a full disk, a
@@ -583,14 +583,6 @@ class ClipboardBridge(private val context: Context, private val fileStore: FileS
         pruneSharedDir(fileStore.sharedDir, System.currentTimeMillis(), SHARED_COPY_MAX_AGE_MS, keep)
     } catch (e: Exception) {
         0
-    }
-
-    private fun uriClip(sourceFile: File, displayName: String, mimeType: String): ClipData {
-        val uri = contentUriFor(sourceFile, displayName)
-        return ClipData(
-            ClipDescription(CLIP_LABEL, arrayOf(mimeType)),
-            ClipData.Item(uri),
-        )
     }
 
     companion object {

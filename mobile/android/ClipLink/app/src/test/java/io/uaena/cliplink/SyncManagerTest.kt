@@ -551,7 +551,7 @@ class SyncManagerTest {
     @Test
     fun `a batch bigger than the history keeps only the newest and groups only those`() {
         val peer = link()
-        val entries = (1..40).map { entry("item $it", it) }
+        val entries = (1..HistoryStore.MAX_ITEMS + 15).map { entry("item $it", it) }
 
         runBlocking { peer.deliver(batchMessage(entries)) }
         eventually("the batch") { batches.isNotEmpty() }
@@ -599,7 +599,7 @@ class SyncManagerTest {
 
     @Test
     fun `an entry older than everything a full history keeps is not new`() {
-        val kept = (100 until 125).map { entry("kept$it", it) }
+        val kept = (100 until 100 + HistoryStore.MAX_ITEMS).map { entry("kept$it", it) }
         history.addAll(kept)
         assertEquals(HistoryStore.MAX_ITEMS, history.all().size)
         val ancient = entry("ancient", 1)

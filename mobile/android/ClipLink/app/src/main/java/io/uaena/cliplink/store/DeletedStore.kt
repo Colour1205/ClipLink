@@ -24,7 +24,7 @@ class DeletedStore(context: Context) {
 
     /**
      * Parsed once, then kept in step with every write - [contains] runs for
-     * every entry that arrives, and a history_batch is up to 25 of them.
+     * every entry that arrives, and a history_batch is up to 100 of them.
      */
     private var tombstones: List<Tombstone>? = null
     private var keys: Set<String> = emptySet()

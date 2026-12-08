@@ -80,8 +80,7 @@ class ShareReceiverActivity : ComponentActivity() {
         }
 
         engine.shareIn(text, uris) { outcome ->
-            val problems = outcome.failed || outcome.unreadable > 0 || outcome.tooLarge.isNotEmpty() ||
-                outcome.skipped > 0
+            val problems = outcome.failed || outcome.unreadable > 0 || outcome.skipped > 0
             finishWith(outcome.message, if (problems) Toast.LENGTH_LONG else Toast.LENGTH_SHORT)
         }
     }

@@ -71,6 +71,8 @@ class PeerConnection private constructor(
     val newlyTrustedViaPassphrase: Boolean,
     /** What the peer's handshake says it speaks - see [HandshakeMessage.protocol]. */
     override val peerProtocol: Int = 1,
+    /** What the peer's handshake names in `Caps` - see [HandshakeMessage.caps]. */
+    override val peerCaps: Set<String> = emptySet(),
 ) : PeerLink {
 
     private val writeLock = Mutex()
@@ -416,6 +418,7 @@ class PeerConnection private constructor(
                 },
                 deviceName = ownName,
                 protocol = Protocol.VERSION,
+                caps = Protocol.CAPS.toSet(),
             )
             output.write(mine.toJson().toByteArray(Charsets.UTF_8))
             output.write(NEWLINE)
@@ -490,6 +493,7 @@ class PeerConnection private constructor(
                 wasAlreadyTrusted = effectivelyTrusted,
                 newlyTrustedViaPassphrase = passphraseVerified,
                 peerProtocol = theirs.protocol,
+                peerCaps = theirs.caps,
             )
         }
 

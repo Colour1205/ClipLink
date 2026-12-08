@@ -47,13 +47,14 @@ app therefore offers three honest paths instead:
 - the paste button on the Synced screen,
 - a share-sheet target ("ClipLink" in any app's Share menu), so anything can
   be pushed from any app without switching to ClipLink first. Text arrives as
-  text; files - one or many, photos included - arrive as files, up to 1 GB
-  each and 25 per share (the history's size). `ShareReceiverActivity` copies
+  text; files - one or many, photos included - arrive as files, of any size,
+  100 per share (the history's size), tagged as items copied together (`Batch`,
+  `core/EntryBatch.kt`). `ShareReceiverActivity` copies
   them into app storage while it still holds the read grant, toasts the
   result and finishes; ClipLink itself never opens.
 
 The first two take a copied file the same way - another app's `content://`
-URI only, streamed into app storage, up to 1 GB. A copied image up to 4096 px
+URI only, streamed into app storage, of any size. A copied image up to 4096 px
 a side goes as an inline PNG, like the other platforms send; a bigger one goes
 as the file it is.
 
@@ -144,14 +145,16 @@ few hundred MB, so what a peer can make the app hold is capped (`net/Limits.kt`)
   it only forces v1). A connection speaks v2 only when both sides sent 2 or more
   (`PeerLink.isV2`); with an older build nothing above changes. On a v2
   connection a device sends only a `history_head` of `Keys` (newest first, at most
-  25), `Times` (Unix ms) and `Deleted` (its 500 newest tombstones), never the
+  100), `Times` (Unix ms) and `Deleted` (its 500 newest tombstones), never the
   batch. The receiver applies `Deleted`, works out what it lacks and is not
-  already asking another peer for (`SyncManager.ask`, `wantedKeys`), and sends two
-  `history_request`s back to back: the newest alone (the *convenience item*, the
-  only one that goes on the clipboard), then the rest. A peer answers each with one
+  already asking another peer for (`SyncManager.ask`, `wantedKeys`), and sends its
+  `history_request`s back to back (`splitRequests`): the newest alone (the
+  *convenience item*, the only one that goes on the clipboard), then the rest in
+  requests of at most 20 keys, newest first. All the answers of one head make one
+  stack. A version 1 peer is sent only the newest 25. A peer answers each with one
   `history_batch`, in order; each connection keeps a FIFO of what it asked
   (`SyncState.queue`), and an answer nobody asked for is handled as an older
-  peer's. A request unanswered after 90 s is dropped (`expireRequests`, run from
+  peer's. A request unanswered 90 s after it was sent or the answer before it came is dropped (`expireRequests`, run from
   `tidyTransfers`) but stays in the FIFO as an expired marker: its late answer is
   paired with it and stored quietly (no clipboard, no stack, no notification). When
   two peers answer at once, a convenience item that is not newer than the one applied
@@ -167,10 +170,23 @@ few hundred MB, so what a peer can make the app hold is capped (`net/Limits.kt`)
   while closed; opened, its members stay right below it). Blocks are memory only.
   The history's trim spares the convenience item of the last sync
   (`HistoryStore.Arrival`) until the next block arrives or the app restarts.
-- **Files.** A received file may not pass 1 GB, nor the size its signed entry
-  says; at most 8 are received at once (4 per peer); a stream that stops getting
-  chunks is dropped after 5 minutes, and stray `.tmp` files are deleted at
-  start. Blobs are written to a temporary file and renamed, never in place.
+- **Files.** There is no size limit. A received file may not pass the size its
+  signed entry says, nor leave less than 256 MB free; at most 8 are received at
+  once (4 per peer); a stream that stops getting chunks is dropped after 5 minutes
+  (45 s from a peer that paces with `file-ack`), and stray `.tmp` files are deleted
+  at start. Blobs are written to a temporary file and renamed, never in place.
+- **file-ack.** The handshake names `"Caps":["file-ack"]`. When both sides name
+  it, the receiver sends `file_ack` for every chunk it has written or ignored, and
+  the sender keeps at most 8 chunks unacknowledged (`net/AckWindow.kt`), giving a
+  stream up after 30 s without an ack.
+- **Items copied together.** An entry's optional, unsigned `Batch` {Id, Index,
+  Count 2..100} is parsed, stored and relayed (`core/EntryBatch.kt`). A share of
+  several items tags them (only the last 100). Live members of a group are
+  collected (`engine/IncomingBatches.kt`, `BatchCollector.kt`) until all have
+  arrived with their bytes, or 10 s pass with no new one, and then go on the
+  clipboard in one write: one `ClipData` with an item per member
+  (`ClipboardBridge.applyAll`), unless something newer reached the clipboard
+  meanwhile.
 
 ## The pairing QR code is a link
 
@@ -191,7 +207,7 @@ A toast is for what the screen doesn't already show: a failure of something the 
   string; that is moved to the file the first time it is read, and only then
   removed from SharedPreferences (the identity key, trust store, passcode key and
   deleted-entries store are never touched). A line that can't be parsed costs
-  that entry only. The history keeps 25 items and at most 64 M characters of
+  that entry only. The history keeps 100 items and at most 256 M characters of
   content (oldest evicted first, never the last one).
 - **The passcode key** is wrapped with an AES-GCM key in the Android Keystore; a
   plain key from an older build is wrapped when it is first read. If the Keystore

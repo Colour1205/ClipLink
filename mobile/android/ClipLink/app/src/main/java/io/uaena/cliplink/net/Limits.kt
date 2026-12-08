@@ -32,11 +32,26 @@ object Limits {
     /** What one history_batch carries, in characters of content, newest entries first. */
     const val MAX_BATCH_CHARS = 16 * 1024 * 1024
 
-    /** What the history keeps in memory and on disk, in characters of content - see HistoryStore. */
-    const val MAX_STORED_CHARS = 64L * 1024 * 1024
+    /**
+     * What the history keeps in memory and on disk, in characters of content - see HistoryStore. Sized so
+     * that a full history of 100 items is not trimmed below 100 in normal use (it was 64M for 25).
+     */
+    const val MAX_STORED_CHARS = 256L * 1024 * 1024
 
-    /** A received file's size: the same 1 GB a file may be to send. */
-    const val MAX_FILE_BYTES = 1L shl 30
+    /**
+     * Free space an incoming file must leave on this device's disk, or its stream is refused. There is no
+     * size cap on a file: the size its signed entry states, and this, bound what a peer can write here.
+     */
+    const val MIN_FREE_BYTES = 256L * 1024 * 1024
+
+    /** file-ack: chunks a sender keeps sent and not yet acknowledged (2 MiB of file). */
+    const val FILE_ACK_WINDOW = 8
+
+    /** file-ack: a sender with chunks waiting gives the stream up after this long without an ack. */
+    const val FILE_ACK_TIMEOUT_MS = 30_000L
+
+    /** file-ack: a receiver gives up a paced stream that has brought nothing new for this long. */
+    const val PACED_STREAM_IDLE_MS = 45_000L
 
     /** Files being received at once, from everyone, and from any one peer. */
     const val MAX_INCOMING_STREAMS = 8

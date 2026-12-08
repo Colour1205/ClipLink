@@ -215,9 +215,9 @@ class SyncPlacementTest {
     // ---- what the trim spares ----------------------------------------------------------------------
 
     private fun fullHistory(history: HistoryStore): List<ClipboardEntry> {
-        val kept = (100 until 125).map { entryOf("kept$it", it) }
+        val kept = (100 until 100 + HistoryStore.MAX_ITEMS).map { entryOf("kept$it", it) }
         history.addAll(kept)
-        assertEquals(25, history.all().size)
+        assertEquals(HistoryStore.MAX_ITEMS, history.all().size)
         return kept
     }
 
@@ -232,7 +232,7 @@ class SyncPlacementTest {
 
         // The newest of the new ones is the one spared; the other is older than all and is trimmed.
         assertEquals(listOf(b), stored)
-        assertEquals(25, history.all().size)
+        assertEquals(HistoryStore.MAX_ITEMS, history.all().size)
         assertTrue(history.all().contains(b))
         assertFalse(history.all().contains(kept.first()))
         assertTrue(history.all().contains(kept.last()))
@@ -270,7 +270,7 @@ class SyncPlacementTest {
         assertTrue(history.addAllNew(listOf(skipped), Arrival.Sync, protectFront = { false }).isEmpty())
         assertTrue(history.all().contains(c1))
         assertFalse(history.all().contains(skipped))
-        assertEquals(25, history.all().size)
+        assertEquals(HistoryStore.MAX_ITEMS, history.all().size)
 
         // Again, and a skipped item that comes with others: c1 is still spared.
         val skipped2 = entryOf("skipped2", 3)
@@ -278,14 +278,14 @@ class SyncPlacementTest {
         val stored = history.addAllNew(listOf(more, skipped2), Arrival.Sync, protectFront = { false })
         assertEquals(listOf(more), stored)
         assertTrue(history.all().contains(c1))
-        assertEquals(25, history.all().size)
+        assertEquals(HistoryStore.MAX_ITEMS, history.all().size)
 
         // An item that does get the clipboard moves the protection: c1 is trimmed by age from now on.
         val c3 = entryOf("c3", 4)
         history.addAllNew(listOf(c3), Arrival.Sync, protectFront = { true })
         assertTrue(history.all().contains(c3))
         assertFalse(history.all().contains(c1))
-        assertEquals(25, history.all().size)
+        assertEquals(HistoryStore.MAX_ITEMS, history.all().size)
     }
 
     @Test
@@ -305,10 +305,10 @@ class SyncPlacementTest {
         history.addAllNew(listOf(c), Arrival.Sync)
         assertTrue(history.all().contains(c))
 
-        // A later live item: c is the oldest and goes, the total stays 25.
+        // A later live item: c is the oldest and goes, the total stays MAX_ITEMS.
         history.addAll(listOf(entryOf("live", 200)))
         assertFalse(history.all().contains(c))
-        assertEquals(25, history.all().size)
+        assertEquals(HistoryStore.MAX_ITEMS, history.all().size)
     }
 
     @Test
@@ -320,14 +320,14 @@ class SyncPlacementTest {
         // The rest of the sync arrives: c1 is still spared, other old entries are the ones to go.
         history.addAllNew(listOf(entryOf("more", 150), entryOf("more2", 151)), Arrival.SyncMore)
         assertTrue(history.all().contains(c1))
-        assertEquals(25, history.all().size)
+        assertEquals(HistoryStore.MAX_ITEMS, history.all().size)
 
         // A newer sync with its own item: c1 is trimmed by age from now on, the new one is spared.
         val c2 = entryOf("c2", 2)
         history.addAllNew(listOf(c2), Arrival.Sync)
         assertTrue(history.all().contains(c2))
         assertFalse(history.all().contains(c1))
-        assertEquals(25, history.all().size)
+        assertEquals(HistoryStore.MAX_ITEMS, history.all().size)
     }
 
     @Test
@@ -342,7 +342,7 @@ class SyncPlacementTest {
         assertTrue(reopened.all().contains(c))
         reopened.addAll(listOf(entryOf("live", 200)))
         assertFalse(reopened.all().contains(c))
-        assertEquals(25, reopened.all().size)
+        assertEquals(HistoryStore.MAX_ITEMS, reopened.all().size)
     }
 
     @Test
@@ -357,7 +357,7 @@ class SyncPlacementTest {
         assertEquals(listOf(mid), stored)
         history.addAllNew(listOf(entryOf("more", 200)), Arrival.SyncMore)
         assertTrue(history.all().contains(mid))
-        assertEquals(25, history.all().size)
+        assertEquals(HistoryStore.MAX_ITEMS, history.all().size)
     }
 
     @Test

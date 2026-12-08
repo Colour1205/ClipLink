@@ -81,7 +81,7 @@ object ContentPrint {
  * and captures are checked, against every entry on every change. Keyed by the
  * entry's deletion key (its signature), which no two entries share; the
  * content's length guards against a stale answer all the same. Bounded - the
- * history is 25 entries, and a cache that is cleared now and then costs only
+ * history is 100 entries, and a cache that is cleared now and then costs only
  * one more round of hashing.
  */
 class ContentKeys(private val codec: Base64Codec = B64) {

@@ -47,6 +47,14 @@ internal fun eventually(what: String, timeoutMs: Long = 5_000, condition: () -> 
     }
 }
 
+/** android.util.Base64 is not there on a plain JVM: this stands in for it where bytes travel. */
+internal object JvmBase64 : io.uaena.cliplink.core.Base64Codec {
+    override fun encode(bytes: ByteArray): String = java.util.Base64.getEncoder().encodeToString(bytes)
+
+    override fun decodeOrNull(text: String?): ByteArray? =
+        if (text.isNullOrEmpty()) null else runCatching { java.util.Base64.getDecoder().decode(text) }.getOrNull()
+}
+
 /** Messages as they are on the wire. */
 internal object Wire {
     fun entry(e: ClipboardEntry) = Protocol.envelope(Protocol.TYPE_ENTRY, e.toJson().toString())
@@ -101,7 +109,11 @@ internal class Tombstones {
 }
 
 /** A connection that records what it is sent and lets the test play the read loop. */
-internal class V2Link(override val peerDeviceId: String, override val peerProtocol: Int = 2) : PeerLink {
+internal class V2Link(
+    override val peerDeviceId: String,
+    override val peerProtocol: Int = 2,
+    override val peerCaps: Set<String> = emptySet(),
+) : PeerLink {
     val sent = CopyOnWriteArrayList<String>()
 
     @Volatile
@@ -123,7 +135,12 @@ internal class V2Link(override val peerDeviceId: String, override val peerProtoc
         while (holdSends && !isClosed) delay(5)
         if (isClosed) throw IOException("closed")
         sent.add(message)
+        afterSend?.invoke(message)
     }
+
+    /** Runs inside [send], once the message is out and before send returns. */
+    @Volatile
+    var afterSend: (suspend (String) -> Unit)? = null
 
     override fun listen() = Unit
 

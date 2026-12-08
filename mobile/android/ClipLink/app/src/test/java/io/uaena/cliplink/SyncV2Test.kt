@@ -3,6 +3,7 @@ package io.uaena.cliplink
 import io.uaena.cliplink.core.ClipboardEntry
 import io.uaena.cliplink.net.HistoryHead
 import io.uaena.cliplink.net.Protocol
+import io.uaena.cliplink.store.HistoryStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -154,7 +155,7 @@ class SyncV2Test {
 
     @Test
     fun `an item older than everything a full history keeps is not asked for, the first one neither`() {
-        me.history.addAll((100..124).map { entryOf("l$it", it) })
+        me.history.addAll((100 until 100 + HistoryStore.MAX_ITEMS).map { entryOf("l$it", it) })
         val old1 = entryOf("old1", 10)
         val old2 = entryOf("old2", 11)
         val peer = link()
@@ -162,7 +163,7 @@ class SyncV2Test {
         quiet()
         // Each would be stored only to be dropped - and asked for again on every connection.
         assertTrue(peer.requests().isEmpty())
-        assertEquals(25, me.history.all().size)
+        assertEquals(HistoryStore.MAX_ITEMS, me.history.all().size)
     }
 
     @Test
@@ -334,12 +335,12 @@ class SyncV2Test {
 
     @Test
     fun `a convenience answer older than everything here is stored by time, and a late one is trimmed like any other`() {
-        me.history.addAll((100..123).map { entryOf("kept$it", it) })
+        me.history.addAll((100 until 99 + HistoryStore.MAX_ITEMS).map { entryOf("kept$it", it) })
         val peer = link()
         runBlocking { peer.deliver(Wire.headOf(listOf(c))) }
         eventually("the request") { peer.requests().size == 1 }
         runBlocking { peer.deliver(Wire.batch(listOf(c))) }
-        eventually("c in") { me.history.all().size == 25 }
+        eventually("c in") { me.history.all().size == HistoryStore.MAX_ITEMS }
         quiet()
         // Not fresh: nothing on the clipboard, no block on top, nothing spared - c is simply the oldest card.
         assertTrue(me.applied.isEmpty())
@@ -355,7 +356,7 @@ class SyncV2Test {
         me.sync.expireRequests()
         runBlocking { peer.deliver(Wire.batch(listOf(x))) }
         quiet()
-        assertEquals(25, me.history.all().size)
+        assertEquals(HistoryStore.MAX_ITEMS, me.history.all().size)
         assertFalse(me.history.all().contains(c))
         assertTrue(me.history.all().contains(x))
         assertTrue(me.applied.isEmpty())
@@ -618,19 +619,19 @@ class SyncV2Test {
 
     @Test
     fun `the item that did not get the clipboard is not spared by the trim`() {
-        me.history.addAll((100..123).map { entryOf("kept$it", it) })
+        me.history.addAll((100 until 99 + HistoryStore.MAX_ITEMS).map { entryOf("kept$it", it) })
         val newest = entryOf("newest", 300)
         val older = entryOf("older", 150)
         val (one, two) = twoPeersEach(newest, older)
         runBlocking { one.deliver(Wire.batch(listOf(newest))) }
         eventually("newest applied") { me.applied.size == 1 }
-        assertEquals(25, me.history.all().size)
+        assertEquals(HistoryStore.MAX_ITEMS, me.history.all().size)
 
         // "older" is older than "newest": not fresh, nothing spares it - the oldest kept item goes for it, and
         // nothing else takes the clipboard.
         runBlocking { two.deliver(Wire.batch(listOf(older))) }
         quiet()
-        assertEquals(25, me.history.all().size)
+        assertEquals(HistoryStore.MAX_ITEMS, me.history.all().size)
         assertTrue(me.history.all().contains(older))
         assertFalse(me.history.all().any { it.content == "kept100" })
         assertEquals(listOf(newest), me.applied.toList())
@@ -1071,5 +1072,138 @@ class SyncV2Test {
         assertEquals(listOf(listOf(a.dk, c.dk)), peer.sentOfType(Protocol.TYPE_DELETE).map(Wire::keysOf))
         assertEquals(listOf(b), me.history.all())
         assertTrue(me.tomb.contains(a.dk) && me.tomb.contains(c.dk))
+    }
+
+    // ---- round 2: 100 items, split requests, one stack per head, Batch ----------------------------------------
+
+    /** 46 entries a peer has, oldest first: more than two requests' worth. */
+    private val many = (1..46).map { entryOf("o$it", 10 + it) }
+    private val byKey = many.associateBy { it.dk }
+
+    private fun answer(keys: List<String>) = Wire.batch(keys.map { byKey.getValue(it) })
+
+    @Test
+    fun `the newest missing key is asked alone, then the rest in requests of at most 20, newest first`() {
+        val peer = link()
+        runBlocking { peer.deliver(Wire.headOf(many)) }
+        eventually("the requests") { peer.requests().size == 4 }
+        quiet()
+        val newestFirst = many.reversed().map { it.dk }
+        assertEquals(
+            listOf(listOf(newestFirst[0]), newestFirst.subList(1, 21), newestFirst.subList(21, 41), newestFirst.subList(41, 46)),
+            peer.requests(),
+        )
+        assertTrue(peer.requests().drop(1).all { it.size <= Protocol.SPLIT_REQUEST_KEYS })
+    }
+
+    @Test
+    fun `asked again of another peer, the wanted keys are split the same way`() {
+        assertEquals(listOf(listOf("a"), listOf("b", "c")), io.uaena.cliplink.net.SyncManager.splitRequests(listOf("a", "b", "c"), true))
+        val keys = (1..45).map { "k$it" }
+        assertEquals(listOf(20, 20, 5), io.uaena.cliplink.net.SyncManager.splitRequests(keys, false).map { it.size })
+        assertEquals(keys, io.uaena.cliplink.net.SyncManager.splitRequests(keys, false).flatten())
+        assertTrue(io.uaena.cliplink.net.SyncManager.splitRequests(emptyList(), true).isEmpty())
+    }
+
+    @Test
+    fun `every answer of one head joins one stack, which settles with the last`() {
+        val peer = link()
+        runBlocking { peer.deliver(Wire.headOf(many)) }
+        eventually("the requests") { peer.requests().size == 4 }
+        val requests = peer.requests()
+        runBlocking { requests.dropLast(1).forEach { peer.deliver(answer(it)) } }
+        eventually("three answers stored") { me.history.all().size == 41 }
+        quiet()
+        assertTrue(me.settled.isEmpty())
+
+        runBlocking { peer.deliver(answer(requests.last())) }
+        eventually("all stored") { me.history.all().size == 46 }
+        eventually("settled") { me.settled.size == 1 }
+        val ids = many.map { me.tagOf(it)?.id }
+        assertTrue(ids.all { it != null })
+        assertEquals(1, ids.toSet().size)
+        // Only the newest went on the clipboard, and it is the stack's front.
+        assertEquals(listOf(many.last()), me.applied.toList())
+        assertEquals("o46", me.view().first())
+    }
+
+    @Test
+    fun `each request has 90 seconds from the answer before it`() {
+        val peer = link()
+        runBlocking { peer.deliver(Wire.headOf(many)) }
+        eventually("the requests") { peer.requests().size == 4 }
+        val requests = peer.requests()
+
+        now.addAndGet(80_000)
+        runBlocking { peer.deliver(answer(requests[0])) }
+        eventually("the first answer") { me.history.all().size == 1 }
+        // 160 s after they were sent, but only 80 s after the last answer: nothing is given up.
+        now.addAndGet(80_000)
+        me.sync.expireRequests()
+        assertTrue(me.log.none { it.startsWith("gave up") })
+        runBlocking { peer.deliver(answer(requests[1])) }
+        eventually("the second answer") { me.history.all().size == 21 }
+        assertEquals(me.tagOf(many.last())!!.id, me.tagOf(byKey.getValue(requests[1].first()))!!.id)
+
+        // Then the peer goes quiet: 90 s after its last answer, the rest are given up.
+        now.addAndGet(90_000)
+        me.sync.expireRequests()
+        eventually("given up") { me.log.any { it.startsWith("gave up waiting for 2 answer") } }
+        eventually("settled") { me.settled.size == 1 }
+    }
+
+    @Test
+    fun `an older peer is sent only the newest 25`() {
+        me.history.addAll(many)
+        val old = link("OLD", protocol = 1)
+        eventually("the batch") { old.batches().isNotEmpty() }
+        assertEquals(many.takeLast(Protocol.V1_HISTORY_ITEMS).map { it.content }.toSet(), Wire.contentsOf(old.batches().single()).toSet())
+    }
+
+    @Test
+    fun `a live entry copied with others goes to the group collector, one without goes on the clipboard`() {
+        val members = java.util.concurrent.CopyOnWriteArrayList<ClipboardEntry>()
+        me.sync.onBatchMember = { members.add(it) }
+        val tag = io.uaena.cliplink.core.EntryBatch("grp", 0, 2)
+        val tagged = entryOf("t", 5).copy(batch = tag)
+        val peer = link()
+        runBlocking {
+            peer.deliver(Wire.entry(tagged))
+            peer.deliver(Wire.entry(entryOf("plain", 6)))
+        }
+        eventually("both") { members.size == 1 && me.applied.size == 1 }
+        assertEquals(tag, members.single().batch)
+        assertEquals("plain", me.applied.single().content)
+        // Kept with the entry in the store.
+        assertEquals(tag, me.history.all().single { it.content == "t" }.batch)
+    }
+
+    @Test
+    fun `a file copied with others has its bytes asked for at once but is not armed by itself`() {
+        val members = java.util.concurrent.CopyOnWriteArrayList<ClipboardEntry>()
+        me.sync.onBatchMember = { members.add(it) }
+        val hash = "ef".repeat(32)
+        val file = ClipboardEntry(
+            io.uaena.cliplink.net.FilePayload("a.pdf", hash, 3).toJson(), ClipboardEntry.TYPE_FILE, "PEER", ts(7), "sig-f",
+            io.uaena.cliplink.core.EntryBatch("grp", 1, 2),
+        )
+        val peer = link()
+        runBlocking { peer.deliver(Wire.entry(file)) }
+        eventually("the member") { members.size == 1 }
+        eventually("the bytes asked for") { peer.sentOfType(Protocol.TYPE_FILE_REQUEST).isNotEmpty() }
+        // Not waiting to go on the clipboard on its own when the bytes come.
+        assertFalse(me.sync.tryFulfillPendingEntry(hash))
+        assertTrue(me.applied.isEmpty())
+    }
+
+    @Test
+    fun `an answer relays an entry's batch as it came`() {
+        val tagged = entryOf("t", 5).copy(batch = io.uaena.cliplink.core.EntryBatch("grp", 1, 3))
+        me.history.addAll(listOf(tagged))
+        val peer = link()
+        runBlocking { peer.deliver(Wire.request(listOf(tagged.dk))) }
+        eventually("the answer") { peer.batches().isNotEmpty() }
+        val sent = JSONArray(Wire.payload(peer.batches().single())).getJSONObject(0)
+        assertEquals(io.uaena.cliplink.core.EntryBatch("grp", 1, 3), io.uaena.cliplink.core.EntryBatch.parse(sent.getJSONObject("Batch")))
     }
 }
