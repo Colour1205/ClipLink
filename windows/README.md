@@ -150,7 +150,7 @@ Quit ClipLink first if it's running from `windows\dist`: its files are locked.
   fresh copy next to it) and never deleted. The other copies are deleted with
   their item, on **Clear synced history** and whenever ClipLink starts.
 - Log: `%LOCALAPPDATA%\ClipLink\logs\cliplink.log`, rolled over to
-  `cliplink.1.log` at 5 MB (Settings > About > Open log folder).
+  `cliplink.1.log` at 5 MB.
 - The first run from a new location may bring up a Windows Firewall prompt
   (ClipLink listens on TCP and UDP port 49000): allow private networks.
 - Coming from an older ClipLink (the WPF build, or the separate

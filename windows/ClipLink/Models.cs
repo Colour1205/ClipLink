@@ -95,11 +95,16 @@ public sealed class HistoryCard : Observable
         set
         {
             thumbnail = value;
-            Raise(nameof(Thumbnail), nameof(HasThumbnail), nameof(ShowsPlaceholder), nameof(ImageDetail), nameof(ThumbnailWidth), nameof(ThumbnailHeight), nameof(AspectRatio));
+            Raise(nameof(Thumbnail), nameof(HasThumbnail), nameof(ShowsTileName), nameof(ShowsPlaceholder), nameof(ImageDetail), nameof(ThumbnailWidth), nameof(ThumbnailHeight), nameof(AspectRatio));
         }
     }
 
     public bool HasThumbnail => thumbnail != null;
+
+    // A tile in the Files & media strip: the picture, or (no picture yet, or
+    // a file) its icon and name.
+    public bool ShowsTileName => thumbnail == null;
+    public Symbol TileSymbol => ShowsPicture ? PlaceholderSymbol : Symbol.Document;
     // The gray box standing in for the picture, while it decodes or if it
     // can't be (not for a file that is shown as one: its name takes the place).
     public bool ShowsPlaceholder => thumbnail == null && !ShowsFileName;
@@ -112,7 +117,7 @@ public sealed class HistoryCard : Observable
         {
             thumbnailFailed = value;
             Raise(nameof(ThumbnailFailed), nameof(PlaceholderSymbol), nameof(ImageDetail), nameof(ShowsFileName), nameof(ShowsPicture), nameof(ShowsPlaceholder),
-                nameof(KindText), nameof(KindSymbol), nameof(Summary), nameof(AutomationName));
+                nameof(KindText), nameof(KindSymbol), nameof(Summary), nameof(AutomationName), nameof(TileSymbol));
         }
     }
 
@@ -430,7 +435,7 @@ public sealed class HistoryCard : Observable
         Item = item;
         Raise(nameof(Item), nameof(Source), nameof(Summary), nameof(Text), nameof(PreviewText), nameof(GridPreviewText), nameof(FileName), nameof(FileDetail), nameof(ImageDetail),
             nameof(ShowsFileName), nameof(ShowsPicture), nameof(ShowsPlaceholder), nameof(KindText), nameof(KindSymbol),
-            nameof(CanCopy), nameof(CanOpen), nameof(AutomationName), nameof(Origin));
+            nameof(CanCopy), nameof(CanOpen), nameof(AutomationName), nameof(Origin), nameof(TileSymbol));
     }
 
     // The relative time moved on.
@@ -491,13 +496,14 @@ public sealed class DeviceRow : Observable
     public IReadOnlyList<string> Addresses => Listing.Addresses;
     public string? ConnectedAddress => Listing.ConnectedAddress;
 
-    // The fingerprint too: it's what that device shows for itself.
-    public string IdToolTip => $"Fingerprint: {DeviceLabel.Fingerprint(Listing.PublicKey)}\nDevice ID: {Listing.PublicKey}";
+    // Its fingerprint: what that device shows for itself (never its full id).
+    public string FingerprintToolTip => $"Fingerprint: {DeviceLabel.Fingerprint(Listing.PublicKey)}";
 
     public string AutomationName => $"{Title}, {Details}";
 
     public string RemoveLabel => $"Remove {Title}";
     public string TrustLabel => $"Trust {Title}";
+    public string PairLabel => $"Pair with {Title}";
     public string MoreLabel => $"More options for {Title}";
     public string OpenLabel => $"Open details for {Title}";
 
@@ -515,6 +521,6 @@ public sealed class DeviceRow : Observable
         Listing = listing;
         Raise(nameof(Listing), nameof(Trusted), nameof(Connected), nameof(Blocked), nameof(CanTrust), nameof(CardTheme), nameof(Title),
             nameof(Status), nameof(Details), nameof(Addresses), nameof(ConnectedAddress), nameof(AutomationName),
-            nameof(IdToolTip), nameof(RemoveLabel), nameof(TrustLabel), nameof(MoreLabel), nameof(OpenLabel));
+            nameof(FingerprintToolTip), nameof(RemoveLabel), nameof(TrustLabel), nameof(PairLabel), nameof(MoreLabel), nameof(OpenLabel));
     }
 }

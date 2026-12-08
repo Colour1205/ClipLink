@@ -1,6 +1,4 @@
 using System.ComponentModel;
-using System.Diagnostics;
-using System.IO;
 using System.Net;
 using ClipboardDaemon.Engine;
 using Microsoft.UI.Xaml;
@@ -12,8 +10,8 @@ using Windows.System;
 
 namespace ClipLink;
 
-// This PC (name and fingerprint), Pairing (the passcode),
-// Network (the Tailscale IP), General (sign-in, File Explorer, notifications), Data (clearing
+// This PC (name and fingerprint), Auto connect (its own page,
+// AutoConnectPage: the switch and the passcode), Network (the Tailscale IP), General (sign-in, File Explorer, notifications), Data (clearing
 // the synced history), About (with the updater) - and Quit, the only way to
 // end ClipLink.
 public sealed partial class SettingsPage : Page
@@ -29,7 +27,6 @@ public sealed partial class SettingsPage : Page
     // hasn't moved it.
     private object? focusLeftAt;
     private UpdatePhase announcedPhase;
-    private readonly DelayedIndicator passcodeBusy;
     private readonly DelayedIndicator updateBusy;
 
     public SettingsPage()
@@ -37,7 +34,6 @@ public sealed partial class SettingsPage : Page
         InitializeComponent();
         EngineBanner.Track(StatusBanner, host);
         WheelScroll.Attach(Scroller);
-        passcodeBusy = new DelayedIndicator(PasscodeBusy);
         updateBusy = new DelayedIndicator(UpdateProgressPanel);
         DeviceNameBox.PlaceholderText = ComputerName();
         AboutCard.Description = $"Version {App.Version}"
@@ -65,7 +61,8 @@ public sealed partial class SettingsPage : Page
         FingerprintText.Text = DeviceLabel.Fingerprint(host.Engine.DeviceId);
         UpdateTailscale(host.Engine.TailscaleAddress);
         _ = RefreshTailscaleAsync();
-        UpdatePasscode();
+        host.RefreshPasscode();
+        AutoConnectCard.Description = host.AutoConnect ? "On" : "Off";
 
         loadingToggle = true;
         try
@@ -154,86 +151,7 @@ public sealed partial class SettingsPage : Page
         TailscaleCard.Description = address ?? "";
     }
 
-    // ---- passcode ----------------------------------------------------------
-
-    private void UpdatePasscode()
-    {
-        bool set = host.HasPasscode;
-        PasscodeCard.Description = set ? "On" : "Off";
-        SetPasscodeText.Text = set ? "Change passcode" : "Set passcode";
-        PasscodeBox.PlaceholderText = set ? "New passcode" : "Passcode";
-        ClearPasscodeButton.Visibility = set ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    private void ShowPasscodeError(string? error)
-    {
-        PasscodeError.Text = error ?? "";
-        PasscodeError.Visibility = error == null ? Visibility.Collapsed : Visibility.Visible;
-    }
-
-    private void PasscodeBox_KeyDown(object sender, KeyRoutedEventArgs e)
-    {
-        if (e.Key != VirtualKey.Enter) return;
-        e.Handled = true;
-        SetPasscode_Click(sender, e);
-    }
-
-    private async void SetPasscode_Click(object sender, RoutedEventArgs e)
-    {
-        if (passcodeBusy.IsRunning) return;
-        string passcode = PasscodeBox.Password ?? "";
-        // The only rule, on every platform: not blank (it's trimmed).
-        if (passcode.Trim().Length == 0)
-        {
-            ShowPasscodeError("Enter a passcode first.");
-            PasscodeBox.Focus(FocusState.Programmatic);
-            return;
-        }
-        ShowPasscodeError(null);
-        bool hadOne = host.HasPasscode;
-        passcodeBusy.Start();
-        SetPasscodeButton.IsEnabled = ClearPasscodeButton.IsEnabled = false;
-        try
-        {
-            // Deriving the key is deliberately slow - off the UI thread.
-            if (!await host.Engine.SetPasscodeAsync(passcode))
-            {
-                ShowPasscodeError("Enter a passcode first.");
-                return;
-            }
-            PasscodeBox.Password = "";
-            host.RefreshPasscode();
-            UpdatePasscode();
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"[app] couldn't save the passcode: {ex.Message}");
-            ShowPasscodeError($"Couldn't save the passcode: {ex.Message}");
-        }
-        finally
-        {
-            passcodeBusy.Stop();
-            SetPasscodeButton.IsEnabled = ClearPasscodeButton.IsEnabled = true;
-        }
-    }
-
-    private async void ClearPasscode_Click(object sender, RoutedEventArgs e)
-    {
-        bool confirmed = await App.MainAppWindow.ConfirmAsync("Clear passcode?", null, "Clear");
-        if (!confirmed) return;
-        try
-        {
-            host.Engine.ClearPasscode();
-            ShowPasscodeError(null);
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"[app] couldn't clear the passcode: {ex.Message}");
-            ShowPasscodeError($"Couldn't clear the passcode: {ex.Message}");
-        }
-        host.RefreshPasscode();
-        UpdatePasscode();
-    }
+    private void AutoConnect_Click(object sender, RoutedEventArgs e) => App.MainAppWindow.OpenAutoConnect();
 
     // ---- general -----------------------------------------------------------
 
@@ -297,22 +215,6 @@ public sealed partial class SettingsPage : Page
             "Clear all");
         if (!confirmed) return;
         host.Engine.ClearHistory();
-    }
-
-    // ---- about -------------------------------------------------------------
-
-    private void OpenLogs_Click(object sender, RoutedEventArgs e)
-    {
-        string folder = Path.GetDirectoryName(ConsoleLog.DefaultPath)!;
-        try
-        {
-            Directory.CreateDirectory(folder);
-            Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true });
-        }
-        catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
-        {
-            App.MainAppWindow.ToastError("Couldn't open the log folder", ex.Message);
-        }
     }
 
     // ---- updates -----------------------------------------------------------

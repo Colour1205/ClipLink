@@ -59,6 +59,9 @@
     <Compile Include="..\ClipLink\Engine\Networking\FileChunkMessage.cs" Link="Engine\FileChunkMessage.cs" />
     <Compile Include="..\ClipLink\BatchGrouping.cs" Link="BatchGrouping.cs" />
     <Compile Include="..\ClipLink\ZoomMorph.cs" Link="ZoomMorph.cs" />
+    <Compile Include="..\ClipLink\DeviceSources.cs" Link="DeviceSources.cs" />
+    <Compile Include="..\ClipLink\FilesMedia.cs" Link="FilesMedia.cs" />
+    <Compile Include="..\ClipLink\WideLayout.cs" Link="WideLayout.cs" />
   </ItemGroup>
 
 </Project>

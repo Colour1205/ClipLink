@@ -50,37 +50,15 @@
                         <TextBlock x:Name="FingerprintText" Style="{StaticResource BodyStrongTextBlockStyle}" IsTextSelectionEnabled="True" />
                     </controls:SettingsCard>
 
-                    <!-- Pairing -->
-                    <TextBlock Text="Pairing" Style="{StaticResource SectionHeader}" />
-                    <controls:SettingsCard x:Name="PasscodeCard" Header="Passcode">
+                    <!-- Auto connect: its own page (the switch and the passcode). -->
+                    <controls:SettingsCard x:Name="AutoConnectCard" Header="Auto connect" Margin="0,24,0,0"
+                                           IsClickEnabled="True"
+                                           AutomationProperties.Name="Auto connect"
+                                           Click="AutoConnect_Click">
                         <controls:SettingsCard.HeaderIcon>
-                            <FontIcon Glyph="&#xE72E;" />
+                            <FontIcon Glyph="&#xE71B;" />
                         </controls:SettingsCard.HeaderIcon>
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <!-- Saving derives a key, which can take a moment. -->
-                            <ProgressRing x:Name="PasscodeBusy" IsActive="True" Width="16" Height="16"
-                                          AutomationProperties.Name="Saving" />
-                            <PasswordBox x:Name="PasscodeBox" Width="200"
-                                         AutomationProperties.Name="New passcode"
-                                         KeyDown="PasscodeBox_KeyDown" />
-                            <Button x:Name="SetPasscodeButton" Style="{StaticResource AccentButtonStyle}"
-                                    VerticalAlignment="Stretch" Click="SetPasscode_Click">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <SymbolIcon Symbol="Accept" />
-                                    <TextBlock x:Name="SetPasscodeText" Text="Set passcode" />
-                                </StackPanel>
-                            </Button>
-                            <Button x:Name="ClearPasscodeButton" VerticalAlignment="Stretch" Click="ClearPasscode_Click">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <SymbolIcon Symbol="Delete" />
-                                    <TextBlock Text="Clear passcode" />
-                                </StackPanel>
-                            </Button>
-                        </StackPanel>
                     </controls:SettingsCard>
-                    <TextBlock x:Name="PasscodeError" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
-                               Foreground="{ThemeResource SystemFillColorCriticalBrush}"
-                               Margin="1,4,0,4" Visibility="Collapsed" />
 
                     <!-- Network: only while Tailscale is up (UpdateTailscale) -->
                     <StackPanel x:Name="NetworkSection" Spacing="4" Visibility="Collapsed">
@@ -143,12 +121,6 @@
                         <controls:SettingsCard.HeaderIcon>
                             <FontIcon Glyph="&#xE946;" />
                         </controls:SettingsCard.HeaderIcon>
-                        <Button Click="OpenLogs_Click">
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <SymbolIcon Symbol="Folder" />
-                                <TextBlock Text="Activity log" />
-                            </StackPanel>
-                        </Button>
                     </controls:SettingsCard>
 
                     <!-- Updates: the buttons shown depend on UpdateState.Phase (ShowUpdateState) -->

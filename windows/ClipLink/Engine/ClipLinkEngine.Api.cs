@@ -95,6 +95,23 @@ public sealed partial class ClipLinkEngine
         passphraseKeyStore.Clear();
     }
 
+    // Auto connect: on, with a passcode stored, beacons and handshakes prove
+    // it and new devices that prove the same one are trusted; off, it is as if
+    // no passcode were set, but the passcode stays stored. Setting the first
+    // passcode turns it on, clearing the passcode turns it off. Reconnecting
+    // to devices already trusted doesn't depend on it.
+    public bool AutoConnect
+    {
+        get { RequireStores(); return passphraseKeyStore.AutoConnect; }
+    }
+
+    // False, changing nothing, for "on" while no passcode is stored.
+    public bool SetAutoConnect(bool on)
+    {
+        RequireStores();
+        return passphraseKeyStore.SetAutoConnect(on);
+    }
+
     // ---- devices -----------------------------------------------------
 
     // Every trusted device, then every untrusted one beaconing on the LAN,

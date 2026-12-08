@@ -1,0 +1,74 @@
+<Page x:Class="ClipLink.AutoConnectPage"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:controls="using:CommunityToolkit.WinUI.Controls"
+      KeyboardAcceleratorPlacementMode="Hidden">
+    <Page.KeyboardAccelerators>
+        <KeyboardAccelerator Key="Escape" Invoked="Back_Invoked" />
+        <KeyboardAccelerator Key="Left" Modifiers="Menu" Invoked="Back_Invoked" />
+    </Page.KeyboardAccelerators>
+
+    <!-- Settings > Auto connect: the switch on top, then the passcode it
+         proves with (set, change, remove). -->
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <Grid Margin="{StaticResource PageMargin}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" MaxWidth="{StaticResource PageMaxWidth}" />
+            </Grid.ColumnDefinitions>
+            <BreadcrumbBar x:Name="Title" Style="{StaticResource PageBreadcrumb}" ItemClicked="Title_ItemClicked" />
+        </Grid>
+
+        <ScrollViewer x:Name="Scroller" Grid.Row="1">
+            <Grid Margin="{StaticResource PageContentMargin}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" MaxWidth="{StaticResource PageMaxWidth}" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Spacing="4" Margin="0,16,0,0">
+                    <controls:SettingsCard Header="Auto connect">
+                        <controls:SettingsCard.HeaderIcon>
+                            <FontIcon Glyph="&#xE71B;" />
+                        </controls:SettingsCard.HeaderIcon>
+                        <ToggleSwitch x:Name="AutoConnectToggle" OnContent="On" OffContent="Off"
+                                      AutomationProperties.Name="Auto connect"
+                                      Toggled="AutoConnectToggle_Toggled" />
+                    </controls:SettingsCard>
+
+                    <controls:SettingsCard x:Name="PasscodeCard" Header="Passcode" Margin="0,24,0,0">
+                        <controls:SettingsCard.HeaderIcon>
+                            <FontIcon Glyph="&#xE72E;" />
+                        </controls:SettingsCard.HeaderIcon>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <!-- Saving derives a key, which can take a moment. -->
+                            <ProgressRing x:Name="PasscodeBusy" IsActive="True" Width="16" Height="16"
+                                          AutomationProperties.Name="Saving" />
+                            <PasswordBox x:Name="PasscodeBox" Width="200"
+                                         AutomationProperties.Name="New passcode"
+                                         KeyDown="PasscodeBox_KeyDown" />
+                            <Button x:Name="SetPasscodeButton" Style="{StaticResource AccentButtonStyle}"
+                                    VerticalAlignment="Stretch" Click="SetPasscode_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <SymbolIcon Symbol="Accept" />
+                                    <TextBlock x:Name="SetPasscodeText" Text="Set passcode" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="ClearPasscodeButton" VerticalAlignment="Stretch" Click="ClearPasscode_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <SymbolIcon Symbol="Delete" />
+                                    <TextBlock Text="Remove passcode" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                    </controls:SettingsCard>
+                    <TextBlock x:Name="PasscodeError" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
+                               Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                               Margin="1,4,0,4" Visibility="Collapsed" />
+                </StackPanel>
+            </Grid>
+        </ScrollViewer>
+    </Grid>
+</Page>
