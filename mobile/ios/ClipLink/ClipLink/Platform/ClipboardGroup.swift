@@ -53,11 +53,12 @@ struct ClipboardGroup {
         case Wire.EntryType.file:
             // The size of the bytes that are here, not the one the sender declared.
             guard let payload = FilePayload.parse(entry.content), let url = member.fileURL,
+                  let print = ContentPrint.file(hash: payload.fileHash),
                   let size = ClipboardService.fileSize(at: url), size <= maxFileBytes,
                   let data = try? Data(contentsOf: url, options: .mappedIfSafe)
             else { return nil }
             let type = UTType(filenameExtension: (payload.fileName as NSString).pathExtension) ?? .data
-            return (.data(type: type.identifier, data), ContentPrint.file(hash: payload.fileHash))
+            return (.data(type: type.identifier, data), print)
         default:
             return nil
         }

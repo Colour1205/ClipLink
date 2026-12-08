@@ -25,7 +25,8 @@ struct HistoryRequest: Equatable {
     /// The first request of a sync: its newest new entry is C.
     let convenience: Bool
     let sentAt: Date
-    /// Given up on after `Wire.requestTimeout`. It stays in the queue as a marker,
+    /// Given up on after `Wire.requestTimeout` at the front of the queue (see
+    /// `PeerSync.waitingSince`). It stays in the queue as a marker,
     /// because the peer still answers it, in order: that late answer is stored
     /// quietly (nothing on the clipboard, no notification, no stack). It leaves
     /// the queue with its answer or with the connection, and counts as no open
@@ -58,6 +59,18 @@ struct PeerSync {
     var lastHead: HistoryHeadV2?
     /// How many items the sync in progress asked for: the badge of its stack.
     var syncSize = 0
+    /// When the last answer came, whatever request it answered.
+    var lastAnswerAt: Date?
+
+    /// The peer answers in order, one request after another, so only the oldest
+    /// request still waiting in time is being worked on: its clock runs from when
+    /// it was sent or from the answer before it, whichever is later. The ones
+    /// behind it have not started yet. Nil with nothing waiting in time.
+    var waitingSince: Date? {
+        guard let front = requests.first(where: { !$0.expired }) else { return nil }
+        guard let lastAnswerAt else { return front.sentAt }
+        return max(front.sentAt, lastAnswerAt)
+    }
 }
 
 extension SyncEngine {
@@ -262,20 +275,21 @@ extension SyncEngine {
     /// A history_batch on a version 2 connection answers the oldest request still
     /// waiting - an expired marker included: its late answer is stored quietly.
     /// With none waiting nobody asked: it is handled as a version 1 batch.
-    func handleHistoryAnswer(_ entries: [ClipboardEntry], from link: PeerLink) {
+    func handleHistoryAnswer(_ entries: [ClipboardEntry], from link: PeerLink, now: Date = Date()) {
         let connection = ObjectIdentifier(link)
         guard var sync = peerSyncs[connection], !sync.requests.isEmpty else {
             applyHistoryBatch(entries, from: link.peerDeviceId, connection: connection)
             return
         }
         let request = sync.requests.removeFirst()
+        sync.lastAnswerAt = now
         peerSyncs[connection] = sync
         // An expired request gave up its keys long ago: they may be asked of this
         // connection again by now, and that request is not this one.
         if !request.expired {
             for key in request.keys where pendingKeys[key] == connection { pendingKeys[key] = nil }
         }
-        let outcome = applyAnswer(entries, to: request, last: !sync.hasOpenRequests, expectedSize: sync.syncSize, from: link.peerDeviceId, connection: connection)
+        let outcome = applyAnswer(entries, to: request, last: !sync.hasOpenRequests, expectedSize: sync.syncSize, from: link.peerDeviceId, connection: connection, now: now)
         // C was not newer than what is here: the rest of its sync is quiet too.
         if outcome.quiet, var current = peerSyncs[connection] {
             current.requests = Self.quietingRestOfSync(current.requests)
@@ -401,20 +415,25 @@ extension SyncEngine {
         }
     }
 
-    /// Gives up on what has been waiting for `Wire.requestTimeout`: a request
-    /// loses its keys (the next reconnect does the work, no retry on the same
-    /// connection) and turns into an expired marker that stays in the queue for
-    /// its late answer, and a stack waiting for it stops waiting - as does the one
-    /// of a version 1.5 head whose batch never came. Markers are never counted
+    /// Gives up on a connection whose front request (see `PeerSync.waitingSince`)
+    /// has been waiting for `Wire.requestTimeout`: a sync of many requests, answered
+    /// one after another, is not cut off at 90 seconds from the head. The peer has
+    /// stalled, and everything behind the front would wait on it, so every request
+    /// still waiting on that connection is given up on together: each loses its
+    /// keys (the next reconnect does the work, no retry on the same connection)
+    /// and turns into an expired marker that stays in the queue for its late
+    /// answer, and the stack waiting for them stops waiting - as does the one of
+    /// a version 1.5 head whose batch never came. Markers are never counted
     /// again. On every engine tick.
     func expireHistoryRequests(now: Date = Date()) {
         var changed = false
-        func isDue(_ request: HistoryRequest) -> Bool {
-            !request.expired && now.timeIntervalSince(request.sentAt) >= Wire.requestTimeout
+        func isDue(_ sync: PeerSync) -> Bool {
+            guard let since = sync.waitingSince else { return false }
+            return now.timeIntervalSince(since) >= Wire.requestTimeout
         }
-        for (connection, sync) in peerSyncs where sync.requests.contains(where: isDue) {
+        for (connection, sync) in peerSyncs where isDue(sync) {
             var remaining = sync
-            for index in remaining.requests.indices where isDue(remaining.requests[index]) {
+            for index in remaining.requests.indices where !remaining.requests[index].expired {
                 remaining.requests[index].expired = true
                 for key in remaining.requests[index].keys where pendingKeys[key] == connection { pendingKeys[key] = nil }
             }

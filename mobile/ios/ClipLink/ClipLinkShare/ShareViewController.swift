@@ -157,8 +157,9 @@ final class ShareModel: ObservableObject {
             engine.makeSendFilter(newest: captures.count) { continuation.resume(returning: $0) }
         }
         // Several items shared at once were copied together: a receiver puts
-        // them on its clipboard in one write.
-        let tags = EntryBatch.tags(count: captures.count, id: EntryBatch.newID())
+        // them on its clipboard in one write. Only what the filter lets through
+        // is tagged, or receivers would wait for members that never come.
+        let tags = EntryBatch.tags(prints: captures.map(Self.contentPrint(of:)), skipping: filter.prints, id: EntryBatch.newID())
         sendNext(captures[...], tags: tags, with: engine, filter: filter)
         poll()
     }
@@ -182,6 +183,16 @@ final class ShareModel: ObservableObject {
             engine.sendImage(png: png, filter: filter, batch: batch, completion: then)
         case .file(let url, let name):
             engine.sendFile(at: url, name: name, moveIntoStore: true, filter: filter, batch: batch, completion: then)
+        }
+    }
+
+    /// A capture's print (see SendFilter) when it is known without reading a
+    /// file; a file's comes from its hash, taken as it is stored.
+    nonisolated private static func contentPrint(of capture: Capture) -> String? {
+        switch capture {
+        case .text(let text): return ContentPrint.text(text)
+        case .image(let png): return ContentPrint.image(png)
+        case .file: return nil
         }
     }
 

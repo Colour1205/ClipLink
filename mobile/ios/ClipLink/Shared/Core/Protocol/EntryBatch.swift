@@ -73,6 +73,25 @@ public struct EntryBatch: Equatable, Hashable {
         return tags
     }
 
+    /// `tags(count:id:kept:)` for a send that skips what every device has
+    /// already (see SendFilter): `prints` holds one print per item, in the
+    /// order they go out, nil when it is only known once the item is read (a
+    /// file, counted as sent). An item whose print is in `skipped`, or repeats
+    /// an earlier item's, is not sent and gets no tag, so the count receivers
+    /// wait for is the number that really goes out.
+    public static func tags(prints: [String?], skipping skipped: Set<String>, id: String, kept: Int = Wire.historyCap) -> [EntryBatch?] {
+        var seen = skipped
+        let sent = prints.indices.filter { index in
+            guard let print = prints[index] else { return true }
+            return seen.insert(print).inserted
+        }
+        var tags = [EntryBatch?](repeating: nil, count: prints.count)
+        for (position, tag) in Self.tags(count: sent.count, id: id, kept: kept).enumerated() {
+            tags[sent[position]] = tag
+        }
+        return tags
+    }
+
     /// 16 random bytes as Base64: a fresh `id` for one action.
     public static func newID() -> String {
         var generator = SystemRandomNumberGenerator()

@@ -141,6 +141,19 @@ final class EntryBatchTests: XCTestCase {
         XCTAssertEqual(EntryBatch.tags(count: 5, id: "a", kept: 1), [nil, nil, nil, nil, nil], "fewer than 2 would be tagged")
     }
 
+    /// A shared item every device has already is not sent: it gets no tag and
+    /// is not counted, so receivers do not wait for it.
+    func testAnItemTheFilterSkipsIsNeitherTaggedNorCounted() {
+        XCTAssertEqual(EntryBatch.tags(prints: ["t:a", "t:known", nil], skipping: ["t:known"], id: "a"), [
+            EntryBatch(id: "a", index: 0, count: 2),
+            nil,
+            EntryBatch(id: "a", index: 1, count: 2),
+        ])
+        XCTAssertEqual(EntryBatch.tags(prints: ["t:a", "t:a", "t:b"], skipping: [], id: "a").map { $0?.index }, [0, nil, 1], "a repeat is skipped too")
+        XCTAssertEqual(EntryBatch.tags(prints: ["t:known", "t:a"], skipping: ["t:known"], id: "a"), [nil, nil], "one item left is not a batch")
+        XCTAssertEqual(EntryBatch.tags(prints: [nil, nil], skipping: [], id: "a"), EntryBatch.tags(count: 2, id: "a"), "files count as sent")
+    }
+
     func testANewIdIs16RandomBytesAsBase64() throws {
         let one = EntryBatch.newID()
         XCTAssertEqual(try XCTUnwrap(Data(base64Encoded: one)).count, 16)

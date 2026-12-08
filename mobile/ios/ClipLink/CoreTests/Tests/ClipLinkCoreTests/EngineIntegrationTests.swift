@@ -1745,6 +1745,65 @@ final class EngineIntegrationTests: XCTestCase {
         XCTAssertEqual(a.engine.queue.sync { a.engine.peerSyncs.values.flatMap(\.requests).count }, 1)
     }
 
+    /// The peer answers one request after another: each request's 90 seconds run
+    /// from the answer before it, so a long catch-up whose last answer comes well
+    /// over 90 seconds after the head still makes ONE stack.
+    func testSlowSerialAnswersStillJoinOneStack() throws {
+        let a = startedNode()
+        let peer = try connect(a, protocolVersion: Wire.protocolVersion)
+        waitRegistered(a)
+        let newestFirst = Array(try peer.batch(10).reversed())
+        peer.send(Wire.MessageType.historyHead, HistoryHeadV2.make(newestFirst: newestFirst, deleted: []).jsonString())
+        // C alone, then 4 + 4 + 1.
+        wait("four requests") { peer.inbox.messages(ofType: Wire.MessageType.historyRequest).count == 4 }
+        let link = try XCTUnwrap(a.engine.queue.sync { a.engine.peerSyncs.values.first?.link })
+        let start = Date()
+        func answer(_ entries: ArraySlice<ClipboardEntry>, after seconds: TimeInterval) {
+            a.engine.queue.sync { a.engine.handleHistoryAnswer(Array(entries), from: link, now: start.addingTimeInterval(seconds)) }
+        }
+        func expire(after seconds: TimeInterval) {
+            a.engine.queue.sync { a.engine.expireHistoryRequests(now: start.addingTimeInterval(seconds)) }
+        }
+
+        answer(newestFirst[0..<1], after: 0)
+        answer(newestFirst[1..<5], after: 80)
+        // 150 s after the requests went out, but only 70 s after the last answer.
+        expire(after: 150)
+        XCTAssertEqual(a.engine.queue.sync { a.engine.pendingKeys.count }, 5, "nothing given up on")
+        answer(newestFirst[5..<9], after: 160)
+        expire(after: 240)
+        answer(newestFirst[9..<10], after: 245)
+
+        let snap = a.engine.queue.sync { a.engine.buildSnapshot() }
+        XCTAssertEqual(snap.groups.count, 1)
+        XCTAssertEqual(snap.groups.first?.memberIDs.count, 10)
+        XCTAssertNil(snap.groups.first?.expectedSize)
+        XCTAssertTrue(a.engine.queue.sync { a.engine.pendingKeys.isEmpty && a.engine.peerSyncs.values.allSatisfy { $0.requests.isEmpty } })
+    }
+
+    /// A peer that stops answering: 90 seconds after its last answer every request
+    /// still waiting on it is given up on together, and the stack stops waiting.
+    func testAStalledPeerGivesUpEveryWaitingRequestTogether() throws {
+        let a = startedNode()
+        let peer = try connect(a, protocolVersion: Wire.protocolVersion)
+        waitRegistered(a)
+        let newestFirst = Array(try peer.batch(10).reversed())
+        peer.send(Wire.MessageType.historyHead, HistoryHeadV2.make(newestFirst: newestFirst, deleted: []).jsonString())
+        wait("four requests") { peer.inbox.messages(ofType: Wire.MessageType.historyRequest).count == 4 }
+        let link = try XCTUnwrap(a.engine.queue.sync { a.engine.peerSyncs.values.first?.link })
+        let start = Date()
+        a.engine.queue.sync { a.engine.handleHistoryAnswer([newestFirst[0]], from: link, now: start) }
+        a.engine.queue.sync { a.engine.handleHistoryAnswer(Array(newestFirst[1..<5]), from: link, now: start.addingTimeInterval(80)) }
+        XCTAssertEqual(a.engine.queue.sync { a.engine.buildSnapshot().groups.first?.expectedSize }, 10)
+
+        a.engine.queue.sync { a.engine.expireHistoryRequests(now: start.addingTimeInterval(80 + Wire.requestTimeout + 1)) }
+        XCTAssertTrue(a.engine.queue.sync { a.engine.pendingKeys.isEmpty })
+        XCTAssertEqual(a.engine.queue.sync { a.engine.peerSyncs.values.flatMap(\.requests).map(\.expired) }, [true, true])
+        let snap = a.engine.queue.sync { a.engine.buildSnapshot() }
+        XCTAssertEqual(snap.groups.first?.memberIDs.count, 5)
+        XCTAssertNil(snap.groups.first?.expectedSize, "the stack stopped waiting")
+    }
+
     /// The answer that comes after the 90 seconds is not a version 1 batch: it pops
     /// its marker and only stores what is new. Nothing reaches the clipboard minutes later.
     func testALateAnswerToAnExpiredRequestPopsItsMarkerAndTouchesNoClipboard() throws {
