@@ -78,6 +78,7 @@ final class DeviceSourcesTests: XCTestCase {
         snapshot.ownDeviceId = "own"
         snapshot.items = [item("1", "own"), item("2", "pc")]
         snapshot.devices = [device("pc", "Desk PC", connected: true), device("tab", "Tablet", connected: false)]
+        snapshot.deviceNames = ["pc": "Desk PC", "tab": "Tablet"]
         let choices = DeviceSources.choices(for: snapshot)
         XCTAssertEqual(choices.map(\.id), ["", "own", "pc", "tab"])
         XCTAssertEqual(choices.map(\.kind), [.all, .own, .peer, .peer])

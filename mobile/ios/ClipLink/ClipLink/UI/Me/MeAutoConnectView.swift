@@ -15,6 +15,9 @@ struct MeAutoConnectView: View {
     /// Switched on with no passcode stored: the switch shows on while one is
     /// entered, and goes back off if the screen is left without one.
     @State private var wantsOn = false
+    /// The value just tapped, shown until the engine's snapshot catches up
+    /// (it publishes a moment later), so the switch doesn't bounce back.
+    @State private var pendingOn: Bool?
     @FocusState private var fieldFocused: Bool
 
     private var isSet: Bool { model.snapshot.hasPassphrase }
@@ -41,11 +44,13 @@ struct MeAutoConnectView: View {
         .animation(.default, value: showsStatus)
         .onChange(of: isOn) { on in
             if on { wantsOn = false }
+            pendingOn = nil
         }
         .onDisappear {
             changing = false
             passcode = ""
             wantsOn = false
+            pendingOn = nil
         }
     }
 
@@ -63,17 +68,20 @@ struct MeAutoConnectView: View {
 
     private var autoConnectBinding: Binding<Bool> {
         Binding(
-            get: { isOn || wantsOn },
+            get: { pendingOn ?? (isOn || wantsOn) },
             set: { on in
                 Haptics.tap(settings.haptics)
                 if !on {
                     wantsOn = false
                     fieldFocused = false
+                    pendingOn = false
                     model.setAutoConnect(false)
                 } else if isSet {
+                    pendingOn = true
                     model.setAutoConnect(true)
                 } else {
                     // A passcode first: setting one turns it on (see submit).
+                    pendingOn = nil
                     wantsOn = true
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { fieldFocused = true }
                 }
