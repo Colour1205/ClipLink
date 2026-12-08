@@ -1,18 +1,27 @@
 import SwiftUI
 
-/// Me › Passcode: passcode auto-trust (the HarmonyOS flow). Devices with the
-/// same passcode trust each other without a QR code. It can be set, changed
-/// or cleared at any time; the next beacon and handshake use the new state.
-struct MePasscodeView: View {
+/// Me › Auto connect (also the pairing sheet's Auto connect button): devices
+/// with the same passcode trust each other on sight, without a QR code. The
+/// switch on top turns it on or off; off keeps the passcode, so on again needs
+/// no retyping. Below it the passcode can be set, changed or cleared at any
+/// time; the next beacon and handshake use the new state.
+struct MeAutoConnectView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var settings: AppSettings
 
     @State private var passcode = ""
     @State private var changing = false
     @State private var confirmingClear = false
+    /// Switched on with no passcode stored: the switch shows on while one is
+    /// entered, and goes back off if the screen is left without one.
+    @State private var wantsOn = false
+    /// The value just tapped, shown until the engine's snapshot catches up
+    /// (it publishes a moment later), so the switch doesn't bounce back.
+    @State private var pendingOn: Bool?
     @FocusState private var fieldFocused: Bool
 
     private var isSet: Bool { model.snapshot.hasPassphrase }
+    private var isOn: Bool { model.snapshot.autoConnect }
     private var showsStatus: Bool { isSet && !changing }
     /// The only rule, the same on every platform: not blank once trimmed
     /// (the engine derives the key from the trimmed passcode).
@@ -21,6 +30,7 @@ struct MePasscodeView: View {
 
     var body: some View {
         List {
+            toggleSection
             if showsStatus {
                 statusSection
             } else {
@@ -29,13 +39,54 @@ struct MePasscodeView: View {
         }
         .mePage(glow: settings.bottomGlow, accent: settings.accentTheme.color)
         .tint(settings.accentTheme.color)
-        .navigationTitle("Passcode")
+        .navigationTitle("Auto connect")
         .navigationBarTitleDisplayMode(.inline)
         .animation(.default, value: showsStatus)
+        .onChange(of: isOn) { on in
+            if on { wantsOn = false }
+            pendingOn = nil
+        }
         .onDisappear {
             changing = false
             passcode = ""
+            wantsOn = false
+            pendingOn = nil
         }
+    }
+
+    // MARK: - The switch
+
+    private var toggleSection: some View {
+        Section {
+            Toggle(isOn: autoConnectBinding) {
+                MeRowLabel(title: "Auto connect", systemImage: "bolt.horizontal.circle.fill", tint: .green)
+            }
+            .disabled(model.passcodeBusy)
+            .meRow(transparency: settings.cardTransparency)
+        }
+    }
+
+    private var autoConnectBinding: Binding<Bool> {
+        Binding(
+            get: { pendingOn ?? (isOn || wantsOn) },
+            set: { on in
+                Haptics.tap(settings.haptics)
+                if !on {
+                    wantsOn = false
+                    fieldFocused = false
+                    pendingOn = false
+                    model.setAutoConnect(false)
+                } else if isSet {
+                    pendingOn = true
+                    model.setAutoConnect(true)
+                } else {
+                    // A passcode first: setting one turns it on (see submit).
+                    pendingOn = nil
+                    wantsOn = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { fieldFocused = true }
+                }
+            }
+        )
     }
 
     // MARK: - Passcode set
@@ -43,14 +94,6 @@ struct MePasscodeView: View {
     private var statusSection: some View {
         Section {
             Group {
-                Label {
-                    Text("Passcode on")
-                        .foregroundColor(Theme.connected)
-                } icon: {
-                    Image(systemName: "checkmark.seal.fill")
-                        .foregroundColor(Theme.connected)
-                }
-
                 Button {
                     passcode = ""
                     changing = true
@@ -119,6 +162,8 @@ struct MePasscodeView: View {
         }
     }
 
+    /// The engine turns Auto connect on with the first passcode stored; a
+    /// changed one leaves the switch as it is.
     private func submit() {
         guard canSubmit else { return }
         fieldFocused = false

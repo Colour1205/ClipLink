@@ -1,278 +1,95 @@
 import SwiftUI
 import UIKit
 
-/// The pairing sheet (shown while `AppModel.pairingPresented`): this device's
-/// QR code, a scanner for the other device's code, and pair-by-address for
-/// devices without a camera.
+/// The pairing sheet (shown while `AppModel.pairingPresented`): a switch on
+/// top between the devices nearby and this device's code, and a bar at the
+/// bottom to scan the other device's code, pair by address, or open Auto
+/// connect.
 struct PairingView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var settings: AppSettings
 
-    @State private var address = ""
+    @State private var page: PairingPage = .nearby
     @State private var scanning = false
-    @FocusState private var addressFocused: Bool
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
-    private var accent: Color { settings.accentTheme.color }
-    private var payload: String { model.snapshot.pairingPayload }
-    private var trimmedAddress: String { address.trimmingCharacters(in: .whitespacesAndNewlines) }
+    @State private var enteringAddress = false
+    @State private var autoConnectOpen = false
 
     var body: some View {
         NavigationView {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(spacing: 16) {
-                        if model.snapshot.network.localNetwork == .denied {
-                            card { LocalNetworkOffNotice() }
+            pageContent
+                .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
+                .navigationTitle("Pair a device")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .principal) { pagePicker }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button { model.pairingPresented = false } label: {
+                            Image(systemName: "xmark")
                         }
-                        qrCard
-                        scanButton
-                        addressCard
-                        if let status = model.pairStatus {
-                            statusCard(status)
-                                .id(PairingAnchor.status)
-                                .transition(.opacity)
-                        }
-                        card { GetClipLinkRow() }
+                        .accessibilityLabel("Close")
                     }
-                    .padding(.horizontal, Theme.pagePadding)
-                    .padding(.top, 8)
-                    .padding(.bottom, 32)
-                    .frame(maxWidth: 560)
-                    .frame(maxWidth: .infinity)
-                    .animation(.easeInOut(duration: 0.2), value: model.pairStatus)
                 }
+                .background(
+                    NavigationLink(destination: MeAutoConnectView(), isActive: $autoConnectOpen) { EmptyView() }
+                )
                 .onChange(of: model.pairStatus) { status in
                     guard let status, !model.pairInProgress else { return }
-                    withAnimation { proxy.scrollTo(PairingAnchor.status, anchor: .bottom) }
                     UIAccessibility.post(notification: .announcement, argument: status)
                 }
-            }
-            .pageBackground(glow: settings.bottomGlow, accent: accent)
-            .navigationTitle("Pair a device")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button { model.pairingPresented = false } label: {
-                        Image(systemName: "xmark")
-                    }
-                    .accessibilityLabel("Close")
-                }
-            }
         }
         .navigationViewStyle(.stack)
         .fullScreenCover(isPresented: $scanning) {
             PairingScannerView(onCode: scanned, onCancel: { scanning = false })
         }
-    }
-
-    // MARK: - Cards
-
-    private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        content()
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .cardBackground(transparency: settings.cardTransparency)
-    }
-
-    private var qrCard: some View {
-        card {
-            VStack(spacing: 14) {
-                Text("This \(ThisDeviceNoun.current)'s code")
-                    .font(.headline)
-                // A link to the website's /pair page with the pairing info in it:
-                // the system camera opens ClipLink, or the website when it is
-                // not installed (see PairingLink). The text below, and Copy,
-                // still give the bare info.
-                PairingQRCodeView(payload: payload.isEmpty ? "" : PairingLink.wrap(payload))
-                ownAddresses
-                if !payload.isEmpty {
-                    // Middle truncation keeps both ends readable, whichever
-                    // key the JSON happens to start with.
-                    Text(payload)
-                        .font(.caption2.monospaced())
-                        .foregroundColor(.secondary)
-                        .multilineTextAlignment(.center)
-                        .lineLimit(3)
-                        .truncationMode(.middle)
-                        .textSelection(.enabled)
-                        .accessibilityLabel("Pairing info")
-                        .accessibilityValue(payload)
-                }
-                qrActions
-                    .disabled(payload.isEmpty)
-            }
-            .frame(maxWidth: .infinity)
-        }
-    }
-
-    /// This device's addresses in full - the raw pairing info can truncate,
-    /// and a device without a camera (Windows) pairs by typing one of them.
-    @ViewBuilder
-    private var ownAddresses: some View {
-        let rows: [(title: String, value: String)] = [
-            ("Wi-Fi", model.snapshot.network.lanAddress ?? ""),
-            ("Tailscale", model.snapshot.tailscaleIP),
-        ].filter { !$0.value.isEmpty }
-        if !rows.isEmpty {
-            VStack(spacing: 6) {
-                ForEach(rows, id: \.title) { row in
-                    HStack {
-                        Text(row.title)
-                            .foregroundColor(.secondary)
-                        Spacer(minLength: 12)
-                        Text(row.value)
-                            .font(.subheadline.monospacedDigit())
-                            .textSelection(.enabled)
-                    }
-                    .font(.subheadline)
-                    .accessibilityElement(children: .combine)
-                }
-            }
+        .sheet(isPresented: $enteringAddress) {
+            PairingAddressSheet()
+                .environmentObject(model)
+                .environmentObject(settings)
+                .accentColor(settings.accentTheme.color)
         }
     }
 
     @ViewBuilder
-    private var qrActions: some View {
-        let copy = Button {
-            Haptics.tap(settings.haptics)
-            model.copyPairingInfo()
-        } label: {
-            Label("Copy", systemImage: "doc.on.doc")
-        }
-        .accessibilityLabel("Copy pairing info")
-        let share = Button {
-            PairingShare.present([payload])
-        } label: {
-            Label("Share", systemImage: "square.and.arrow.up")
-        }
-        .accessibilityLabel("Share pairing info")
-
-        if dynamicTypeSize.isAccessibilitySize {
-            VStack(spacing: 10) {
-                copy
-                share
-            }
-            .buttonStyle(.bordered)
-        } else {
-            HStack(spacing: 10) {
-                copy
-                share
-            }
-            .buttonStyle(.bordered)
+    private var pageContent: some View {
+        switch page {
+        case .nearby: PairingNearbyPage()
+        case .thisDevice: PairingCodePage()
         }
     }
 
-    private var scanButton: some View {
-        Button {
-            addressFocused = false
-            Haptics.tap(settings.haptics)
-            scanning = true
-        } label: {
-            Label("Scan QR code", systemImage: "qrcode.viewfinder")
-                .frame(maxWidth: .infinity)
+    private var pagePicker: some View {
+        Picker("Pairing page", selection: $page) {
+            Text("Nearby").tag(PairingPage.nearby)
+            Text("This device").tag(PairingPage.thisDevice)
         }
-        .buttonStyle(.borderedProminent)
-        .controlSize(.large)
-        .disabled(model.pairInProgress)
+        .pickerStyle(.segmented)
+        .frame(maxWidth: 280)
     }
 
-    private var addressCard: some View {
-        card {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Pair by address")
-                    .font(.headline)
-                HStack(spacing: 8) {
-                    TextField("Address or pairing info", text: $address)
-                        .keyboardType(.URL)
-                        .textContentType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .disableAutocorrection(true)
-                        .submitLabel(.go)
-                        .onSubmit(connect)
-                        .focused($addressFocused)
-                        .disabled(model.pairInProgress)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 10)
-                        .background(
-                            RoundedRectangle(cornerRadius: Theme.smallRadius, style: .continuous)
-                                .fill(Color(UIColor.tertiarySystemFill))
-                        )
-                        .accessibilityLabel("Address or pairing info")
-                    pasteButton
-                        .disabled(model.pairInProgress)
-                }
-                Button(action: connect) {
-                    HStack(spacing: 8) {
-                        Label(model.pairInProgress ? "Connecting…" : "Connect", systemImage: "link")
-                        if model.pairInProgress { DelayedReveal() }
-                    }
-                    .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
-                .disabled(trimmedAddress.isEmpty || model.pairInProgress)
+    private var bottomBar: some View {
+        VStack(spacing: 10) {
+            // Not while the address sheet is up: it shows the same line.
+            if let status = model.pairStatus, !enteringAddress {
+                PairingStatusBanner(status: status, inProgress: model.pairInProgress)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
+            PairingActionBar(
+                busy: model.pairInProgress,
+                onScan: scan,
+                onAddress: { enteringAddress = true },
+                onAutoConnect: { autoConnectOpen = true }
+            )
         }
-    }
-
-    @ViewBuilder
-    private var pasteButton: some View {
-        if #available(iOS 16.0, *) {
-            // The system Paste button reads the pasteboard without iOS 16's
-            // "Allow Paste" prompt.
-            PasteButton(payloadType: String.self) { strings in
-                let text = strings.first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                Task { @MainActor in
-                    if !text.isEmpty { address = text }
-                }
-            }
-            .labelStyle(.iconOnly)
-            .buttonBorderShape(.roundedRectangle)
-        } else {
-            Button {
-                if let text = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
-                    address = text
-                } else {
-                    model.showToast("Nothing to paste.")
-                }
-            } label: {
-                Label("Paste", systemImage: "doc.on.clipboard")
-                    .labelStyle(.iconOnly)
-                    .padding(.vertical, 3)
-            }
-            .buttonStyle(.bordered)
-            .accessibilityLabel("Paste")
-        }
-    }
-
-    private func statusCard(_ status: String) -> some View {
-        card {
-            HStack(alignment: .top, spacing: 10) {
-                if model.pairInProgress {
-                    DelayedReveal()
-                } else {
-                    Image(systemName: "info.circle.fill")
-                        .foregroundColor(accent)
-                        .accessibilityHidden(true)
-                }
-                Text(status)
-                    .font(.subheadline)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-            }
-            .accessibilityElement(children: .combine)
-        }
+        .animation(.easeInOut(duration: 0.2), value: model.pairStatus)
+        .padding(.horizontal, Theme.pagePadding)
+        .padding(.top, 6)
+        .padding(.bottom, 10)
     }
 
     // MARK: - Actions
 
-    private func connect() {
-        let text = trimmedAddress
-        guard !text.isEmpty, !model.pairInProgress else { return }
-        addressFocused = false
-        Haptics.tap(settings.haptics)
-        model.pair(with: text)
+    private func scan() {
+        scanning = true
     }
 
     private func scanned(_ code: String) {
@@ -282,14 +99,16 @@ struct PairingView: View {
     }
 }
 
+/// The two pages the switch on top picks between.
+enum PairingPage: Hashable {
+    case nearby
+    case thisDevice
+}
+
 /// This device in user-facing copy: "iPad" or "iPhone", by idiom (the app
 /// runs on both, and UIDevice.model can read "iPod touch").
 enum ThisDeviceNoun {
     static var current: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone" }
-}
-
-private enum PairingAnchor: Hashable {
-    case status
 }
 
 /// Presents the system share sheet from the top-most view controller - a

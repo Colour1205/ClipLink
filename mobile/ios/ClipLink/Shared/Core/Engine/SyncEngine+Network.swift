@@ -202,7 +202,7 @@ extension SyncEngine {
         HandshakeContext(
             identity: identity,
             trusted: Set(trust.all.map(\.publicKey)),
-            passphraseKey: passphraseKey,
+            passphraseKey: activePassphraseKey,
             deviceName: ownDeviceName,
             blocked: Set(blocks.all.map(\.publicKey)),
             acceptRequests: acceptsRequests,
@@ -257,7 +257,7 @@ extension SyncEngine {
         // more: no auto-trust, no dial.
         guard !blocks.isBlocked(id) else { return }
 
-        if !trust.isTrusted(id), let key = passphraseKey, let proof = beacon.proof,
+        if !trust.isTrusted(id), let key = activePassphraseKey, let proof = beacon.proof,
            PassphraseAuth.verifyProof(key: key, deviceId: id, proofBase64: proof) {
             log("auto-trusting \(DeviceLabel.short(id)) (shared passcode)")
             // Nameless until a connection to it decrypts a line (register).
@@ -281,7 +281,7 @@ extension SyncEngine {
 
     func currentBeacon() -> Data {
         let address = tailscaleIP.isEmpty ? nil : tailscaleIP
-        return Data(Beacon.build(tcpPort: Int(config.listenPort), deviceId: ownId, proof: cachedProof, address: address, name: ownDeviceName).utf8)
+        return Data(Beacon.build(tcpPort: Int(config.listenPort), deviceId: ownId, proof: activeProof, address: address, name: ownDeviceName).utf8)
     }
 
     func beaconTick() {
@@ -362,7 +362,7 @@ extension SyncEngine {
             // recently refused us - otherwise a device removed here but still
             // trusting us would dial, be refused and redial every 2 s.
             let wanted = trust.isTrusted(id) || id == pairingTargetKey ||
-                (passphraseKey != nil && now.timeIntervalSince(refusedAt[id] ?? .distantPast) > 600)
+                (activePassphraseKey != nil && now.timeIntervalSince(refusedAt[id] ?? .distantPast) > 600)
             // Never to a device the user blocked: it has no business dialling us.
             guard wanted, !blocks.isBlocked(id) else { continue }
             for (address, seen) in sighting.addresses where now.timeIntervalSince(seen) < 600 {
@@ -627,7 +627,7 @@ extension SyncEngine {
         }
         let onForeground = ["foreground", "background", "network change", "local network allowed"].contains(reason)
         let needed = force || wantsTCPSweep || pairingTargetKey != nil ||
-            (onForeground && (unreachedDialTargets || (passphraseKey != nil && trust.all.isEmpty)))
+            (onForeground && (unreachedDialTargets || (activePassphraseKey != nil && trust.all.isEmpty)))
         guard needed, status.broadcast != .available || pairingTargetKey != nil || force else { return }
         let interval = pairingTargetKey != nil ? Self.pairingSweepInterval : Self.autoSweepInterval
         guard force || Date().timeIntervalSince(lastTCPSweep) >= interval else { return }

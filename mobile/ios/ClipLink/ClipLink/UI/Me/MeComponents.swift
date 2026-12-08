@@ -86,26 +86,6 @@ struct MeValueRow: View {
     }
 }
 
-/// A plain label/value row without an icon (sub-screens).
-struct MeDetailRow: View {
-    let title: String
-    let value: String
-    var monospaced = false
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(title)
-            Spacer(minLength: 8)
-            Text(value)
-                .font(monospaced ? .system(.body, design: .monospaced) : .body)
-                .foregroundColor(.secondary)
-                .multilineTextAlignment(.trailing)
-                .textSelection(.enabled)
-        }
-        .accessibilityElement(children: .combine)
-    }
-}
-
 /// A caution row that sends the user to ClipLink's page in Settings.
 struct MeSettingsNoticeRow: View {
     let message: String

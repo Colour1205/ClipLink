@@ -31,6 +31,7 @@ final class EngineIntegrationTests: XCTestCase {
         var pairingRequests: [PairingRequest] { lock.lock(); defer { lock.unlock() }; return snapshot.pairingRequests }
         func device(_ id: String) -> DeviceRow? { devices.first { $0.deviceId == id } }
         var hasPassphrase: Bool { lock.lock(); defer { lock.unlock() }; return snapshot.hasPassphrase }
+        var autoConnect: Bool { lock.lock(); defer { lock.unlock() }; return snapshot.autoConnect }
         var running: Bool { lock.lock(); defer { lock.unlock() }; return snapshot.network.running }
     }
 
@@ -182,6 +183,57 @@ final class EngineIntegrationTests: XCTestCase {
         // ... and it can be set again straight away.
         setPasscode(a, "again")
         XCTAssertEqual(proofs().beacon, expected("again"))
+    }
+
+    /// Auto connect off: beacons and handshakes carry no proof and nobody is
+    /// trusted on sight, but the passcode stays, and turning it on again pairs
+    /// with no retyping.
+    func testAutoConnectOffKeepsThePasscodeButStopsAutoPairing() throws {
+        let (a, b) = makePair()
+        func beaconProof() -> String? {
+            a.engine.queue.sync {
+                Beacon.parse(String(decoding: a.engine.currentBeacon(), as: UTF8.self), senderIP: "127.0.0.1")?.proof
+            }
+        }
+        setPasscode(a, "shared")
+        setPasscode(b, "shared")
+        XCTAssertTrue(a.engine.queue.sync { a.engine.autoConnect }, "a first passcode turns Auto connect on")
+
+        a.engine.setAutoConnect(false)
+        XCTAssertNil(beaconProof())
+        XCTAssertNil(a.engine.queue.sync { a.engine.handshakeContext().passphraseKey })
+        XCTAssertNotNil(a.engine.queue.sync { a.engine.passphraseKey }, "the passcode is kept")
+        wait("A shows Auto connect off, passcode kept") { !a.recorder.autoConnect && a.recorder.hasPassphrase }
+
+        a.engine.enterForeground()
+        b.engine.enterForeground()
+        Thread.sleep(forTimeInterval: 3)
+        XCTAssertFalse(a.engine.queue.sync { a.engine.trust.isTrusted(b.engine.ownId) })
+        XCTAssertFalse(b.engine.queue.sync { b.engine.trust.isTrusted(a.engine.ownId) })
+
+        a.engine.setAutoConnect(true)
+        XCTAssertNotNil(beaconProof())
+        wait("both connected") { a.recorder.connectedCount == 1 && b.recorder.connectedCount == 1 }
+    }
+
+    /// The first run of a build with Auto connect: on exactly when a passcode
+    /// is stored; after that the saved setting wins.
+    func testAutoConnectStartsOnOnlyWithAStoredPasscode() {
+        XCTAssertTrue(SyncEngine.initialAutoConnect(in: [:], hasPassphrase: true))
+        XCTAssertFalse(SyncEngine.initialAutoConnect(in: [:], hasPassphrase: false))
+        XCTAssertFalse(SyncEngine.initialAutoConnect(in: ["auto_connect": false], hasPassphrase: true))
+        XCTAssertTrue(SyncEngine.initialAutoConnect(in: ["auto_connect": true], hasPassphrase: false))
+    }
+
+    /// Clearing the passcode turns Auto connect off; turning it on with no
+    /// passcode does nothing.
+    func testAutoConnectNeedsAPasscode() {
+        let (a, _) = makePair()
+        a.engine.setAutoConnect(true)
+        XCTAssertFalse(a.engine.queue.sync { a.engine.autoConnect })
+        setPasscode(a, "pw")
+        a.engine.clearPassphrase()
+        XCTAssertFalse(a.engine.queue.sync { a.engine.autoConnect })
     }
 
     func testHistoryCatchUpOnConnectAppliesOnlyNewest() throws {

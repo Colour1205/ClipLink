@@ -22,7 +22,11 @@ public struct EngineSnapshot: Equatable {
     public var pairingRequests: [PairingRequest] = []
     /// The one the prompt shows first.
     public var pairingRequest: PairingRequest? { pairingRequests.first }
+    /// A passcode is stored (it is kept while Auto connect is off).
     public var hasPassphrase = false
+    /// Auto connect is on and has a passcode to work with: beacons carry the
+    /// proof and devices with the same passcode are trusted on sight.
+    public var autoConnect = false
     public var tailscaleIP = ""
     public var localAddresses: [String] = []
     /// What this device's QR / "Copy pairing info" carries.

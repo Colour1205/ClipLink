@@ -149,8 +149,12 @@ public final class SyncEngine {
     var pending: PendingPairing? { pendingRequests.first }
     /// When requests out of the blue were last let through, for the budget.
     var requestTimes: [Date] = []
+    /// The stored passcode key, kept while Auto connect is off (see
+    /// SyncEngine+AutoConnect: read `activePassphraseKey` to act on it).
     var passphraseKey: Data?
     var cachedProof: String?
+    /// The user's Auto connect setting (engine_settings.json "auto_connect").
+    var autoConnect = false
     var tailscaleIP = ""
     var nicknames: [String: String] = [:]
     /// The user's "Device name" setting; "" means use `systemDeviceName`.
@@ -268,6 +272,10 @@ public final class SyncEngine {
         systemDeviceName = settings["system_device_name"] as? String ?? ""
         passphraseKey = secrets.data(for: Self.passphraseSecretKey)
         cachedProof = passphraseKey.map { PassphraseAuth.proof(key: $0, deviceId: ownId) }
+        autoConnect = Self.initialAutoConnect(in: settings, hasPassphrase: passphraseKey != nil)
+        // The first run of a build with Auto connect writes down what it chose,
+        // so a passcode set or cleared later does not change the answer.
+        if !config.sendOnly && settings[Self.autoConnectSetting] == nil { saveSettings() }
         // Human-named copies of files that left the history before builds that
         // drop them with their blob (HistoryStore.releaseBlobIfUnreferenced).
         // The app's node only: the Share extension leaves the store to it.
@@ -521,6 +529,7 @@ public final class SyncEngine {
         systemDeviceName = settings["system_device_name"] as? String ?? systemDeviceName
         passphraseKey = secrets.data(for: Self.passphraseSecretKey)
         cachedProof = passphraseKey.map { PassphraseAuth.proof(key: $0, deviceId: ownId) }
+        autoConnect = settings[Self.autoConnectSetting] as? Bool ?? autoConnect
         schedulePublish()
     }
 
@@ -828,6 +837,11 @@ public final class SyncEngine {
         DispatchQueue.global(qos: .userInitiated).async { [self] in
             let key = PassphraseAuth.deriveKey(passphrase: trimmed)
             queue.async { [self] in
+                // A first passcode is set to be used: Auto connect comes on.
+                if passphraseKey == nil && !autoConnect {
+                    autoConnect = true
+                    saveSettings()
+                }
                 passphraseKey = key
                 secrets.set(key, for: Self.passphraseSecretKey)
                 cachedProof = PassphraseAuth.proof(key: key, deviceId: ownId)
@@ -848,6 +862,11 @@ public final class SyncEngine {
             passphraseKey = nil
             cachedProof = nil
             secrets.set(nil, for: Self.passphraseSecretKey)
+            // Nothing to connect with: the next passcode turns it on again.
+            if autoConnect {
+                autoConnect = false
+                saveSettings()
+            }
             log("passcode cleared")
             schedulePublish()
         }
@@ -870,6 +889,7 @@ public final class SyncEngine {
             "nicknames": nicknames,
             "device_name": deviceNameOverride,
             "system_device_name": systemDeviceName,
+            Self.autoConnectSetting: autoConnect,
         ])
     }
 
@@ -1091,6 +1111,7 @@ public final class SyncEngine {
             PairingRequest(deviceId: $0.link.peerDeviceId, address: $0.address, name: $0.link.peerName, date: $0.date, initiatedByUs: $0.link.direction == .outbound)
         }
         s.hasPassphrase = passphraseKey != nil
+        s.autoConnect = activePassphraseKey != nil
         s.tailscaleIP = tailscaleIP
         s.localAddresses = NetworkInterfaces.displayAddresses()
         // Includes our LAN address when there is no Tailscale IP: without an
