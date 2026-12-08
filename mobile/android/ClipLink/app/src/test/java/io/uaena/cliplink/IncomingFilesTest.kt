@@ -186,7 +186,7 @@ class IncomingFilesTest {
         val free = 5_000_000_000L + Limits.MIN_FREE_BYTES - 1
         incoming = IncomingFiles(store, sizeHint = { 5_000_000_000L }, freeBytes = { free })
         val result = incoming.receive("A", chunk(0), chunks[0])
-        assertEquals(Result.Failed("not enough free space for an incoming file"), result)
+        assertEquals(Result.NoRoom, result)
         assertFalse(incoming.isReceiving(hash))
         assertEquals(emptyList<String>(), base.list()!!.toList())
     }
@@ -200,9 +200,27 @@ class IncomingFilesTest {
         assertEquals(Result.Written, incoming.receive("A", chunk(1), chunks[1]))
         free -= 4096
         val result = incoming.receive("A", chunk(2), chunks[2]) // would leave less than 256 MB
-        assertTrue(result is Result.Failed)
+        assertEquals(Result.NoRoom, result)
         assertFalse(incoming.isReceiving(hash))
         assertEquals(emptyList<String>(), base.list()!!.toList()) // the .tmp went too
+    }
+
+    @Test
+    fun `the rest of a stream refused for want of room is discarded quietly, its end included, and chunk 0 is weighed again`() {
+        var free = 0L
+        incoming = IncomingFiles(store, sizeHint = { bytes.size.toLong() }, freeBytes = { free })
+        assertEquals(Result.NoRoom, incoming.receive("A", chunk(0), chunks[0]))
+        // Another sender's stream of it is weighed on its own.
+        assertEquals(Result.NoRoom, incoming.receive("B", chunk(0), chunks[0]))
+        assertEquals(Result.Discarded, incoming.receive("A", chunk(1), chunks[1]))
+        assertEquals(Result.Discarded, incoming.receive("A", chunk(chunks.lastIndex), chunks.last()))
+        // Its end came: a later stray chunk is an ordinary missed start again.
+        assertEquals(Result.Ignored, incoming.receive("A", chunk(1), chunks[1]))
+        // A new stream once there is room is received.
+        free = Long.MAX_VALUE
+        assertEquals(Result.Discarded, incoming.receive("B", chunk(1), chunks[1]))
+        assertEquals(Result.Stored, stream("B"))
+        assertStored()
     }
 
     @Test

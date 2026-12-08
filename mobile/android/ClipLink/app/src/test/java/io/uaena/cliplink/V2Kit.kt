@@ -135,7 +135,12 @@ internal class V2Link(
         while (holdSends && !isClosed) delay(5)
         if (isClosed) throw IOException("closed")
         sent.add(message)
+        afterSend?.invoke(message)
     }
+
+    /** Runs inside [send], once the message is out and before send returns. */
+    @Volatile
+    var afterSend: (suspend (String) -> Unit)? = null
 
     override fun listen() = Unit
 

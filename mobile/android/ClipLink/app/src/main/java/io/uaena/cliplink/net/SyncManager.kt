@@ -72,6 +72,8 @@ class SyncManager(
     private val fileAckTimeoutMs: Long = Limits.FILE_ACK_TIMEOUT_MS,
     /** Base64 for file chunks - android.util.Base64 on a device, a plain-JVM one in a test. */
     private val codec: Base64Codec = B64,
+    /** The bytes free where incoming files are written - see [IncomingFiles]. */
+    freeBytes: () -> Long = fileStore::freeBytes,
 ) {
 
     private val connections = ConcurrentHashMap<String, PeerLink>()
@@ -99,13 +101,26 @@ class SyncManager(
     }
 
     /** Incoming chunk streams, one sender's per file - see [IncomingFiles]. */
-    private val incoming = IncomingFiles<PeerLink>(fileStore, sizeHint = ::expectedSizeOf, isPaced = { it.fileAck })
+    private val incoming = IncomingFiles<PeerLink>(
+        fileStore,
+        sizeHint = ::expectedSizeOf,
+        freeBytes = freeBytes,
+        isPaced = { it.fileAck },
+    )
 
     /**
      * The file streams going out that file_ack paces, by [streamKey]: the window each ack moves - see
      * [AckWindow] and [streamFileToPeer].
      */
     private val ackWindows = ConcurrentHashMap<String, AckWindow>()
+
+    /**
+     * Acks waiting to go out, one queue per paced link, written in order by their own coroutine - see
+     * [ackChunk]. Never from the inbound handler itself: a send waits behind this device's own chunk
+     * writes, and a read loop stuck there could leave two devices streaming to each other each waiting
+     * on the other. A sender keeps at most a window of chunks out per stream, so a queue stays short.
+     */
+    private val ackOutboxes = ConcurrentHashMap<PeerLink, Channel<String>>()
 
     /** See [takeConvenienceSlot]: the time (Unix milliseconds) of the last convenience item applied, and when. */
     private var lastConvenience: Pair<Long, Long>? = null
@@ -394,11 +409,13 @@ class SyncManager(
             }
         }
         scope.launch { handleInOrder(inbox, conn) }
+        if (conn.fileAck) startAckOutbox(conn)
         // Off the read loop - what comes of it is a trust-store write.
         conn.onSessionProven = { scope.launch(Dispatchers.IO) { onSessionProven?.invoke(conn) } }
         conn.onDisconnected = {
             // Whatever it delivered before it went is still handled.
             inbox.close()
+            ackOutboxes.remove(conn)?.close()
             onConnectionClosed?.invoke(conn)
             // Evict only if the map still points at THIS connection. Removing
             // by device id alone meant a stale link's teardown deleted the
@@ -427,6 +444,7 @@ class SyncManager(
         // this peer (if anything) is left exactly as it was.
         if (conn.isClosed) {
             inbox.close()
+            ackOutboxes.remove(conn)?.close()
             return
         }
 
@@ -1358,6 +1376,7 @@ class SyncManager(
                 }
                 var sent = 0L
                 var chunkIndex = 0
+                var complete = false
                 file.inputStream().use { stream ->
                     val buffer = ByteArray(CHUNK_SIZE)
                     while (sent < totalSize) {
@@ -1370,6 +1389,8 @@ class SyncManager(
                         val read = stream.read(buffer)
                         if (read <= 0) break
                         sent += read
+                        // Counted before it is written: an ack for it may be handled before send returns.
+                        window?.onSent(chunkIndex)
                         conn.send(
                             Protocol.envelope(
                                 Protocol.TYPE_FILE_CHUNK,
@@ -1381,13 +1402,14 @@ class SyncManager(
                                 ).toJson(),
                             ),
                         )
-                        window?.onSent(chunkIndex)
                         chunkIndex++
                     }
+                    complete = sent >= totalSize
                 }
                 // Still this stream's until the receiver is done with it: a request for the same file
-                // meanwhile must not start a second one beside it.
-                window?.awaitAll()
+                // meanwhile must not start a second one beside it. A stream given up or cut short is
+                // let go at once, so the receiver's request for it starts a new one.
+                if (complete) window?.awaitAll()
             }
         } catch (e: CancellationException) {
             throw e
@@ -1408,20 +1430,32 @@ class SyncManager(
     /** One outgoing stream: a peer and a file, the hash in either spelling. */
     private fun streamKey(conn: PeerLink, fileHash: String) = "${conn.peerDeviceId}:${fileHash.lowercase()}"
 
+    /** The queue [ackChunk] fills for [conn] and the coroutine that writes it - see [ackOutboxes]. */
+    private fun startAckOutbox(conn: PeerLink) {
+        val outbox = Channel<String>(Channel.UNLIMITED)
+        ackOutboxes[conn] = outbox
+        scope.launch(Dispatchers.IO) {
+            for (message in outbox) {
+                try {
+                    conn.send(message)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    // The link ended; its read loop says so.
+                }
+            }
+        }
+    }
+
     /**
      * Tells a sender that paces with file_ack that this chunk is dealt with - written, or ignored, or of no
-     * use - so it may send more. Every chunk gets one, or its sender would stall.
+     * use - so it may send more. Every chunk gets one, or its sender would stall. Queued, never written
+     * here - see [ackOutboxes].
      */
-    private suspend fun ackChunk(conn: PeerLink, fileHash: String, chunkIndex: Int) {
+    private fun ackChunk(conn: PeerLink, fileHash: String, chunkIndex: Int) {
         if (!conn.fileAck) return
         val message = Protocol.envelope(Protocol.TYPE_FILE_ACK, FileAckMessage(fileHash, chunkIndex).toJson())
-        try {
-            conn.send(message)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            // The link ended; its read loop says so.
-        }
+        ackOutboxes[conn]?.trySend(message)
     }
 
     private suspend fun handleFileChunk(payload: String, conn: PeerLink) = withContext(Dispatchers.IO) {
@@ -1456,6 +1490,9 @@ class SyncManager(
             // under way when another sender's copy failed, say. With nobody
             // else sending it now, this one may as well start over.
             IncomingFiles.Result.Ignored -> if (chunk.isLast) requestAgain(chunk.fileHash, listOf(conn))
+            // Not asked for again while the disk is full: a device connecting asks once more.
+            IncomingFiles.Result.NoRoom -> onLog?.invoke("not enough free space for an incoming file - discarding")
+            IncomingFiles.Result.Discarded -> Unit
         }
     }
 

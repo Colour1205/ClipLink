@@ -13,7 +13,11 @@ import io.uaena.cliplink.store.TrustCheck
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import io.uaena.cliplink.core.ClipboardEntry
+import io.uaena.cliplink.net.FilePayload
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -41,6 +45,7 @@ class FileAckTest {
 
     private lateinit var scope: CoroutineScope
     private lateinit var files: FileStore
+    private lateinit var history: HistoryStore
     private lateinit var sync: SyncManager
     private val log = CopyOnWriteArrayList<String>()
 
@@ -48,13 +53,14 @@ class FileAckTest {
     fun setUp() {
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         files = FileStore(temp.newFolder("blobs"), temp.newFolder("shared"))
-        val history = HistoryStore(File(temp.root, "history.jsonl"), null, files, { false }, { })
-        sync = SyncManager(
-            scope, history, TrustCheck { true }, files, { it },
-            fileAckTimeoutMs = ACK_TIMEOUT_MS, codec = JvmBase64,
-        )
-        sync.onLog = { log.add(it) }
+        history = HistoryStore(File(temp.root, "history.jsonl"), null, files, { false }, { })
+        sync = newSync()
     }
+
+    private fun newSync(freeBytes: () -> Long = { Long.MAX_VALUE }) = SyncManager(
+        scope, history, TrustCheck { true }, files, { it },
+        fileAckTimeoutMs = ACK_TIMEOUT_MS, codec = JvmBase64, freeBytes = freeBytes,
+    ).also { it.onLog = { line -> log.add(line) } }
 
     @After
     fun tearDown() {
@@ -126,6 +132,7 @@ class FileAckTest {
             peer.deliver(Protocol.envelope(Protocol.TYPE_FILE_CHUNK, chunk1.toJson()))
         }
         eventually("three acks") { peer.acks().size == 3 }
+        Thread.sleep(100)
         assertEquals(listOf(FileAckMessage(hash, 0), FileAckMessage("cd".repeat(32), 5), FileAckMessage(hash, 1)), peer.acks())
         eventually("stored") { files.exists(hash) }
     }
@@ -139,6 +146,49 @@ class FileAckTest {
         eventually("stored") { files.exists(chunk.fileHash) }
         Thread.sleep(100)
         assertTrue(peer.acks().isEmpty())
+    }
+
+    @Test
+    fun `acks never hold up the handling of chunks while this device's own writes wait`() {
+        val peer = pacedLink()
+        val data = ByteArray(1000) { it.toByte() }
+        val parts = 6
+        val hash = FileStore.hashOf((0 until parts).fold(ByteArray(0)) { all, _ -> all + data })
+        peer.holdSends = true
+        runBlocking {
+            // More chunks than the inbox holds: a handler stuck on writing an ack would stop the reading.
+            withTimeout(3_000) {
+                for (i in 0 until parts) {
+                    peer.deliver(Protocol.envelope(Protocol.TYPE_FILE_CHUNK, FileChunkMessage(hash, i, i == parts - 1, JvmBase64.encode(data)).toJson()))
+                }
+            }
+        }
+        eventually("stored while nothing could be written") { files.exists(hash) }
+        assertTrue(peer.acks().isEmpty())
+        peer.holdSends = false
+        eventually("every ack, in order") { peer.acks().size == parts }
+        assertEquals((0 until parts).toList(), peer.acks().map { it.chunkIndex })
+    }
+
+    @Test
+    fun `a stream refused for want of room is acked through and not asked for again`() {
+        sync = newSync(freeBytes = { 0L })
+        val peer = pacedLink()
+        val data = ByteArray(1000) { 3 }
+        val hash = FileStore.hashOf(data + data)
+        Thread.sleep(100) // the connect's own request for missing files is behind us
+        val entry = ClipboardEntry(FilePayload("a.bin", hash, 2000).toJson(), ClipboardEntry.TYPE_FILE, "PEER", "2026-09-26T10:00:01.0000001Z", "sig")
+        assertTrue(history.add(entry))
+        val requestsBefore = peer.sentOfType(Protocol.TYPE_FILE_REQUEST).size
+        runBlocking {
+            peer.deliver(Protocol.envelope(Protocol.TYPE_FILE_CHUNK, FileChunkMessage(hash, 0, false, JvmBase64.encode(data)).toJson()))
+            peer.deliver(Protocol.envelope(Protocol.TYPE_FILE_CHUNK, FileChunkMessage(hash, 1, true, JvmBase64.encode(data)).toJson()))
+        }
+        eventually("both acked") { peer.acks().size == 2 }
+        Thread.sleep(200)
+        assertEquals(requestsBefore, peer.sentOfType(Protocol.TYPE_FILE_REQUEST).size)
+        assertFalse(files.exists(hash))
+        assertEquals(1, log.count { it.contains("not enough free space") })
     }
 
     // ---- the sender ------------------------------------------------------------------------
@@ -183,8 +233,11 @@ class FileAckTest {
     fun `a paced stream with no ack for the timeout is given up, and the file may be sent again`() {
         val hash = storedFile(12)
         val peer = pacedLink()
+        val started = System.currentTimeMillis()
         val job = scope.launch { sync.streamFileToPeer(peer, files.path(hash), hash) }
         eventually("given up") { job.isCompleted }
+        // Let go when it is given up - not after waiting a second timeout for acks of a stream cut short.
+        assertTrue(System.currentTimeMillis() - started < ACK_TIMEOUT_MS * 3 / 2)
         assertEquals(Limits.FILE_ACK_WINDOW, peer.chunks().size)
         assertTrue(log.any { it.contains("given up") })
 
@@ -193,6 +246,24 @@ class FileAckTest {
         eventually("a second window") { peer.chunks().size == 2 * Limits.FILE_ACK_WINDOW }
         assertEquals(0, peer.chunks()[Limits.FILE_ACK_WINDOW].chunkIndex)
         again.cancel()
+    }
+
+    @Test
+    fun `an ack handled before the send of its chunk returns still counts, the last one included`() {
+        val hash = storedFile(1)
+        val peer = pacedLink()
+        peer.afterSend = { message ->
+            if (Wire.type(message) == Protocol.TYPE_FILE_CHUNK) {
+                val chunk = FileChunkMessage.parse(Wire.payload(message))!!
+                peer.deliver(ack(hash, chunk.chunkIndex))
+                delay(200) // the ack is handled while the send has not returned yet
+            }
+        }
+        val started = System.currentTimeMillis()
+        val job = scope.launch { sync.streamFileToPeer(peer, files.path(hash), hash) }
+        eventually("done") { job.isCompleted }
+        assertTrue(System.currentTimeMillis() - started < ACK_TIMEOUT_MS * 3 / 4)
+        assertTrue(log.none { it.contains("given up") })
     }
 
     @Test

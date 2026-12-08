@@ -61,6 +61,15 @@ internal class IncomingFiles<O : Any>(
          * there are already as many streams as are allowed.
          */
         data object Ignored : Result
+
+        /**
+         * Refused: the disk hasn't room for it. Asking again now would only bring the same bytes to be
+         * thrown away again - it waits for a later request (a device connecting), when there may be room.
+         */
+        data object NoRoom : Result
+
+        /** The rest of a stream refused as [NoRoom]: nothing to do with it, nor at its end. */
+        data object Discarded : Result
     }
 
     private class Transfer<T>(val owner: T, val file: RandomAccessFile, val expectedSize: Long?, now: Long) {
@@ -81,6 +90,9 @@ internal class IncomingFiles<O : Any>(
 
     private val transfers = HashMap<String, Transfer<O>>()
 
+    /** The streams refused as [Result.NoRoom] whose last chunk hasn't come yet: hash and sender. Under transfers' lock. */
+    private val refused = HashSet<Pair<String, O>>()
+
     fun isReceiving(hash: String): Boolean = synchronized(transfers) { hash in transfers }
 
     fun receive(owner: O, chunk: FileChunkMessage, bytes: ByteArray): Result {
@@ -100,6 +112,14 @@ internal class IncomingFiles<O : Any>(
                 }
             }
             transfers[hash] ?: run {
+                if (hash to owner in refused) {
+                    if (chunk.chunkIndex != 0) {
+                        if (chunk.isLast) refused.remove(hash to owner)
+                        return Result.Discarded
+                    }
+                    // Chunk 0 again: the sender starting over - weighed afresh.
+                    refused.remove(hash to owner)
+                }
                 // A stream whose start this device missed can never hash
                 // right, and a file already here needs nothing more.
                 if (chunk.chunkIndex != 0 || fileStore.exists(hash)) return Result.Ignored
@@ -107,7 +127,7 @@ internal class IncomingFiles<O : Any>(
                     return Result.Ignored
                 }
                 val expected = sizeHint(hash)
-                if (!roomFor(expected ?: 0L)) return Result.Failed("not enough free space for an incoming file")
+                if (!roomFor(expected ?: 0L)) return refuse(hash, owner, chunk)
                 start(hash, owner, expected) ?: return Result.Failed("couldn't create a file for an incoming transfer")
             }
         }
@@ -120,8 +140,10 @@ internal class IncomingFiles<O : Any>(
         }
         // A size nobody stated was not checked at the start: the disk is, as the bytes come.
         if (expected == null && !roomFor(bytes.size.toLong())) {
-            synchronized(transfers) { drop(hash, transfer) }
-            return Result.Failed("not enough free space for an incoming file")
+            return synchronized(transfers) {
+                drop(hash, transfer)
+                refuse(hash, owner, chunk)
+            }
         }
         try {
             transfer.file.write(bytes)
@@ -164,6 +186,7 @@ internal class IncomingFiles<O : Any>(
      * streams can't be resumed, only started over. Returns their hashes.
      */
     fun abandonAll(owner: O): List<String> = synchronized(transfers) {
+        refused.removeAll { it.second == owner }
         val owned = transfers.filterValues { it.owner == owner }
         owned.forEach { (hash, transfer) -> drop(hash, transfer) }
         owned.keys.toList()
@@ -182,6 +205,12 @@ internal class IncomingFiles<O : Any>(
         val stale = transfers.filterValues { now - it.lastWriteAt > if (isPaced(it.owner)) pacedIdleMs else idleMs }
         stale.forEach { (hash, transfer) -> drop(hash, transfer) }
         stale.keys.toList()
+    }
+
+    /** Under the lock: [chunk]'s stream is refused for want of room - see [Result.NoRoom]. */
+    private fun refuse(hash: String, owner: O, chunk: FileChunkMessage): Result {
+        if (!chunk.isLast) refused.add(hash to owner)
+        return Result.NoRoom
     }
 
     /** Whether [bytes] more still leave [minFreeBytes] free. */
