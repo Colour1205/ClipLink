@@ -52,6 +52,11 @@ const LAYER_FADE_MS: number = 120;
 // longer (ms) so the layers can finish fading.
 const HOLD_AFTER_RELEASE_MS: number = 320;
 
+// The "+N" count's size, and how far it sits below the footer row's centre
+// (drawn lower only: the row's layout is untouched).
+const BADGE_FONT_FP: number = 10;
+const BADGE_DROP_VP: number = 3;
+
 // What the "+N" count in a card's footer shows: how many items it counts (0:
 // no count, and no room kept for it) and how faded it is. Kept in step by the
 // card's StackedCard, so a pull redraws the count alone.
@@ -72,13 +77,14 @@ export struct StackBadge {
 
   build() {
     Text($r('app.string.stack_badge', this.chrome.behind))
-      .fontSize(12)
+      .fontSize(BADGE_FONT_FP)
       .fontWeight(FontWeight.Bold)
       .fontColor($r('sys.color.font_on_primary'))
       .maxLines(1)
-      .padding({ left: 8, right: 8, top: 2, bottom: 2 })
-      .borderRadius(12)
+      .padding({ left: 6, right: 6, top: 1, bottom: 1 })
+      .borderRadius(8)
       .backgroundColor(this.fill)
+      .translate({ y: BADGE_DROP_VP })
       .opacity(this.chrome.opacity)
       .visibility(this.chrome.behind > 0 ? Visibility.Visible : Visibility.None)
       .hitTestBehavior(HitTestMode.None)
