@@ -4131,7 +4131,10 @@ struct Index {
   // move while the menu is still opening waits for it to finish: then the
   // menu closes and the card goes to the finger, as other apps do.
   private menuDrag(item: SyncedItem, event: GestureEvent): void {
-    const pointerId: number = event.fingerList.length > 0 ? event.fingerList[0].id : 0;
+    // The list can hold empty slots (seen on the phone: length 1, [0]
+    // undefined), so the first real finger is the one taken.
+    const finger: FingerInfo | undefined = (event.fingerList ?? []).find((f: FingerInfo | undefined) => f !== undefined);
+    const pointerId: number = finger !== undefined ? finger.id : 0;
     if (this.menuOpenKey === item.id) {
       this.startMenuDrag(item, pointerId);
     } else {
