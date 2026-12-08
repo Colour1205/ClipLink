@@ -16,7 +16,7 @@ namespace ClipboardDaemon.Storage;
 public static class ReceivedFiles
 {
     private const string ImagePrefix = "ClipLink image ";
-    private const int MaxImages = 50;
+    private const int MaxImages = 100;
 
     // The names SaveImage writes: the hash, and " (n)" if a different file
     // already had that name. Nothing else counts as a received image - not

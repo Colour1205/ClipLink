@@ -611,7 +611,7 @@ public sealed partial class ClipLinkEngine
     // its bytes in the FileStore, sent to every connected device and to the
     // others when they next connect - but this PC's clipboard is never
     // touched, and an image file stays a file. Folders, missing files, files
-    // over LocalFiles.MaxFileBytes, files that can't be read, files that
+    // that can't be read, files that
     // change while they're read and files that can't be stored here are
     // skipped (see ShareResult and FileSkipReason); a path given twice is
     // shared once. Hashing and caching a big file takes a while, so this

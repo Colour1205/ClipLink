@@ -953,12 +953,6 @@ public sealed partial class SyncedPage : Page
                     if (!string.IsNullOrEmpty(item.Path)) paths.Add(item.Path);
                     else if (item is StorageFile file)
                     {
-                        // Not copied out at all when it couldn't be shared anyway.
-                        if ((long)(await file.GetBasicPropertiesAsync()).Size > LocalFiles.MaxFileBytes)
-                        {
-                            skipped.Add(new SkippedShare(file.Name, FileSkipReason.TooLarge, null));
-                            continue;
-                        }
                         copies ??= Path.Combine(Path.GetTempPath(), "ClipLink", "dropped", Guid.NewGuid().ToString("N"));
                         Directory.CreateDirectory(copies);
                         var folder = await StorageFolder.GetFolderFromPathAsync(copies);

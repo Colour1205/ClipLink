@@ -190,7 +190,7 @@ public sealed partial class ClipLinkEngine
     // nobody asked for is handled like a version 1 batch.
     private void HandleHistoryBatch(List<ClipboardEntry> entries, PeerConnection conn)
     {
-        if (conn.Protocol >= 2 && syncRequests.Answered(conn, out int open) is { } request)
+        if (conn.Protocol >= 2 && syncRequests.Answered(conn, Environment.TickCount64, out int open) is { } request)
         {
             try
             {
@@ -332,8 +332,10 @@ public sealed partial class ClipLinkEngine
         Console.WriteLine($"[sync] {DeviceLabel.ShortId(conn.PeerDeviceId)} deleted {keys.Count} item(s), {removed} removed here");
     }
 
-    // Asks conn for what its head lists and this PC lacks. The two requests go
-    // out back to back, without waiting for the first answer; the keys are
+    // Asks conn for what its head lists and this PC lacks. The requests (the
+    // newest item alone, then the rest in requests of at most
+    // SyncRequests.MaxKeysPerRequest) go out back to back, without waiting for
+    // an answer; their answers make one stack (see BatchGroups.ApplyAnswer). The keys are
     // pending (not asked of another device) until answered. One thread at a
     // time, so the queue's order is the order they were written in.
     // allowConvenience false: none of it is the convenience item (see
@@ -1202,7 +1204,7 @@ public sealed partial class ClipLinkEngine
 
     // What a connection that just opened is told about this PC's history: on
     // version 2 only the keys, times and deletions (the peer asks for what it
-    // lacks), on version 1 the whole history.
+    // lacks), on version 1 the newest HistoryBatch.Version1MaxItems entries.
     private void SendHistory(PeerConnection conn)
     {
         if (conn.Protocol >= 2)
@@ -1215,7 +1217,7 @@ public sealed partial class ClipLinkEngine
 
     private void SendHistoryBatch(PeerConnection conn)
     {
-        var history = historyAccess.GetHistory();
+        var history = HistoryBatch.ForVersion1(historyAccess.GetHistory());
         // With two or more entries, the newest and the keys go first, in a
         // small message the other side can show at once (the batch can be
         // many MB). Send() writes in the order it is called. Builds that do

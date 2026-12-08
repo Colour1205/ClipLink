@@ -341,7 +341,7 @@ public partial class BatchEngineTests
 
     [Theory]
     [InlineData("{\"Id\":\"x\",\"Index\":0,\"Count\":1}")]
-    [InlineData("{\"Id\":\"x\",\"Index\":0,\"Count\":51}")]
+    [InlineData("{\"Id\":\"x\",\"Index\":0,\"Count\":101}")]
     [InlineData("{\"Id\":\"x\",\"Index\":2,\"Count\":2}")]
     [InlineData("{\"Id\":\"x\",\"Index\":-1,\"Count\":2}")]
     [InlineData("{\"Id\":\"\",\"Index\":0,\"Count\":2}")]

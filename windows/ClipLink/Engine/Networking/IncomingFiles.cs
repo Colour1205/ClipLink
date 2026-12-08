@@ -32,6 +32,11 @@ namespace ClipboardDaemon.Networking;
 // it is called and returns how it ended (the tests use it). A transfer is
 // only ever written one of the two ways.
 //
+// No fixed size cap: a stream is refused at its start when the file would
+// leave less than DiskRoom.MinFreeBytes free, and fails as soon as it brings
+// more bytes than its signed entry declared (when this PC knows the entry),
+// or as soon as the disk no longer has room for it (checked again as it goes).
+//
 // Calls for one owner must come one at a time, in the order its chunks
 // arrived - a connection's read loop handles its messages one by one.
 // Different owners' calls may overlap.
@@ -115,6 +120,9 @@ public sealed class IncomingFiles
     // asked once, when its stream starts, for the progress shown while it
     // arrives. Never under the lock.
     private readonly Func<string, long?>? sizeHint;
+    // The bytes free where received files go (null: unknown). Asked once,
+    // when a stream starts, never under the lock.
+    private readonly Func<long?> freeBytes;
     private readonly Dictionary<string, Transfer> transfers = new(StringComparer.OrdinalIgnoreCase);
     private long nextTransferId;
 
@@ -133,10 +141,11 @@ public sealed class IncomingFiles
     // mustn't throw.
     public event Action<object, string, int>? ChunkDone;
 
-    public IncomingFiles(FileStore fileStore, Func<string, long?>? sizeHint = null)
+    public IncomingFiles(FileStore fileStore, Func<string, long?>? sizeHint = null, Func<long?>? freeBytes = null)
     {
         this.fileStore = fileStore;
         this.sizeHint = sizeHint;
+        this.freeBytes = freeBytes ?? fileStore.FreeBytes;
     }
 
     // Whether a stream of fileHash is being written right now.
@@ -179,8 +188,9 @@ public sealed class IncomingFiles
     public Result Receive(object owner, FileChunkMessage chunk, byte[] bytes)
     {
         long? total = chunk.ChunkIndex == 0 ? sizeHint?.Invoke(chunk.FileHash) : null;
+        bool room = chunk.ChunkIndex != 0 || HasRoom(total);
         Admission admission;
-        while ((admission = Admit(owner, chunk.FileHash, chunk.ChunkIndex, chunk.IsLast, total, queued: false)).Wait is { } wait)
+        while ((admission = Admit(owner, chunk.FileHash, chunk.ChunkIndex, chunk.IsLast, total, room, queued: false)).Wait is { } wait)
         {
             wait.GetAwaiter().GetResult();
         }
@@ -203,8 +213,9 @@ public sealed class IncomingFiles
         try
         {
             long? total = chunkIndex == 0 ? sizeHint?.Invoke(fileHash) : null;
+            bool room = chunkIndex != 0 || HasRoom(total);
             Admission admission;
-            while ((admission = Admit(owner, fileHash, chunkIndex, isLast, total, queued: true)).Wait is { } wait)
+            while ((admission = Admit(owner, fileHash, chunkIndex, isLast, total, room, queued: true)).Wait is { } wait)
             {
                 await wait;
             }
@@ -245,7 +256,27 @@ public sealed class IncomingFiles
     // (ignored, failed), or a task to wait for before asking again.
     private readonly record struct Admission(Result Result, Transfer? Transfer = null, Task? Wait = null);
 
-    private Admission Admit(object owner, string hash, int chunkIndex, bool isLast, long? total, bool queued)
+    // Whether a stream of a file of this size (null: unknown) may start.
+    private bool HasRoom(long? total) => DiskRoom.Fits(total ?? 0, freeBytes());
+
+    // How often (in bytes received) a stream checks the disk again.
+    public const long RoomCheckBytes = 4L * 1024 * 1024;
+
+    // The check at a stream's start knows only its own size: one with no
+    // declared size, or several streams at once, can still fill the disk. So
+    // every RoomCheckBytes the room is checked again, for what the stream
+    // still needs (its declared rest, or the chunk at hand when undeclared),
+    // against what is free now that the others have written too.
+    private bool StillFits(Transfer transfer, int length)
+    {
+        long received = Interlocked.Read(ref transfer.Received);
+        if (received / RoomCheckBytes == (received + length) / RoomCheckBytes) return true;
+        long need = transfer.Total is { } total ? total - received : length;
+        return DiskRoom.Fits(need, freeBytes());
+    }
+
+    // room: false when a stream starting here would leave too little disk free.
+    private Admission Admit(object owner, string hash, int chunkIndex, bool isLast, long? total, bool room, bool queued)
     {
         // Only the decision is locked. A transfer is only ever written by its
         // owner's calls (or its writer), which never overlap; anyone else just
@@ -272,6 +303,7 @@ public sealed class IncomingFiles
                 // A stream whose start this PC missed can never hash right,
                 // and a file already here needs nothing more.
                 if (chunkIndex != 0 || fileStore.Exists(hash)) return new(new(Outcome.Ignored));
+                if (!room) return new(new(Outcome.Failed, "not enough free disk space for it"));
                 transfer = Start(hash, owner, total, queued);
                 if (transfer == null) return new(new(Outcome.Failed, "couldn't create a file for an incoming transfer"));
             }
@@ -286,6 +318,16 @@ public sealed class IncomingFiles
     // more is to come. On the owner's calls (Receive) or the writer.
     private Result? Write(Transfer transfer, ReadOnlySpan<byte> bytes, bool isLast)
     {
+        if (transfer.Total is { } total && Interlocked.Read(ref transfer.Received) + bytes.Length > total)
+        {
+            lock (transfers) { Drop(transfer.Hash, transfer); }
+            return new(Outcome.Failed, "more bytes than its entry declared");
+        }
+        if (!StillFits(transfer, bytes.Length))
+        {
+            lock (transfers) { Drop(transfer.Hash, transfer); }
+            return new(Outcome.Failed, "not enough free disk space left for it");
+        }
         try
         {
             transfer.File.Write(bytes);

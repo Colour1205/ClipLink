@@ -33,7 +33,7 @@ public class ClipboardSync
     private sealed record PendingSet(string Content, string Type, bool FromElsewhere, int Attempts, IReadOnlyList<ClipboardEntry>? Group = null);
 
     // A write goes through two queues. Prepare - everything slow about it:
-    // saving a received picture, copying a received file (up to 1 GB) into
+    // saving a received picture, copying a received file (of any size) into
     // place, reading it back - runs on a worker, one write at a time in
     // order; then the write itself is queued for the watcher's thread, which
     // only touches the clipboard. Prepared there, a big file held up every
@@ -62,7 +62,7 @@ public class ClipboardSync
     private int _readFailures;
 
     // Copied file selections are hashed off the watcher thread - up to
-    // MaxFilesPerCopy files of up to 1 GB each, which held up every peer item
+    // MaxFilesPerCopy files of any size, which held up every peer item
     // waiting to be applied for minutes - one selection at a time, in order.
     private readonly SemaphoreSlim _filesGate = new(1, 1);
 
@@ -402,9 +402,7 @@ public class ClipboardSync
             var payload = LocalFiles.Describe(path, out var skip, out string? error);
             if (payload == null)
             {
-                Console.WriteLine(skip == FileSkipReason.TooLarge
-                    ? $"skipping file drop, too large to sync (limit {LocalFiles.MaxFileBytes} bytes): {path}"
-                    : $"skipping file drop, not a readable file ({skip}{(error != null ? ": " + error : "")}): {path}");
+                Console.WriteLine($"skipping file drop, not a readable file ({skip}{(error != null ? ": " + error : "")}): {path}");
                 continue;
             }
             readableFiles.Add((path, payload));

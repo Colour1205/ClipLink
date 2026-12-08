@@ -116,7 +116,20 @@ public class ReceivedBatchesTests
         Assert.All(tags, tag => Assert.Equal(3, tag!.Count));
         Assert.Equal(16, Convert.FromBase64String(tags[0]!.Id).Length);
         Assert.Equal(new BatchTag?[] { null }, BatchTag.For(1));
-        Assert.All(BatchTag.For(51), Assert.Null);
+    }
+
+    [Fact]
+    public void A_group_of_up_to_100_is_tagged_whole_and_a_larger_one_only_its_last_100()
+    {
+        var hundred = BatchTag.For(100);
+        Assert.Equal(Enumerable.Range(0, 100), hundred.Select(tag => tag!.Index));
+        Assert.True(hundred[99]!.IsValid);
+
+        var larger = BatchTag.For(130);
+        Assert.All(larger.Take(30), Assert.Null);
+        Assert.Equal(Enumerable.Range(0, 100), larger.Skip(30).Select(tag => tag!.Index));
+        Assert.All(larger.Skip(30), tag => Assert.Equal(100, tag!.Count));
+        Assert.False(new BatchTag("id", 0, 101).IsValid);
     }
 
     [Fact]
