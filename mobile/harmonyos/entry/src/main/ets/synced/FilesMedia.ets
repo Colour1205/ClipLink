@@ -75,7 +75,9 @@ export class FilesSplitMemo<T extends Typed> {
 
 // A tile is square: this size on a phone or a medium window, taller beside the
 // wide window's sidebar.
-export const STRIP_TILE_VP: number = 96;
+// 120 on a phone: at 96 a file's name fit one cut-off line and its glyph was
+// too small to tell the kind of file (SGT-AL10).
+export const STRIP_TILE_VP: number = 120;
 export const STRIP_TILE_WIDE_VP: number = 148;
 // The header row ("Files & media", count, chevron) and the "Clips" heading.
 export const STRIP_HEADER_VP: number = 40;

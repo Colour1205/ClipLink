@@ -80,9 +80,9 @@ export default function filesMediaTest() {
     });
 
     it('sizesTheTilesByLayout', 0, () => {
-      expect(stripTileVp(false)).assertEqual(96);
+      expect(stripTileVp(false)).assertEqual(120);
       expect(stripTileVp(true)).assertEqual(148);
-      expect(filesSectionHeightVp(false, false, true)).assertEqual(40 + 96 + 6 + 36);
+      expect(filesSectionHeightVp(false, false, true)).assertEqual(40 + 120 + 6 + 36);
       expect(filesSectionHeightVp(true, false, false)).assertEqual(40 + 148 + 6);
       expect(filesSectionHeightVp(false, true, false)).assertEqual(40);
     });

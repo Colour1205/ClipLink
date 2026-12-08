@@ -148,7 +148,7 @@ export struct StripSourceLabel {
 }
 
 // A file tile's face, in the grid file card's language: the accent tile with
-// the kind of file's glyph at the top, then the name on one line and the
+// the kind of file's glyph at the top, then the name on up to two lines and the
 // extension and size under it. While the file is arriving the caller's
 // transfer bar takes the size line's place (the trailing closure).
 @Component
@@ -163,7 +163,7 @@ export struct StripFileFace {
   @Builder
   detailLine() {
     Text(this.detail)
-      .fontSize(this.wide ? 12 : 10)
+      .fontSize(this.wide ? 12 : 11)
       .fontColor($r('sys.color.font_secondary'))
       .fontFeature('"tnum" 1')
       .maxLines(1)
@@ -171,15 +171,15 @@ export struct StripFileFace {
   }
 
   private glyphTileVp(): number {
-    return this.wide ? 40 : 28;
+    return this.wide ? 40 : 38;
   }
 
   build() {
     Column() {
       Stack() {
         Image(this.glyph)
-          .width(this.glyphTileVp() * 0.52)
-          .height(this.glyphTileVp() * 0.52)
+          .width(this.glyphTileVp() * 0.6)
+          .height(this.glyphTileVp() * 0.6)
       }
       .width(this.glyphTileVp())
       .height(this.glyphTileVp())
@@ -190,10 +190,10 @@ export struct StripFileFace {
 
       Column({ space: 2 }) {
         Text(this.name)
-          .fontSize(this.wide ? 13 : 11)
+          .fontSize(13)
           .fontWeight(FontWeight.Medium)
           .fontColor($r('sys.color.font_primary'))
-          .maxLines(this.wide ? 2 : 1)
+          .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .wordBreak(WordBreak.BREAK_WORD)
           .width('100%')
@@ -204,7 +204,7 @@ export struct StripFileFace {
     }
     .width('100%')
     .height('100%')
-    .padding(this.wide ? 14 : 10)
+    .padding(this.wide ? 14 : 12)
     .alignItems(HorizontalAlign.Start)
   }
 }
