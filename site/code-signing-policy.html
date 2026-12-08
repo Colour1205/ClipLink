@@ -18,7 +18,7 @@
     })();
   </script>
   <title>Code signing policy - ClipLink</title>
-  <meta name="description" content="How ClipLink for Windows is built and code signed, who can approve a release, and what the program does with your data.">
+  <meta name="description" content="How ClipLink for Windows is built and code signed, who approves a release, and what the program does with your data.">
   <meta name="color-scheme" content="light dark">
   <link rel="icon" type="image/png" href="assets/icon-64.png">
   <link rel="stylesheet" href="assets/style.css">
@@ -27,58 +27,41 @@
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
-  <header class="site-header">
-    <div class="wrap">
-      <a class="brand" href="./"><img src="assets/icon-64.png" alt="" width="32" height="32"> ClipLink</a>
-      <nav class="nav" aria-label="Main">
-        <a class="keep" href="./#download">Download</a>
-        <a href="https://github.com/Colour1205/ClipLink" target="_blank" rel="noopener">GitHub</a>
-        <a class="lang" href="zh/code-signing-policy.html?lang=zh" hreflang="zh-Hans" lang="zh-Hans">中文</a>
-      </nav>
-    </div>
-  </header>
+  <div class="doc">
+    <header class="doc-head">
+      <a class="home" href="./"><img src="assets/icon-64.png" alt="" width="32" height="32">ClipLink</a>
+      <a class="lang" href="zh/code-signing-policy.html?lang=zh" hreflang="zh-Hans" lang="zh-Hans">中文</a>
+    </header>
 
-  <main id="main" class="wrap prose">
-    <h1>Code signing policy</h1>
-    <p>ClipLink for Windows is code signed so that Windows can show who published it and warn you if a file was changed after it was built. This page says how releases are made and signed.</p>
+    <main id="main" class="prose">
+      <h1>Code signing policy</h1>
+      <p>ClipLink for Windows is code signed so that Windows can show who published it and warn you if a file was changed after it was built.</p>
+      <p class="short">Signing is being set up. The current beta installers are not signed yet, so Windows SmartScreen may warn about them: choose More info, then Run anyway. This page will say when signed releases are out.</p>
 
-    <div class="callout"><strong>Status:</strong> code signing is being set up. The current beta installers are not signed yet, so Windows SmartScreen may warn about them. This page will be updated when signed releases are available.</div>
+      <h2>How a release is made</h2>
+      <ul>
+        <li>ClipLink is open source under the <a href="https://github.com/Colour1205/ClipLink/blob/main/LICENSE" target="_blank" rel="noopener">Apache License 2.0</a>, and everything in a release is in the <a href="https://github.com/Colour1205/ClipLink" target="_blank" rel="noopener">public repository</a>.</li>
+        <li>GitHub Actions builds the release files from that source. Nothing is built or changed by hand.</li>
+        <li>A maintainer has to approve each signing request before the file is signed. A request that doesn't match a build of the repository is not approved.</li>
+        <li>Only the programs ClipLink builds are signed: the app and its installer. Third-party libraries keep their own publishers' signatures.</li>
+        <li>Signed files are published on the <a href="https://github.com/Colour1205/ClipLink/releases" target="_blank" rel="noopener">releases page</a>.</li>
+      </ul>
 
-    <h2>How a release is made</h2>
-    <ul>
-      <li>ClipLink is open source under the <a href="https://github.com/Colour1205/ClipLink/blob/main/LICENSE" target="_blank" rel="noopener">Apache License 2.0</a>. Everything that goes into a release is in the <a href="https://github.com/Colour1205/ClipLink" target="_blank" rel="noopener">public repository</a>.</li>
-      <li>Release files are built automatically by GitHub Actions from the source in that repository. Nothing is built or changed by hand.</li>
-      <li>The built files are then submitted for signing, and each signing request has to be approved by a maintainer before the file is signed. A request that doesn't match a build of the repository is not approved.</li>
-      <li>Only the programs that ClipLink itself builds are signed: the ClipLink app and its installer. Third-party libraries that ship with the app keep their own publishers' signatures.</li>
-      <li>Signed files are published on the <a href="https://github.com/Colour1205/ClipLink/releases" target="_blank" rel="noopener">releases page</a>.</li>
-    </ul>
+      <h2>Team roles</h2>
+      <p>Committers, reviewers and approvers: the repository owner, <a href="https://github.com/Colour1205" target="_blank" rel="noopener">Colour1205</a>. Changes reach the main branch through pull requests. If more maintainers join, they will be listed here.</p>
 
-    <h2>Team roles</h2>
-    <ul>
-      <li><strong>Committers and reviewers:</strong> the repository owner, <a href="https://github.com/Colour1205" target="_blank" rel="noopener">Colour1205</a>.</li>
-      <li><strong>Approvers:</strong> the repository owner, <a href="https://github.com/Colour1205" target="_blank" rel="noopener">Colour1205</a>.</li>
-    </ul>
-    <p>Changes reach the main branch through pull requests. If more maintainers join, they will be listed here.</p>
+      <h2>Privacy</h2>
+      <p>The program does not transfer any information to other networked systems unless the user specifically asks it to. The one exception is the Windows update check, which asks GitHub for the list of releases and can be turned off in Settings. ClipLink has no accounts and sends nothing to its developers; what you copy goes directly to the devices you chose to pair. The <a href="privacy.html">privacy policy</a> has the details.</p>
 
-    <h2>Privacy</h2>
-    <ul>
-      <li>ClipLink does not send information to any server run by its developers, and it has no accounts.</li>
-      <li>The program does not transfer any information to other networked systems unless the user specifically asks it to. What you copy goes only to devices you have chosen to pair, directly.</li>
-      <li>This website has no cookies and no analytics. When the page loads, your browser asks GitHub's public API for the latest release, so GitHub sees that request.</li>
-    </ul>
+      <h2>Reporting a problem</h2>
+      <p>If you think a signed file is wrong, or you found a security problem, please <a href="https://github.com/Colour1205/ClipLink/issues" target="_blank" rel="noopener">open an issue</a>.</p>
+    </main>
 
-    <h2>Reporting a problem</h2>
-    <p>If you think a signed file is wrong, or you found a security problem, please <a href="https://github.com/Colour1205/ClipLink/issues" target="_blank" rel="noopener">open an issue</a>.</p>
-  </main>
-
-  <footer class="site-footer">
-    <div class="wrap">
-      <span>ClipLink &middot; Apache 2.0</span>
-      <a href="./">Home</a>
-      <a href="https://github.com/Colour1205/ClipLink/releases" target="_blank" rel="noopener">Releases</a>
+    <footer class="foot">
+      <a href="https://github.com/Colour1205/ClipLink" target="_blank" rel="noopener">GitHub</a>
+      <a href="privacy.html">Privacy</a>
       <a href="https://github.com/Colour1205/ClipLink/blob/main/LICENSE" target="_blank" rel="noopener">Licence</a>
-      <a href="privacy.html">Privacy policy</a>
-    </div>
-  </footer>
+    </footer>
+  </div>
 </body>
 </html>

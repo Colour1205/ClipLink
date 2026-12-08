@@ -1,54 +1,44 @@
 # ClipLink website design
 
-The website in `site/` follows this. The values live as CSS variables in `site/assets/style.css`; pages use the variable names, never raw colours.
+The site in `site/` is a download page plus two short policy pages. The values live as CSS variables in `site/assets/style.css`.
 
 ## Direction
 
-Glass panels over a still, warm colour field, with a cool neutral page. The glass stays, but there are only a few large panes: the header, the hero window, and one panel per section. Items inside a panel are plain text, not cards. Copy is short: a heading and one or two lines, in plain words.
+A download page, not a landing page. The home page has the app icon, the name, one line saying what ClipLink does, a download cell for each platform, one real screenshot and a row of small footer links. At 1440 px it all fits on one screen. There are no feature sections, no FAQ and no "how it works". Keep the home page body under about 40 words besides platform names and button labels.
 
-Things that made the old page read as generated and are not used: a pill label above the headline, gradient text, floating shapes, icon tiles on feature cards, glowing number circles, a grey subtitle under every heading, and slogan lines ("Your X, on every Y", "No X. No Y. Just Z.").
+Not used, because they make a page look generated: purple or blue gradients, glows and blobs, three-card icon grids, rounded corners on everything, fake device mockups, offset drop blocks, and slogan copy.
 
 ## Colour
 
+Warm greys from the app icon's taupe, with one peach accent from its front square.
+
 | Token | Light | Dark | Role |
 |---|---|---|---|
-| `--bg` | `#f1f2f4` | `#101113` | page |
-| `--surface` | `#ffffff` | `#1b1c1f` | solid fallback for glass |
-| `--text` | `#16171a` | `#f1f1f3` | text, focus ring |
-| `--muted` | `#555961` | `#a9adb5` | secondary text |
-| `--line` | text at 10% | white at 9% | dividers inside panels |
-| `--accent` | `#b94a24` | `#ec9a74` | primary button, links |
-| `--accent-ink` | `#ffffff` | `#1d0f09` | text on the accent |
-| `--accent-soft` | accent at 11% | accent at 13% | your-device row, hover |
-| `--field-a..d` | icon salmon, amber, icon taupe, rose | same, dimmer | the colour field behind the glass |
+| `--bg` | `#f5f2ee` | `#161412` | page |
+| `--surface` | `#fffdfa` | `#1f1c19` | platform cells, menu |
+| `--text` | `#1c1916` | `#f1ece6` | text, outlined buttons |
+| `--muted` | `#5c554e` | `#aaa198` | secondary text, footer links |
+| `--line` / `--line-strong` | `#d9d2ca` / `#b4aaa0` | `#36312c` / `#544c45` | rules, screenshot frame |
+| `--accent` | `#e2946b` | `#e59a72` | the visitor's button and bar |
+| `--accent-ink` | `#1c0f08` | `#1c0f08` | text on the accent |
+| `--accent-text` | `#93421c` | `#f0aa85` | stage tags, links in text, focus ring |
 
-The accent is a deeper cut of the app icon's salmon (`#e09068`). No purple or blue anywhere.
+Light and dark follow `prefers-color-scheme`. All text pairs pass WCAG AA.
 
-## Glass
+## Type and shape
 
-Every glass shape leans: a parallelogram drawn by `::before` with `transform: skewX(var(--skew))` behind the element's own content, so text, icons and screenshots stay upright. `--skew` is 18deg (leaning left, like \) everywhere, phones included, and the corners are sharp (`--slant-r: 0`). Tall shapes would push their corners far past the text, so on phones the layout keeps shapes short instead: each feature is its own leaning bar rather than one tall panel. The live demo's window and phone are real screens and stay square.
-
-The glass itself: a `--glass` tint, a `--glass-sheen` gradient from the top, a lit top edge (`inset 0 1px 0 --glass-rim`), a soft shadow. Only the header has a real `backdrop-filter` blur, because only the header floats over content; don't add `backdrop-filter` to panels (it cost most of each scrolled frame and looked the same). With reduced transparency or more contrast, glass becomes `--surface`.
-
-Shapes that lean: the header bar (its links split by slanted rules), buttons, platform tags, badges, the features panel, the privacy diagram's pane, the download platform tabs and the one download panel, the Get app menu, and the callout on the policy pages.
-
-## Type
-
-System fonts only (no web fonts). Headings use Segoe UI Variable Display where present, weight 700 and tight tracking (none on Chinese). h1 `clamp(2.5rem, 5vw, 3.9rem)`, h2 `clamp(1.65rem, 3.2vw, 2.25rem)`, body 17px (16px on phones).
-
-## Shape and spacing
-
-Radii are 12, 20 and 28px. Buttons and the header are pills. Sections are 72px apart (56px on phones), and content is at most 1120px wide. The device frames on screenshots are near-black bezels with a proportional radius.
+System fonts only. The name is the one big element (`clamp(2.5rem, ..., 4rem)`, weight 750, tight tracking, none in Chinese). Everything else is 14 to 21 px. Edges are square; only the app icon is rounded. Spacing is a 4/8/12/16/24/32/48/72 px scale.
 
 ## Components
 
-- **Platform tags:** small glass pills under the headline, each a link to its download row; a platform that is not out yet says so in muted text ("iOS soon").
-- **Buttons:** primary is a solid accent fill with no glow. Secondary is glass. Neither lifts on hover.
-- **Download:** leaning platform tabs over one leaning panel showing only the chosen platform. It opens on the visitor's own platform (with a "This device" badge), or the one a link points at (#dl-android); without the script the first platform shows.
-- **FAQ:** no glass: questions split by thin lines, with a chevron that turns.
-- **Links:** links to other sites open in a new tab (`target="_blank" rel="noopener"`). Download buttons stay in the page, since they fetch a file.
-- **Choice button:** when a platform has more than one way to get it (Android: APK or Google Play), the row has one "Get app" pill with a chevron at its right edge. It is a `<details>`, so it works without script. Opening it turns the pill itself into a solid menu: the same shape grows from its centre, up and down at once, over the rows around it, goes from the accent to `--surface`, and lists the choices under its title, each with an icon for what it does (download, or opens another site).
-- **Motion:** nothing moves at a constant speed. Movement uses `--spring` (a quick start, about 12% overshoot and a small dip back before it settles), colour and blur use `--spring-soft` (about 5%), exits use `--exit` (a slight pull back before leaving), and the diagram's looping dots use `--wave`. Browsers without `linear()` easing get close cubic curves. When something inside an element changes (a menu opening or closing, an FAQ answer appearing), its contents blur through the change. Reduced motion turns all of it off.
-- **Hero:** fills the first screen, with a bouncing chevron at the bottom linking to the next section, so nothing below shows until you scroll. On top, a live demo built from the real screenshots: the ducklings photo lifts out of the Windows window and lands on the iPhone, on a loop, with the spring and blur. Under it, the title, then one line with Download first, the platform tags, and the GitHub link last (on phones: the tags on their own line, then Download and GitHub). On desktop the demo is sized by the window height so all of it fits; on phones it is a compact strip with the phone overlapping the window.
-- **Reveal:** with a mouse or pen, the edges of the leaning shapes near the pointer catch a soft light that follows it (like Windows 10 reveal): a border-wide ring on `::after`, masked to the edge, lit by a radial gradient at the pointer (`--rx`/`--ry`/`--ro` set by site.js in the shape's own skewed frame). Never on touch.
-- **Header bar:** a deeper tint (`--bar`) than the panels so its text stays readable over the bright demo screenshots.
+- **Platform cells:** a ruled table. Phones: one row per platform, button on the right. From 720 px: four equal cells with the button at the bottom, so the four buttons share a baseline. Each cell has the platform name, a stage tag (Beta, Alpha) if any, the minimum system and the version. The version for Windows and Android comes from the GitHub lookup in `site.js`.
+- **The visitor's platform:** its button is filled with the accent and the rest are outlined, plus a 3 px accent bar on top of its cell. This is the only marker. On phones its row also moves to the top (CSS `order`). A `#dl-<platform>` link gets the same look through `:target`.
+- **Windows note:** the "not signed yet" line sits under the cell row, one small line, so the cells stay the same height.
+- **Android:** one "Get app" button that is a `<details>` menu with "Download APK" and "Google Play alpha". Works without script.
+- **Screenshot:** one, in a 1 px rule. Windows by default and without script; a phone visitor gets their own platform's screenshot.
+- **Footer:** one row of links that wraps with even gaps, left aligned, 44 px tall targets.
+- **Text pages:** a thin header (icon and name linking home, language link), a 46 rem column, short sections, an accent rule beside the one summary paragraph.
+
+## Rules
+
+Responsive at 360, 768, 1024 and 1440 px with no horizontal scroll. Tap targets at least 44 px. Visible focus ring and a skip link. Nothing moves, and reduced motion is respected anyway. No requests to other sites except the GitHub release lookup. Content works without JavaScript.
