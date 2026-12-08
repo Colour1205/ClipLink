@@ -39,7 +39,34 @@ private val PasscodeKeyboard = KeyboardOptions(
 )
 
 /**
- * The shared passcode's On / Off row, its field and its Set / Clear buttons, inside a settings group.
+ * The passcode's field: hidden until its eye shows it. One field, not two: a
+ * passcode typed blind and never confirmed can be mistyped into one nobody can
+ * reproduce on the other device, so the eye lets it be read back before it is set.
+ */
+@Composable
+fun PasscodeField(value: String, onValueChange: (String) -> Unit, modifier: Modifier = Modifier) {
+    var shown by remember { mutableStateOf(false) }
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text("Passcode") },
+        singleLine = true,
+        visualTransformation = if (shown) VisualTransformation.None else PasswordVisualTransformation(),
+        trailingIcon = {
+            IconButton(onClick = { shown = !shown }) {
+                Icon(
+                    if (shown) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                    contentDescription = if (shown) "Hide passcode" else "Show passcode",
+                )
+            }
+        },
+        keyboardOptions = PasscodeKeyboard,
+        modifier = modifier.fillMaxWidth(),
+    )
+}
+
+/**
+ * The shared passcode's field and its Set / Clear buttons, inside a settings group.
  * [busy]: a new passcode's key is still being derived; both buttons wait for it,
  * so a Change and a Clear can never cross.
  */
@@ -54,32 +81,10 @@ fun PasscodeGroup(
     // Bundle (which can be written to disk when the process is killed), so a
     // recreation clears this field and hides it again.
     var passphrase by remember { mutableStateOf("") }
-    var shown by remember { mutableStateOf(false) }
 
     SettingsGroup {
-        InfoRow("Passcode", if (hasPassphrase) "On" else "Off")
-        SettingsDivider()
         Column(Modifier.padding(16.dp)) {
-            OutlinedTextField(
-                value = passphrase,
-                onValueChange = { passphrase = it },
-                label = { Text("Passcode") },
-                singleLine = true,
-                // One field, not two: a passcode typed blind and never confirmed
-                // can be mistyped into one nobody can reproduce on the other
-                // device, so the eye lets it be read back before it is set.
-                visualTransformation = if (shown) VisualTransformation.None else PasswordVisualTransformation(),
-                trailingIcon = {
-                    IconButton(onClick = { shown = !shown }) {
-                        Icon(
-                            if (shown) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                            contentDescription = if (shown) "Hide passcode" else "Show passcode",
-                        )
-                    }
-                },
-                keyboardOptions = PasscodeKeyboard,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            PasscodeField(passphrase, { passphrase = it })
             // Wraps: both labels side by side don't fit a narrow phone.
             FlowRow(
                 Modifier.padding(top = 12.dp),
@@ -92,7 +97,6 @@ fun PasscodeGroup(
                     onClick = {
                         onSet(passphrase)
                         passphrase = ""
-                        shown = false
                     },
                     enabled = canSetPasscode(passphrase, busy),
                 ) {

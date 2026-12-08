@@ -53,7 +53,8 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.uaena.cliplink.engine.DeviceRow
-import io.uaena.cliplink.engine.LogLine
+import io.uaena.cliplink.engine.DeviceSources
+import io.uaena.cliplink.engine.nearbyDevices
 import io.uaena.cliplink.engine.PairingRequest
 import io.uaena.cliplink.engine.SyncedItem
 import io.uaena.cliplink.ui.icons.Icons
@@ -90,18 +91,19 @@ data class AppState(
     val autoCapture: Boolean,
     val dynamicColor: Boolean,
     val localAddresses: List<String>,
-    val log: List<LogLine>,
+    /** The Auto connect switch as stored (see io.uaena.cliplink.engine.AutoConnect). */
+    val autoConnect: Boolean,
     val toast: String?,
 )
 
 data class AppActions(
     val synced: SyncedActions,
     val me: MeActions,
+    val autoConnect: AutoConnectActions,
     val onTrust: (DeviceRow) -> Unit,
     val onUntrust: (DeviceRow) -> Unit,
     val onBlock: (DeviceRow) -> Unit,
     val onUnblock: (DeviceRow) -> Unit,
-    val onCopyDeviceId: (DeviceRow) -> Unit,
     val onPairingScreenChange: (Boolean) -> Unit,
     val onPair: (String) -> Unit,
     val onAcceptPairing: () -> Unit,
@@ -135,6 +137,10 @@ fun ClipLinkApp(
     // The open device, held the same way: by id, looked up in the live list.
     var deviceDetailId by rememberSaveable { mutableStateOf<String?>(null) }
     var scanning by rememberSaveable { mutableStateOf(false) }
+    // The Auto connect page, over Me or over the pairing page (whichever opened it).
+    var autoConnectOpen by rememberSaveable { mutableStateOf(false) }
+    // The Synced device filter: hoisted for the same reason as the layout below.
+    var deviceFilter by rememberSaveable { mutableStateOf(DeviceSources.ALL) }
     // Hoisted up here rather than remembered inside SyncedScreen itself -
     // that screen gets swapped out of composition entirely (this file's
     // single AnimatedContent below only ever has ONE of Detail/Pairing/
@@ -155,6 +161,20 @@ fun ClipLinkApp(
     // read "Device AB12·CD34" gets the name as soon as it is known.
     val deviceNames = remember(state.devices) { state.devices.associate { it.deviceId to it.name } }
     val items = remember(state.items) { keyedItems(state.items) }
+    val ownName = state.deviceNameOverride.ifBlank { state.defaultDeviceName }
+    val deviceSources = remember(state.items, state.ownDeviceId, state.devices) {
+        DeviceSources.sources(
+            state.items.map { it.entry.deviceId },
+            state.ownDeviceId,
+            state.devices.map { DeviceSources.Known(it.deviceId, it.name, it.trusted) },
+        )
+    }
+    // The filter in effect: All once its device is no longer a source.
+    val activeFilter = DeviceSources.resolve(deviceFilter, deviceSources)
+    val shownItems = remember(items, activeFilter) { DeviceSources.filter(items, activeFilter) { it.item.entry.deviceId } }
+    val deviceChoices = remember(deviceSources, ownName, state.devices) {
+        if (DeviceSources.offersChoice(deviceSources)) deviceChoices(deviceSources, state.ownDeviceId, ownName, state.devices) else emptyList()
+    }
     val detail = detailKey?.let { key -> items.firstOrNull { it.key == key } }
     val deviceDetail = deviceDetailId?.let { id -> state.devices.firstOrNull { it.deviceId == id } }
 
@@ -253,12 +273,21 @@ fun ClipLinkApp(
     LaunchedEffect(pairLink) {
         val link = pairLink ?: return@LaunchedEffect
         scanning = false
+        autoConnectOpen = false
         detailKey = null
         deviceDetailId = null
         zoom.drop()
         pairing = true
         actions.onPair(link)
         onPairLinkTaken()
+    }
+
+    // A pairing attempt's answer (a scanned code or a typed address): said
+    // once it is in, while the pairing page is open.
+    LaunchedEffect(pairStatus) {
+        if (pairing && pairStatus.isNotEmpty() && pairStatus != PairViewModel.CONNECTING) {
+            snackbarHostState.showSnackbar(pairStatus)
+        }
     }
 
     LaunchedEffect(state.toast) {
@@ -268,11 +297,12 @@ fun ClipLinkApp(
         }
     }
 
-    BackHandler(enabled = scanning || detailKey != null || deviceDetailId != null || pairing) {
+    BackHandler(enabled = scanning || detailKey != null || deviceDetailId != null || autoConnectOpen || pairing) {
         when {
             scanning -> scanning = false
             detailKey != null -> closeItem()
             deviceDetailId != null -> closeDevice()
+            autoConnectOpen -> autoConnectOpen = false
             else -> pairing = false
         }
     }
@@ -283,7 +313,7 @@ fun ClipLinkApp(
     // with their own back affordance. Under an open item or device it stays,
     // covered (and blurred on the way): taking it away would move the list
     // under the card as it opens.
-    val tabBarShown = !pairing && !scanning
+    val tabBarShown = !pairing && !scanning && !autoConnectOpen
     var tabBarHeight by remember { mutableIntStateOf(0) }
 
     // The page the open views zoom over. The snackbar is above them all: a
@@ -349,7 +379,7 @@ fun ClipLinkApp(
                     // An open item or device is not one of these: its card zooms into
                     // it over the page (see ZoomOverlay below).
                     AnimatedContent(
-                        targetState = Screen.of(scanning, pairing, tab),
+                        targetState = Screen.of(scanning, autoConnectOpen, pairing, tab),
                         transitionSpec = {
                             (fadeIn(enterFade) + scaleIn(enterScale, initialScale = 0.96f)) togetherWith
                                 (fadeOut(exitFade) + scaleOut(exitFade, targetScale = 1.02f)) using
@@ -360,12 +390,26 @@ fun ClipLinkApp(
                         saveableStateHolder.SaveableStateProvider(screen.name) {
                             when (screen) {
                                 Screen.Pairing -> PairScreen(
-                                    payload = state.pairingPayload,
+                                    own = PairOwnDevice(state.pairingPayload, ownName, state.ownDeviceId),
+                                    nearby = remember(state.devices) { nearbyDevices(state.devices) },
                                     status = pairStatus,
                                     contentPadding = padding,
                                     onBack = { pairing = false },
                                     onPair = actions.onPair,
+                                    onPairDevice = actions.onTrust,
                                     onScan = { scanning = true },
+                                    onOpenAutoConnect = { autoConnectOpen = true },
+                                )
+
+                                Screen.AutoConnect -> AutoConnectScreen(
+                                    state = AutoConnectState(
+                                        autoConnect = state.autoConnect,
+                                        hasPassphrase = state.hasPassphrase,
+                                        passphraseBusy = state.passphraseBusy,
+                                    ),
+                                    actions = actions.autoConnect,
+                                    contentPadding = padding,
+                                    onBack = { autoConnectOpen = false },
                                 )
 
                                 Screen.Scan -> ScanScreen(
@@ -382,7 +426,7 @@ fun ClipLinkApp(
                                 )
 
                                 Screen.Synced -> SyncedScreen(
-                                    items = items,
+                                    items = shownItems,
                                     deviceNames = deviceNames,
                                     connectedCount = state.connectedCount,
                                     discovering = state.discovering,
@@ -393,6 +437,16 @@ fun ClipLinkApp(
                                     onLayoutChange = {
                                         syncedLayout = it
                                         onSyncedLayoutChange(it)
+                                    },
+                                    deviceFilter = {
+                                        if (deviceChoices.isNotEmpty()) {
+                                            DeviceFilterChips(
+                                                choices = deviceChoices,
+                                                selected = activeFilter,
+                                                onSelect = { deviceFilter = it },
+                                                modifier = Modifier.padding(bottom = 8.dp),
+                                            )
+                                        }
                                     },
                                 )
 
@@ -412,18 +466,17 @@ fun ClipLinkApp(
                                         ownDeviceId = state.ownDeviceId,
                                         deviceNameOverride = state.deviceNameOverride,
                                         defaultDeviceName = state.defaultDeviceName,
-                                        hasPassphrase = state.hasPassphrase,
-                                        passphraseBusy = state.passphraseBusy,
+                                        autoConnectOn = state.autoConnect && state.hasPassphrase,
                                         tailscaleIp = state.tailscaleIp,
                                         keepAlive = state.keepAlive,
                                         autoApply = state.autoApply,
                                         autoCapture = state.autoCapture,
                                         dynamicColor = state.dynamicColor,
                                         localAddresses = state.localAddresses,
-                                        log = state.log,
                                     ),
                                     actions = actions.me,
                                     contentPadding = padding,
+                                    onOpenAutoConnect = { autoConnectOpen = true },
                                 )
                             }
                         }
@@ -475,7 +528,6 @@ fun ClipLinkApp(
                         onUntrust = { actions.onUntrust(device) },
                         onBlock = { actions.onBlock(device) },
                         onUnblock = { actions.onUnblock(device) },
-                        onCopyId = { actions.onCopyDeviceId(device) },
                     )
                 }
             }
@@ -509,15 +561,17 @@ fun ClipLinkApp(
 }
 
 private enum class Screen {
-    Scan, Pairing, Synced, Devices, Me;
+    Scan, AutoConnect, Pairing, Synced, Devices, Me;
 
     companion object {
         fun of(
             scanning: Boolean,
+            autoConnect: Boolean,
             pairing: Boolean,
             tab: Tab,
         ): Screen = when {
             scanning -> Scan
+            autoConnect -> AutoConnect
             pairing -> Pairing
             tab == Tab.Devices -> Devices
             tab == Tab.Me -> Me

@@ -218,6 +218,10 @@ class ClipLinkEngine(context: Context) {
     private val _passphraseBusy = MutableStateFlow(false)
     val passphraseBusy: StateFlow<Boolean> = _passphraseBusy.asStateFlow()
 
+    /** The Auto connect switch (see [AutoConnect]): off, a stored passcode is kept but not used. */
+    private val _autoConnect = MutableStateFlow(false)
+    val autoConnect: StateFlow<Boolean> = _autoConnect.asStateFlow()
+
     private val _tailscaleIp = MutableStateFlow("")
     val tailscaleIp: StateFlow<String> = _tailscaleIp.asStateFlow()
 
@@ -659,6 +663,7 @@ class ClipLinkEngine(context: Context) {
      */
     private suspend fun maybeAutoTrustViaPassphrase(beacon: Discovery.Beacon) {
         val proof = beacon.proof ?: return
+        if (!_autoConnect.value) return // off: as if no passcode were set
         if (trustStore.isTrusted(beacon.deviceId)) return
         if (blockStore.isBlocked(beacon.deviceId)) return // a blocked device is never auto-trusted
         val key = withContext(Dispatchers.IO) { passphraseKeyStore.key() } ?: return
@@ -855,6 +860,7 @@ class ClipLinkEngine(context: Context) {
             identity = identity,
             trustStore = trustStore,
             passphraseKeyStore = passphraseKeyStore,
+            useProof = _autoConnect.value,
             ownName = ownName(),
             isBlocked = blockStore,
         ) ?: return
@@ -887,6 +893,7 @@ class ClipLinkEngine(context: Context) {
                     identity = identity,
                     trustStore = trustStore,
                     passphraseKeyStore = passphraseKeyStore,
+                    useProof = _autoConnect.value,
                     ownName = ownName(),
                     isBlocked = blockStore,
                 )
@@ -1259,6 +1266,19 @@ class ClipLinkEngine(context: Context) {
         synchronized(passphraseStateLock) {
             passphraseGeneration++ // any Set still deriving is now stale
             passphraseKeyStore.clearPassphrase()
+            // Nothing left to connect with: the switch must not read On.
+            deviceSettings.autoConnect = false
+        }
+        scope.launch { refreshPassphraseState() }
+    }
+
+    /**
+     * Turns Auto connect on or off. On with no passcode stored stays off: the
+     * page asks for a passcode first (see [setPassphrase]).
+     */
+    fun setAutoConnect(on: Boolean) {
+        synchronized(passphraseStateLock) {
+            deviceSettings.autoConnect = on && passphraseKeyStore.hasPassphrase()
         }
         scope.launch { refreshPassphraseState() }
     }
@@ -1270,8 +1290,13 @@ class ClipLinkEngine(context: Context) {
         synchronized(passphraseStateLock) {
             val has = passphraseKeyStore.hasPassphrase()
             _hasPassphrase.value = has
+            // First run of a build with the switch: on if a passcode is stored.
+            val stored = deviceSettings.autoConnect
+            val on = AutoConnect.resolve(stored, has)
+            if (stored == null) deviceSettings.autoConnect = on
+            _autoConnect.value = on
             val id = _ownDeviceId.value
-            cachedProof = if (has && id.isNotEmpty()) {
+            cachedProof = if (AutoConnect.usesPassphrase(on, has) && id.isNotEmpty()) {
                 passphraseKeyStore.key()?.let { passphraseKeyStore.computeProof(it, id) }
             } else {
                 null

@@ -346,6 +346,9 @@ class PeerConnection private constructor(
          * been sent our handshake line - an acceptor writes first - which is
          * only a public key and a signature.)
          *
+         * [useProof] false (Auto connect off): no passcode proof is sent and
+         * none is checked, as if no passcode were stored.
+         *
          * Not cancellable once started: the handshake blocks in socket reads
          * that a cancellation can't interrupt, and a caller that was cancelled
          * meanwhile (its Activity recreated, say) would otherwise have the
@@ -358,9 +361,10 @@ class PeerConnection private constructor(
             passphraseKeyStore: PassphraseKeyStore,
             ownName: String?,
             isBlocked: BlockCheck = BlockCheck { false },
+            useProof: Boolean = true,
         ): PeerConnection? = withContext(Dispatchers.IO + NonCancellable) {
             val connection = try {
-                handshake(socket, identity, trustStore, passphraseKeyStore, ownName, isBlocked)
+                handshake(socket, identity, trustStore, passphraseKeyStore, ownName, isBlocked, useProof)
             } catch (e: Throwable) {
                 null
             }
@@ -385,6 +389,7 @@ class PeerConnection private constructor(
             passphraseKeyStore: PassphraseKeyStore,
             ownName: String?,
             isBlocked: BlockCheck,
+            useProof: Boolean,
         ): PeerConnection? {
             socket.tcpNoDelay = true
             // One deadline for the whole thing, not one per read: a peer that
@@ -405,7 +410,9 @@ class PeerConnection private constructor(
             }
             val ephemeralPublicBytes = ephemeral.public.encoded
             val myIdentityPublicKey = identity.publicKeyBase64()
-            val myKey = passphraseKeyStore.key()
+            // Auto connect off: no proof sent and none checked, as if no
+            // passcode were set (the stored one is kept).
+            val myKey = if (useProof) passphraseKeyStore.key() else null
 
             val mine = HandshakeMessage(
                 ephemeralPublicKey = B64.encode(ephemeralPublicBytes),

@@ -42,7 +42,6 @@ import io.uaena.cliplink.ui.icons.Icons
 import io.uaena.cliplink.ui.icons.automirrored.filled.ArrowBack
 import io.uaena.cliplink.ui.icons.filled.Check
 import io.uaena.cliplink.ui.icons.outlined.Block
-import io.uaena.cliplink.ui.icons.outlined.ContentCopy
 import io.uaena.cliplink.ui.icons.outlined.LinkOff
 import io.uaena.cliplink.ui.icons.outlined.LockOpen
 
@@ -64,7 +63,6 @@ fun DeviceDetailScreen(
     onUntrust: () -> Unit,
     onBlock: () -> Unit,
     onUnblock: () -> Unit,
-    onCopyId: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -205,22 +203,6 @@ fun DeviceDetailScreen(
                     // From the id, so it is the same on every device that shows it - a
                     // name is whatever the device calls itself, a fingerprint cannot be copied.
                     DetailRow("Fingerprint", fingerprintOf(device.deviceId), primary, secondary, mono = true)
-                    Column {
-                        Text(
-                            "Device ID",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = secondary,
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        OwnSelectionContainer {
-                            Text(
-                                device.deviceId,
-                                style = MaterialTheme.typography.bodySmall,
-                                fontFamily = FontFamily.Monospace,
-                                color = primary,
-                            )
-                        }
-                    }
                 }
             }
         }
@@ -237,9 +219,6 @@ fun DeviceDetailScreen(
                 blocked -> Button(onClick = onUnblock) { IconLabel(Icons.Outlined.LockOpen, "Unblock") }
                 device.trusted -> OutlinedButton(onClick = onUntrust) { IconLabel(Icons.Outlined.LinkOff, "Remove") }
                 else -> Button(onClick = onTrust) { IconLabel(Icons.Filled.Check, "Trust") }
-            }
-            OutlinedButton(onClick = onCopyId) {
-                IconLabel(Icons.Outlined.ContentCopy, "Copy device ID")
             }
         }
     }
