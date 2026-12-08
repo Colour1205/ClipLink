@@ -445,6 +445,9 @@ const SUB_SCREEN_MAX_WIDTH_VP: number = 680;
 // Settings metrics, shared by every Me row and card.
 const SETTINGS_ICON_VP: number = 20;
 const SETTINGS_ROW_MIN_VP: number = 52;
+// The settings switch (see settingsSwitchRow).
+const SWITCH_WIDTH_VP: number = 36;
+const SWITCH_HEIGHT_VP: number = 24;
 const SETTINGS_CARD_RADIUS_VP: number = 20;
 // The website: the downloads for Windows, Android, HarmonyOS and iOS.
 const WEBSITE_HOST: string = 'cliplink.uaena.io';
@@ -1418,12 +1421,18 @@ struct Index {
       this.log(`TCP server error: ${e.message}`);
     });
 
+    this.discovery.onError((context: string, e: BusinessError) => {
+      netLog(`discovery ${context} failed: ${e.code} ${e.message}`);
+    });
     this.discovery.onPeerDiscovered((beacon: PeerBeacon) => {
       // This device's own broadcast loops back: nothing here is for it (the
       // device list leaves it out, and it is never trusted or dialled).
       if (beacon.deviceId === this.ownDeviceId) return;
       const existingIndex = this.receivedBeacons.findIndex(b => b.deviceId === beacon.deviceId);
       if (existingIndex === -1) {
+        // Once per device per run: whether a device's beacons reach this one
+        // at all was invisible, and broadcast can work one way only.
+        netLog(`beacon: first from ${deviceFingerprint(beacon.deviceId)} at ${beacon.senderIp}`);
         this.receivedBeacons = [beacon, ...this.receivedBeacons].slice(0, 30);
       } else {
         // A known name is never forgotten over a beacon that lacks one.
@@ -7918,6 +7927,9 @@ struct Index {
   // the material style even if the app-level switch is ever changed.
   // No switchStyle/switchPointColor overrides, since those would fight
   // the material's own thumb styling.
+  //
+  // 36 x 24 vp, as AnyWallet's ToggleRow: the SDK default is 36 x 20, while
+  // the system apps' switch measured 36 x 24 on the SGT-AL10.
   @Builder
   settingsSwitchRow(opts: SwitchRowOptions) {
     Row({ space: 12 }) {
@@ -7929,6 +7941,8 @@ struct Index {
         .fontColor($r('sys.color.font_primary'))
         .layoutWeight(1)
       Toggle({ type: ToggleType.Switch, isOn: opts.isOn })
+        .width(SWITCH_WIDTH_VP)
+        .height(SWITCH_HEIGHT_VP)
         .selectedColor(this.accent())
         .systemMaterial(new uiMaterial.ImmersiveMaterial())
         .enabled(opts.enabled ?? true)
