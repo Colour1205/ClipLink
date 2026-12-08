@@ -18,7 +18,7 @@ import { bundleManager, common, Want, WantAgent, wantConstant, wantAgent } from 
 import { BusinessError } from '@kit.BasicServicesKit';
 import { notificationManager } from '@kit.NotificationKit';
 import { isPasteboardReadGranted, requestPasteboardRead } from '../clipboard/PasteboardPermission';
-import { window, promptAction, curves, LengthMetrics, dragController } from '@kit.ArkUI';
+import { window, promptAction, curves, LengthMetrics, dragController, SymbolGlyphModifier } from '@kit.ArkUI';
 import { HdsNavigation, HdsNavDestination, HdsNavDestinationTitleMode, HdsNavigationTitleMode, HdsNavigationTitleBarOptions, NavBarWidthRangeOptions,
   HdsNavigationMenuItemOptions, ScrollEffectType, TitleSize, hdsMaterial } from '@kit.UIDesignKit';
 import { scanBarcode } from '@kit.ScanKit';
@@ -72,6 +72,7 @@ import { PICTURE_SIDE_VP, PictureFlight, ZoomMorph, ZoomRect, contentShift, lerp
 import { BatchGroupTracker, BatchMember, BatchPlan, StackMotion, StackRow, buildRows, dissolveGroup, foldTwins, hiddenCount, placeBatch, placeQuiet, revealAnimates, settleGroup, staggerDelayMs, startInsetFraction, startPeekVp, twinIds } from '../stack/SyncedRows';
 import { connection } from '@kit.NetworkKit';
 import { signEntry, ClipboardEntry, canonicalTimestamp, entryNameOf } from '../crypto/Signing';
+import { batchTags, EntryBatch, newBatchId } from '../crypto/EntryBatch';
 import { ApplyResult } from '../clipboard/ClipboardApply';
 import { resCount, resText } from '../i18n/Strings';
 import { iconLabel } from '../ui/IconLabel';
@@ -183,6 +184,12 @@ const BLOCKED_TEXT_MUTED: string = '#FFA9A9B2';
 // beacon), connected, or any combination. A device the user has never
 // trusted but whose beacon we've heard is "discovered only"; a trusted
 // device we haven't heard from recently is "trusted only".
+// One item of a share or pick, read in and ready to sign (see syncShared).
+interface OutgoingItem {
+  type: string;
+  content: string;
+}
+
 interface DeviceRow {
   deviceId: string;
   // What the device calls itself (the trust store's, else its latest
@@ -3295,10 +3302,13 @@ struct Index {
   // Something this device originated - a PasteButton read, or something
   // shared to ClipLink: signed, sent to every connected peer, recorded, and
   // listed. A file's bytes must already be in FileStore under its hash.
-  private async recordLocalEntry(type: string, content: string): Promise<void> {
+  // batch: set when this entry goes out with others from one action (see
+  // EntryBatch.ets); outside the signature, so added after signing.
+  private async recordLocalEntry(type: string, content: string, batch: EntryBatch | null = null): Promise<void> {
     const identity = new DeviceIdentity();
     const myDeviceId = await identity.getPublicKeyBase64();
     const entry = await signEntry(identity, content, type, myDeviceId);
+    if (batch !== null) entry.Batch = batch;
     await this.syncManager?.broadcastEntry(entry);
     await primeContentKeys([entry]);
 
@@ -3353,12 +3363,16 @@ struct Index {
     let folders = 0;
     let unreadable = 0;
     let own = 0;
+    // Two passes: everything is read in and checked for repeats first, so
+    // the items that do go out know how many went out together (their Batch,
+    // which lets a receiver put them on its clipboard as one).
+    const outgoing: OutgoingItem[] = [];
     for (const shared of batch) {
       try {
         if (shared.kind === 'text' && shared.text !== undefined) {
           const print: string = textPrint(shared.text);
           if (!newest.has(print) && !sent.has(print)) {
-            await this.recordLocalEntry('text', shared.text);
+            outgoing.push({ type: 'text', content: shared.text });
             sent.add(print);
           }
           texts++;
@@ -3371,7 +3385,7 @@ struct Index {
           const print: string | null = filePrint(hash);
           if (print === null || (!newest.has(print) && !sent.has(print))) {
             const payload: FilePayload = { FileName: shared.fileName ?? 'file', FileHash: hash, FileSize: size };
-            await this.recordLocalEntry('file', JSON.stringify(payload));
+            outgoing.push({ type: 'file', content: JSON.stringify(payload) });
             if (print !== null) sent.add(print);
           }
           files++;
@@ -3394,6 +3408,16 @@ struct Index {
             // moved into FileStore already, or never there
           }
         }
+      }
+    }
+    const tags: (EntryBatch | null)[] = batchTags(outgoing.length, newBatchId());
+    for (let i = 0; i < outgoing.length; i++) {
+      try {
+        await this.recordLocalEntry(outgoing[i].type, outgoing[i].content, tags[i]);
+      } catch (e) {
+        netLog(`share: could not send a ${outgoing[i].type}: ${JSON.stringify(e)}`);
+        if (outgoing[i].type === 'file') files--; else texts--;
+        unreadable++;
       }
     }
     netLog(`share: files=${files} texts=${texts} tooLarge=${tooLarge} folders=${folders} unreadable=${unreadable} own=${own}`);
@@ -4153,8 +4177,14 @@ struct Index {
     const dragInfo: dragController.DragInfo = { pointerId: pointerId };
     if (data !== null) dragInfo.data = data;
     const dragItem: DragItemInfo = { pixelMap: preview, extraInfo: item.preview };
-    this.getUIContext().getDragController().executeDrag(dragItem, dragInfo)
-      .catch((e: BusinessError) => { netLog(`card drag failed: ${e.code} ${e.message}`); });
+    // executeDrag throws, rather than rejecting, when a drag is already under
+    // way ("only one drag is allowed at the same time"), so both are caught.
+    try {
+      this.getUIContext().getDragController().executeDrag(dragItem, dragInfo)
+        .catch((e: BusinessError) => { netLog(`card drag failed: ${e.code} ${e.message}`); });
+    } catch (e) {
+      netLog(`card drag not started: ${(e as BusinessError).code} ${(e as BusinessError).message}`);
+    }
   }
 
   // Builds the UnifiedData payload a card's onDragStart hands to the
@@ -5646,7 +5676,12 @@ struct Index {
         // adapt.
         MenuItem({ content: $r('app.string.action_copy'), startIcon: $r('app.media.ic_menu_copy') }).onClick(() => { tapHaptic(); this.copyItemContent(item); })
       }
-      MenuItem({ content: $r('app.string.action_share'), startIcon: $r('app.media.ic_menu_share') }).onClick(() => { tapHaptic(); void this.shareItem(item); })
+      // The system share symbol, as on the detail page's title bar, so both
+      // places show the same Share.
+      MenuItem({
+        content: $r('app.string.action_share'),
+        symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.share')).fontColor([$r('sys.color.icon_primary')])
+      }).onClick(() => { tapHaptic(); void this.shareItem(item); })
       if (item.type !== 'text') {
         // Files and pictures alike (a picture saves as a file, through the
         // same picker, not to the gallery). Same shape as the preview title bar's Open button

@@ -26,6 +26,7 @@ import filesMediaTest from './FilesMedia.test';
 import pairingModelTest from './PairingModel.test';
 import rootTabsTest from './RootTabs.test';
 import beaconRepliesTest from './BeaconReplies.test';
+import entryBatchTest from './EntryBatch.test';
 
 export default function testsuite() {
   localUnitTest();
@@ -56,4 +57,5 @@ export default function testsuite() {
   pairingModelTest();
   rootTabsTest();
   beaconRepliesTest();
+  entryBatchTest();
 }
