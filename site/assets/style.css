@@ -1,880 +1,477 @@
-/* ClipLink site - glass panels over a warm, still colour field.
-   No frameworks, no web fonts, no third-party requests. The values are named
-   in DESIGN.md at the repo root; pages use the variables, never raw colours.
-
-   Glass is for a few large panes (the header, the hero window, one panel per
-   section), not one per item: inside a panel, items are plain text. */
+/* ClipLink site. One download page and a few plain text pages.
+   The rules are in DESIGN.md at the repo root. */
 
 :root {
+  --bg: #f5f2ee;
+  --surface: #fffdfa;
+  --text: #1c1916;
+  --muted: #5c554e;
+  --line: #d9d2ca;
+  --line-strong: #b4aaa0;
+  --accent: #e2946b;
+  --accent-hover: #d7845a;
+  --accent-ink: #1c0f08;
+  --accent-text: #93421c;
+  --hover: rgba(28, 25, 22, 0.06);
+
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 48px; --s8: 72px;
+  --max: 1360px;
   color-scheme: light dark;
-
-  /* neutrals: cool, so the warm accent and colour field carry the warmth */
-  --bg: #f1f2f4;
-  --surface: #ffffff;
-  --text: #16171a;
-  --muted: #555961;
-  --line: rgba(22, 23, 26, 0.10);
-  --line-strong: rgba(22, 23, 26, 0.22);
-
-  /* accent: a deeper cut of the app icon's salmon (white text on it is 5.3:1) */
-  --accent: #b94a24;
-  --accent-hover: #a2401e;
-  --accent-ink: #ffffff;
-  --accent-soft: rgba(185, 74, 36, 0.11);
-
-  /* glass */
-  --glass: rgba(255, 255, 255, 0.40);
-  --glass-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.50), rgba(255, 255, 255, 0.10) 60%);
-  --glass-strong: rgba(255, 255, 255, 0.8);
-  --glass-rim: rgba(255, 255, 255, 0.9);
-  --glass-edge: rgba(255, 255, 255, 0.55);
-  --glass-shadow: 0 1px 2px rgba(22, 23, 26, 0.05), 0 16px 40px rgba(60, 40, 30, 0.10);
-  --glass-blur: blur(28px) saturate(180%);
-
-  /* the colour field behind the glass: the icon's salmon, a warm amber, the icon's taupe */
-  --field-a: rgba(227, 148, 112, 0.50);
-  --field-b: rgba(243, 181, 98, 0.30);
-  --field-c: rgba(128, 104, 88, 0.20);
-  --field-d: rgba(231, 162, 140, 0.32);
-
-  --device-shadow: 0 22px 50px -18px rgba(20, 16, 14, 0.45);
-
-  /* Motion: nothing moves at a constant speed. Springs start quick, overshoot a
-     little and settle (--spring about 12% with a small dip back, --spring-soft
-     about 5%, for colour and blur). Exits pull back slightly before they go. */
-  --spring: linear(0, 0.17, 0.344, 0.511, 0.662, 0.792, 0.899, 0.982, 1.044, 1.086, 1.11, 1.121, 1.122, 1.115, 1.102, 1.087, 1.071, 1.054, 1.039, 1.026, 1.014, 1.005, 0.999, 0.994, 0.991, 0.989, 0.988, 0.989, 0.99, 0.991, 0.993, 0.994, 0.996, 0.997, 1);
-  --spring-soft: linear(0, 0.122, 0.251, 0.378, 0.498, 0.608, 0.706, 0.789, 0.86, 0.917, 0.962, 0.996, 1.021, 1.038, 1.049, 1.054, 1.056, 1.054, 1.051, 1.046, 1.04, 1.034, 1.028, 1.023, 1.018, 1.013, 1.01, 1.006, 1.004, 1.002, 1, 0.999, 0.998, 0.998, 1);
-  --exit: cubic-bezier(0.36, 0, 0.66, -0.56);
-  --wave: cubic-bezier(0.65, 0, 0.35, 1);
-
-  --r-sm: 12px;
-  --r: 20px;
-  --r-lg: 28px;
-  --max: 1120px;
 }
 
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: #101113;
-    --surface: #1b1c1f;
-    --text: #f1f1f3;
-    --muted: #a9adb5;
-    --line: rgba(255, 255, 255, 0.09);
-    --line-strong: rgba(255, 255, 255, 0.22);
-
-    --accent: #ec9a74;
-    --accent-hover: #f3ad8c;
-    --accent-ink: #1d0f09;
-    --accent-soft: rgba(236, 154, 116, 0.13);
-
-    --glass: rgba(255, 255, 255, 0.05);
-    --glass-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.015) 60%);
-    --glass-strong: rgba(52, 53, 58, 0.88);
-    --glass-rim: rgba(255, 255, 255, 0.16);
-    --glass-edge: rgba(255, 255, 255, 0.08);
-    --glass-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 18px 44px rgba(0, 0, 0, 0.35);
-
-    --field-a: rgba(227, 132, 90, 0.36);
-    --field-b: rgba(230, 160, 80, 0.18);
-    --field-c: rgba(150, 120, 100, 0.26);
-    --field-d: rgba(200, 120, 100, 0.22);
-
-    --device-shadow: 0 22px 50px -18px rgba(0, 0, 0, 0.8);
+  :root {
+    --bg: #161412;
+    --surface: #1f1c19;
+    --text: #f1ece6;
+    --muted: #aaa198;
+    --line: #36312c;
+    --line-strong: #544c45;
+    --accent: #e59a72;
+    --accent-hover: #f0ab86;
+    --accent-ink: #1c0f08;
+    --accent-text: #f0aa85;
+    --hover: rgba(241, 236, 230, 0.08);
   }
 }
-/* Browsers without linear() easing get the nearest cubic curves. */
-@supports not (transition-timing-function: linear(0, 1)) {
-  :root { --spring: cubic-bezier(0.34, 1.56, 0.64, 1); --spring-soft: cubic-bezier(0.34, 1.25, 0.64, 1); }
-}
-:root[data-theme="dark"] {
-  --bg: #101113; --surface: #1b1c1f; --text: #f1f1f3; --muted: #a9adb5;
-  --line: rgba(255, 255, 255, 0.09); --line-strong: rgba(255, 255, 255, 0.22);
-  --accent: #ec9a74; --accent-hover: #f3ad8c; --accent-ink: #1d0f09; --accent-soft: rgba(236, 154, 116, 0.13);
-  --glass: rgba(255, 255, 255, 0.05); --glass-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.015) 60%);
-  --glass-strong: rgba(52, 53, 58, 0.88); --glass-rim: rgba(255, 255, 255, 0.16);
-  --glass-edge: rgba(255, 255, 255, 0.08); --glass-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 18px 44px rgba(0, 0, 0, 0.35);
-  --field-a: rgba(227, 132, 90, 0.36); --field-b: rgba(230, 160, 80, 0.18); --field-c: rgba(150, 120, 100, 0.26); --field-d: rgba(200, 120, 100, 0.22);
-  --device-shadow: 0 22px 50px -18px rgba(0, 0, 0, 0.8);
-}
 
-* { box-sizing: border-box; }
+*, *::before, *::after { box-sizing: border-box; }
 
-html { scroll-behavior: smooth; scroll-padding-top: 96px; }
+html { -webkit-text-size-adjust: 100%; }
 
 body {
   margin: 0;
-  min-height: 100vh;
   background: var(--bg);
   color: var(--text);
-  font-family: system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Hiragino Sans GB", sans-serif;
-  font-size: 17px;
-  line-height: 1.6;
-  -webkit-text-size-adjust: 100%;
+  font: 400 1rem/1.5 var(--font);
+  -webkit-font-smoothing: antialiased;
+}
+
+img { display: block; max-width: 100%; height: auto; }
+
+a { color: inherit; text-underline-offset: 3px; }
+
+:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+
+[tabindex="-1"]:focus { outline: none; }
+
+.visually-hidden {
+  position: absolute !important;
+  width: 1px; height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.skip {
+  position: absolute;
+  z-index: 10;
+  top: var(--s2);
+  left: var(--s2);
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 var(--s4);
+  background: var(--text);
+  color: var(--bg);
+  font-weight: 600;
+  text-decoration: none;
+  transform: translateY(-200%);
+}
+
+.skip:focus { transform: none; }
+
+/* ---- Home page layout: one column, then two from 1180px. ---- */
+
+.page {
+  max-width: var(--max);
+  min-height: 100vh;
+  min-height: 100svh;
+  margin: 0 auto;
+  padding: var(--s7) var(--s4) 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "intro" "get" "shot" "foot";
+  grid-template-rows: auto auto auto 1fr;
+  row-gap: var(--s6);
+}
+
+.intro { grid-area: intro; }
+.get { grid-area: get; }
+.shot { grid-area: shot; }
+.page > .foot { grid-area: foot; }
+
+@media (min-width: 720px) {
+  .page { padding: var(--s8) var(--s7) 0; row-gap: var(--s7); }
+}
+
+@media (min-width: 1180px) {
+  .page {
+    padding-top: 0;
+    column-gap: var(--s8);
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+    grid-template-rows: 1fr auto auto 1fr auto;
+    grid-template-areas:
+      ".     shot"
+      "intro shot"
+      "get   shot"
+      ".     shot"
+      "foot  foot";
+    row-gap: var(--s7);
+  }
+  .shot { align-self: center; }
+}
+
+/* ---- Name and line ---- */
+
+.app-icon {
+  width: 72px;
+  height: 72px;
+  margin-bottom: var(--s5);
+}
+
+h1 {
+  margin: 0;
+  font-size: clamp(2.5rem, 1.9rem + 2.6vw, 4rem);
+  line-height: 1;
+  font-weight: 750;
+  letter-spacing: -0.035em;
+}
+
+.line {
+  margin: var(--s4) 0 0;
+  max-width: 34ch;
+  font-size: clamp(1.125rem, 1.05rem + 0.35vw, 1.3125rem);
+  line-height: 1.4;
+  color: var(--muted);
+  text-wrap: pretty;
+}
+
+:lang(zh) h1, :lang(zh) h2 { letter-spacing: 0; }
+:lang(zh) .line { max-width: 30em; }
+
+@media (min-width: 720px) {
+  .app-icon { width: 88px; height: 88px; }
+}
+
+/* ---- Platforms: a ruled table of cells, crisp edges. ---- */
+
+.platforms {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  border-top: 1px solid var(--line-strong);
+}
+
+.dl {
   position: relative;
-  padding-top: 88px; /* room for the fixed top bar */
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--s4);
+  padding: var(--s4) 0;
+  border-bottom: 1px solid var(--line);
 }
 
-/* The colour field the glass blurs. It stays still: four soft warm patches. */
-body::before {
+/* On phones the visitor's own platform comes first. */
+.dl.is-yours, .dl:target { order: -1; }
+
+.dl h3 {
+  margin: 0;
+  font-size: 1.0625rem;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.meta {
+  margin: 2px 0 0;
+  font-size: 0.875rem;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.meta:empty { display: none; }
+
+.stage {
+  display: inline-block;
+  margin-left: var(--s2);
+  padding: 0 5px;
+  border: 1px solid currentColor;
+  color: var(--accent-text);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 16px;
+  letter-spacing: 0.02em;
+  vertical-align: 2px;
+}
+
+/* Your platform (set by the script) or the one a link points at (#dl-android). */
+.dl.is-yours::before,
+.dl:target::before {
   content: "";
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background:
-    radial-gradient(42vmax 36vmax at 12% 8%, var(--field-a), transparent 70%),
-    radial-gradient(34vmax 30vmax at 92% 26%, var(--field-b), transparent 70%),
-    radial-gradient(40vmax 34vmax at 80% 92%, var(--field-c), transparent 70%),
-    radial-gradient(30vmax 28vmax at 6% 78%, var(--field-d), transparent 70%);
+  position: absolute;
+  top: -1px;
+  left: 0;
+  width: 100%;
+  height: 3px;
+  background: var(--accent);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  html { scroll-behavior: auto; }
-  *, *::before, *::after { animation: none !important; transition: none !important; }
+.note {
+  margin: var(--s3) 0 0;
+  font-size: 0.875rem;
+  line-height: 1.4;
+  color: var(--muted);
 }
 
-a { color: var(--accent); text-underline-offset: 3px; }
-a:hover { text-decoration-thickness: 2px; }
-:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; border-radius: 6px; }
+.note b { font-weight: 600; color: var(--text); }
 
-.skip { position: absolute; left: -999px; top: 8px; padding: 8px 14px; border-radius: var(--r-sm); z-index: 60; background: var(--surface); color: var(--text); }
-.skip:focus { left: 8px; }
-
-.wrap { max-width: var(--max); margin: 0 auto; padding: 0 22px; }
-
-h1, h2, h3 { font-family: "Segoe UI Variable Display", system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
-h2 { font-size: clamp(1.65rem, 3.2vw, 2.25rem); margin: 0 0 22px; letter-spacing: -0.02em; line-height: 1.15; font-weight: 700; }
-h3 { letter-spacing: -0.01em; }
-:lang(zh) :is(h1, h2, h3) { letter-spacing: 0; }
-/* Chinese headlines break only where the page says (a span per phrase). */
-h1 > span { display: inline-block; white-space: nowrap; }
-:lang(zh) h1 { font-size: clamp(2.3rem, 4.4vw, 3.4rem); max-width: none; }
-strong { font-weight: 650; }
-code { background: var(--accent-soft); padding: 1px 7px; border-radius: 7px; font-size: 0.92em; font-variant-numeric: tabular-nums; }
-
-/* ---- the glass ----
-   A clear pane: a tint, a light sheen from the top, a lit top edge and a soft
-   shadow. No grain: on dark it read as asphalt.
-
-   Only the header really blurs what is behind it, because only the header
-   floats over the page's content. The panels sit on the soft colour field, and
-   a blur of a soft gradient looks exactly like the gradient, so blurring there
-   changed nothing you could see. It did cost a lot: every pane re-blurred the
-   field on every scrolled frame (about 15 frames a second instead of 60). */
-.glass, .callout, .btn:not(.primary), .chip, .site-header .wrap {
-  background-color: var(--glass);
-  background-image: var(--glass-sheen);
-  border: 1px solid var(--glass-edge);
-  box-shadow: inset 0 1px 0 var(--glass-rim), var(--glass-shadow);
-}
-.glass { border-radius: var(--r-lg); }
-
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .site-header .wrap::before { background-color: var(--glass-strong); }
-}
-@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-  .glass, .callout, .btn:not(.primary), .chip, .site-header .wrap {
-    background-color: var(--surface); background-image: none;
-    -webkit-backdrop-filter: none; backdrop-filter: none;
+@media (min-width: 720px) {
+  .platforms {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    border-left: 1px solid var(--line);
+    border-top-color: var(--line);
   }
+  .dl {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: space-between;
+    align-items: start;
+    row-gap: var(--s5);
+    padding: var(--s4);
+    border-right: 1px solid var(--line);
+    background: var(--surface);
+  }
+  .dl.is-yours, .dl:target { order: 0; }
 }
 
-/* ---- header: a floating glass bar ---- */
-.site-header { position: fixed; top: 12px; left: 0; right: 0; z-index: 50; padding: 0 12px; }
-.site-header .wrap {
-  display: flex; align-items: center; gap: 14px;
-  max-width: var(--max); min-height: 62px; padding: 0 12px 0 18px;
-  border-radius: 999px;
-}
-.brand { display: flex; align-items: center; gap: 10px; color: var(--text); text-decoration: none; font-weight: 700; font-size: 1.12rem; letter-spacing: -0.01em; }
-.brand img { width: 32px; height: 32px; border-radius: 9px; }
-.nav { margin-left: auto; display: flex; align-items: center; gap: 2px; flex-wrap: nowrap; white-space: nowrap; }
-.nav a { color: var(--text); text-decoration: none; padding: 8px 13px; border-radius: 999px; font-size: 0.95rem; transition: background 0.35s var(--spring-soft); }
-.nav a:hover { background: var(--accent-soft); }
-.nav .lang { margin-left: 6px; padding-left: 15px; border-radius: 0 999px 999px 0; border-left: 1px solid var(--line-strong); font-weight: 600; }
+/* ---- Buttons: square, 44px tall. ---- */
 
-/* ---- buttons ---- */
-.cta { display: flex; flex-wrap: wrap; gap: 12px; }
 .btn {
-  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-  min-height: 48px; padding: 12px 26px; border-radius: 999px; font: inherit; font-weight: 650; font-size: 1rem;
-  text-decoration: none; color: var(--text); cursor: pointer; transition: background-color 0.35s var(--spring-soft);
-}
-.btn:not(.primary):hover { background-color: var(--glass-strong); }
-.btn.primary { background: var(--accent); color: var(--accent-ink); border: 1px solid transparent; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22); }
-.btn.primary:hover { background: var(--accent-hover); }
-.btn[aria-disabled="true"] { opacity: 0.5; cursor: default; pointer-events: none; }
-
-/* ---- hero ---- */
-.hero { padding: 48px 0 96px; }
-.hero .wrap { display: grid; grid-template-columns: 1fr 1.08fr; gap: 56px; align-items: center; }
-h1 { font-size: clamp(2.5rem, 5vw, 3.9rem); line-height: 1.05; margin: 0 0 18px; letter-spacing: -0.035em; font-weight: 700; max-width: 10em; text-wrap: balance; }
-.lead { font-size: 1.22rem; color: var(--muted); margin: 0 0 32px; max-width: 26em; text-wrap: balance; }
-.hero-note { margin: 18px 0 0; font-size: 0.92rem; color: var(--muted); }
-.chips { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 0 0 30px; padding: 0; }
-.chip { display: inline-block; padding: 6px 15px; border-radius: 999px; font-size: 0.92rem; font-weight: 600; color: var(--text); text-decoration: none; box-shadow: inset 0 1px 0 var(--glass-rim); transition: background-color 0.35s var(--spring-soft); }
-.chip:hover { background-color: var(--glass-strong); }
-/* A platform tag jumps to its row; the row then glows briefly. */
-.dl:target { animation: picked 1.6s var(--spring-soft); }
-@keyframes picked { from { background-color: color-mix(in srgb, var(--accent) 22%, transparent); } }
-.chip span { font-weight: 400; color: var(--muted); }
-
-.art-stage { position: relative; }
-.window { padding: 8px; }
-.shot-win { display: block; width: 100%; height: auto; border-radius: var(--r); }
-.shot-phone {
-  position: absolute; right: -18px; bottom: -48px; width: 31%; height: auto;
-  border-radius: 13% / 6%; border: 5px solid #111214;
-  box-shadow: var(--device-shadow);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s2);
+  min-height: 44px;
+  min-width: 9.5rem;
+  padding: 0 var(--s4);
+  border: 1px solid var(--text);
+  background: transparent;
+  color: var(--text);
+  font: 600 0.9375rem/1 var(--font);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
 }
 
-/* ---- sections ---- */
-section { padding: 72px 0; position: relative; }
-.fine { font-size: 0.92rem; color: var(--muted); margin: 16px 0 0; }
+.btn:hover { background: var(--hover); }
 
-/* Screenshots: three phones standing on one glass shelf. */
-#screens { padding-top: 40px; }
-.shelf { padding: 36px 36px 28px; }
-.showcase { display: grid; grid-template-columns: repeat(3, minmax(0, 260px)); justify-content: space-evenly; gap: 32px; align-items: end; }
-.frame { margin: 0; text-align: center; }
-.frame img { display: block; width: 100%; height: auto; aspect-ratio: 560 / 1212; object-fit: cover; object-position: center top; border-radius: 13% / 6%; border: 5px solid #111214; box-shadow: var(--device-shadow); }
-.frame figcaption { padding: 14px 4px 0; font-weight: 650; font-size: 0.98rem; }
-.frame figcaption span { display: block; font-weight: 400; font-size: 0.86rem; color: var(--muted); }
-
-/* Features: one panel, plain text inside, no icons. */
-.feature-panel { display: grid; grid-template-columns: repeat(3, 1fr); gap: 34px 44px; padding: 40px 44px; }
-.feature h3 { margin: 0 0 6px; font-size: 1.08rem; }
-.feature p { margin: 0; color: var(--muted); font-size: 0.97rem; }
-
-/* Who can connect: text on the left, the real mechanism drawn on the right. */
-#security .wrap { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 56px; align-items: center; }
-.trust-text p { color: var(--muted); margin: 0 0 14px; max-width: 36em; }
-.trust-text p strong { color: var(--text); }
-.trust-diagram { margin: 0; padding: 28px 24px; text-align: center; }
-.trust-diagram svg { display: block; width: 100%; height: auto; max-width: 340px; margin: 0 auto; }
-.trust-diagram .dev { fill: none; stroke: var(--muted); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
-.trust-diagram .link path { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-dasharray: 2 7; stroke-linecap: round; animation: flow 1.8s var(--wave) infinite; }
-@keyframes flow { to { stroke-dashoffset: -18; } }
-.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-
-/* Download: setup text, then one panel with a row per platform. */
-.download-intro { max-width: 44em; margin-bottom: 26px; }
-.download-intro h2 { margin-bottom: 12px; }
-.download-intro p { margin: 0; color: var(--muted); }
-.downloads { padding: 8px; }
-.dl { display: grid; grid-template-columns: 12rem 1fr 13.5rem; gap: 8px 28px; align-items: center; padding: 20px 22px; position: relative; border-radius: calc(var(--r-lg) - 8px); }
-.dl-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
-.dl-head h3 { margin: 0; font-size: 1.2rem; }
-.dl-info p { margin: 0; }
-.dl .meta { font-size: 0.95rem; }
-.dl .note { font-size: 0.88rem; color: var(--muted); margin-top: 2px; }
-.dl-actions { display: flex; }
-.dl-actions .btn, .dl-pending { width: 100%; }
-.dl-pending { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; border-radius: 999px; border: 1px dashed var(--line-strong); color: var(--muted); font-weight: 600; }
-.dl .note a { color: inherit; }
-.dl.is-yours { background: var(--accent-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent); }
-.badge { font-size: 0.74rem; font-weight: 700; letter-spacing: 0.02em; padding: 3px 10px; border-radius: 999px; line-height: 1.5; white-space: nowrap; }
-.badge[data-stage="release"] { background: var(--text); color: var(--bg); }
-.badge[data-stage="beta"], .badge[data-stage="alpha"] { border: 1px solid var(--line-strong); color: var(--muted); }
-.badge[data-stage="soon"] { color: var(--muted); padding-left: 2px; }
-.badge-yours { background: var(--accent); color: var(--accent-ink); }
-
-/* FAQ: heading on the left, the questions in one panel on the right. */
-#faq .wrap { display: grid; grid-template-columns: 3fr 8fr; gap: 48px; align-items: start; }
-#faq h2 { position: sticky; top: 104px; }
-.faq-list { padding: 6px 30px; }
-.faq-list details { padding: 18px 0; margin: 0; }
-summary { list-style: none; cursor: pointer; }
-summary::-webkit-details-marker { display: none; }
-.faq-list summary { font-weight: 650; display: flex; justify-content: space-between; gap: 18px; }
-.faq-list summary::after {
-  content: ""; flex: none; width: 9px; height: 9px; margin: 0.45em 4px 0 0;
-  border: solid var(--muted); border-width: 0 2px 2px 0; rotate: 45deg; transition: rotate 0.5s var(--spring);
+.btn svg, .pick-menu svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: square;
 }
-.faq-list details[open] summary::after { rotate: -135deg; margin-top: 0.7em; }
-.faq-list details p { color: var(--muted); margin: 10px 0 0; max-width: 62ch; }
-.faq-list details[open] p { animation: answer-in 0.5s var(--spring); }
-@keyframes answer-in { from { opacity: 0; filter: blur(6px); transform: translateY(-4px); } }
 
-/* "Get app": a button that turns into its own menu. Closed, it is a pill like the
-   other download buttons, with a chevron at its right edge. Open, the same shape
-   grows from its centre, up and down at once, goes solid, and holds the choices
-   under its title. It sits in a slot of a button's height and stays centred on
-   it (top 50%, moved up by half its own height), so it covers the rows around it
-   instead of pushing them. */
-.pick-slot { position: relative; width: 100%; height: 48px; }
-.pick {
-  position: absolute; z-index: 10; top: 50%; left: 0; right: 0; transform: translateY(-50%);
-  color: var(--accent-ink); isolation: isolate;
-  transition: color 0.35s var(--spring-soft);
+.dl.is-yours .btn,
+.dl:target .btn {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
 }
-.pick::before {
-  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
-  transform: skewX(var(--skew)); border-radius: var(--slant-r);
-  background: var(--accent); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
-  transition: background-color 0.35s var(--spring-soft), box-shadow 0.35s var(--spring-soft);
-}
-.pick-head {
-  position: relative; display: flex; align-items: center; justify-content: center;
-  min-height: 48px; padding: 0 44px; font-weight: 650;
-}
-.pick:not([open]):hover::before { background: var(--accent-hover); }
-.pick-chev {
-  position: absolute; right: 18px; top: 50%; width: 16px; height: 16px; margin-top: -8px;
-  fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
-  transition: rotate 0.5s var(--spring);
-}
-.pick[open]:not(.closing) { color: var(--text); }
-.pick[open]:not(.closing)::before { background: var(--surface); box-shadow: 0 0 0 1px var(--line-strong), var(--glass-shadow); }
-.pick[open]:not(.closing) .pick-head { color: var(--muted); }
-.pick[open]:not(.closing) .pick-chev { rotate: 180deg; }
-.pick-menu { display: grid; gap: 2px; padding: 0 6px 6px; overflow: hidden; }
 
-/* While it changes shape, what is inside blurs through the change: the title
-   blurs as its colour flips, and the choices come into focus as they appear
-   (and go out of focus as they leave, see site.js). */
-.pick[open] .pick-head span, .pick.closing .pick-head span { animation: pick-swap 0.34s var(--spring-soft); }
-.pick.closing .pick-head span { animation-name: pick-swap-back; }
-@keyframes pick-swap { 40% { filter: blur(4px); opacity: 0.6; } }
-@keyframes pick-swap-back { 40% { filter: blur(4px); opacity: 0.6; } }
-/* Two one-line choices: 2 x 44px + 2px gap + 6px padding, as rendered. */
-.pick { --menu-h: 95px; }
-.pick[open] .pick-menu { animation: pick-grow 0.55s var(--spring); }
-.pick[open] .pick-menu a { animation: pick-focus 0.5s var(--spring) backwards; }
-.pick[open] .pick-menu a + a { animation-delay: 0.04s; }
-.pick.closing .pick-menu { animation: pick-shrink 0.2s var(--exit) forwards; }
-.pick.closing .pick-menu a { animation: pick-unfocus 0.16s var(--exit) forwards; }
-@keyframes pick-grow { from { height: 0; } to { height: var(--menu-h, auto); } }
-@keyframes pick-shrink { from { height: var(--menu-h, auto); } to { height: 0; padding-bottom: 0; } }
-@keyframes pick-focus { from { opacity: 0; filter: blur(8px); transform: translateY(-6px); } }
-@keyframes pick-unfocus { to { opacity: 0; filter: blur(8px); transform: translateY(-4px); } }
+.dl.is-yours .btn:hover,
+.dl:target .btn:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+
+.btn.is-off,
+.dl.is-yours .btn.is-off,
+.dl:target .btn.is-off {
+  border: 1px dashed var(--line-strong);
+  background: transparent;
+  color: var(--muted);
+  font-weight: 500;
+  cursor: default;
+}
+
+@media (min-width: 720px) {
+  .btn { width: 100%; min-width: 0; padding: 0 var(--s3); }
+}
+
+/* ---- Android: APK or Google Play, a <details> menu. ---- */
+
+.pick { position: relative; }
+
+.pick summary { list-style: none; }
+.pick summary::-webkit-details-marker { display: none; }
+
+.pick[open] .chev { transform: rotate(180deg); }
+
+.pick-menu {
+  position: absolute;
+  z-index: 2;
+  top: calc(100% + var(--s1));
+  right: 0;
+  min-width: 100%;
+  width: max-content;
+  background: var(--surface);
+  border: 1px solid var(--text);
+}
+
+@media (min-width: 720px) {
+  .pick-menu { right: auto; left: 0; }
+}
+
 .pick-menu a {
-  position: relative; isolation: isolate;
-  display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px 18px;
-  color: var(--text); text-decoration: none; font-weight: 600; font-size: 0.95rem;
-}
-.pick-menu a::before {
-  content: ""; position: absolute; inset: 0 4px; z-index: -1; transform: skewX(var(--skew));
-  transition: background-color 0.3s var(--spring-soft);
-}
-.pick-menu a:hover::before { background: var(--accent-soft); }
-.pick-menu svg { flex: none; width: 16px; height: 16px; fill: none; stroke: var(--accent); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-
-/* ---- prose pages ---- */
-.prose { max-width: 48em; padding-top: 48px; padding-bottom: 72px; }
-.prose h1 { font-size: clamp(2rem, 4.4vw, 2.8rem); max-width: none; }
-.prose h2 { margin-top: 38px; margin-bottom: 12px; font-size: 1.45rem; }
-.prose ul { padding-left: 1.2em; }
-.prose li { margin: 7px 0; }
-.callout { border-radius: var(--r); padding: 16px 20px; margin: 22px 0; }
-
-/* ---- footer ---- */
-.site-footer { padding: 36px 0 48px; color: var(--muted); font-size: 0.92rem; }
-.site-footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 22px; align-items: center; border-top: 1px solid var(--line); padding-top: 26px; }
-.site-footer a { color: var(--muted); }
-.site-footer a:hover { color: var(--accent); }
-.site-footer .grow { margin-left: auto; }
-
-/* ---- tablets ---- */
-@media (max-width: 960px) {
-  .hero .wrap { grid-template-columns: 1fr; gap: 44px; }
-  .art-stage { max-width: 560px; width: 100%; margin: 0 auto; }
-  .shot-phone { right: -10px; width: 30%; }
-  .feature-panel { grid-template-columns: 1fr 1fr; padding: 34px; }
-  #security .wrap { grid-template-columns: 1fr; gap: 32px; }
-  .trust-diagram { max-width: 460px; }
-  .dl { grid-template-columns: 1fr 13.5rem; }
-  .dl-info { grid-column: 1 / -1; grid-row: 2; }
-  .dl-actions { grid-column: 2; grid-row: 1; }
-  #faq .wrap { grid-template-columns: 1fr; gap: 6px; }
-  #faq h2 { position: static; }
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  min-height: 44px;
+  padding: 0 var(--s4);
+  font-size: 0.9375rem;
+  font-weight: 500;
+  text-decoration: none;
 }
 
-/* ---- phones ---- */
-@media (max-width: 620px) {
-  body { font-size: 16px; }
-  .site-header .wrap { --glass-blur: blur(18px) saturate(160%); }
-  .hero { padding: 24px 0 80px; }
-  .lead { font-size: 1.1rem; }
-  .cta .btn { flex: 1 1 100%; }
-  .shot-phone { right: -6px; bottom: -34px; width: 30%; border-width: 4px; }
-  section { padding: 56px 0; }
-  #screens { padding-top: 40px; }
-  .shelf { padding: 24px 12px 18px; }
-  .feature-panel { grid-template-columns: 1fr; gap: 24px; padding: 26px 22px; }
-  .dl { grid-template-columns: 1fr; padding: 18px 16px; }
-  .dl-info, .dl-actions { grid-column: 1; grid-row: auto; }
-  .dl-actions { margin-top: 6px; }
-  .faq-list { padding: 4px 20px; }
-  .nav a:not(.lang):not(.keep) { display: none; }
-  .site-footer .grow { margin-left: 0; }
+.pick-menu a + a { border-top: 1px solid var(--line); }
+.pick-menu a:hover { background: var(--hover); }
+
+/* ---- The one screenshot, framed by a 1px rule. ---- */
+
+.shot {
+  margin: 0;
+  max-width: 760px;
 }
 
-/* ================= "See it in action" as a swipeable stack (small phones) ================= */
+.shot img {
+  width: 100%;
+  border: 1px solid var(--line-strong);
+}
 
-.showcase.is-stack {
-  display: grid; grid-template-columns: minmax(0, 230px); justify-content: center;
-  padding-bottom: 46px; touch-action: pan-y; outline-offset: 8px;
-}
-.showcase.is-stack .frame {
-  grid-area: 1 / 1; align-self: start; width: 100%; margin: 0;
-  transform-origin: 50% 0; user-select: none; -webkit-user-select: none;
-  transition: transform 0.55s var(--spring), filter 0.45s var(--spring-soft), opacity 0.45s var(--spring-soft);
-  will-change: transform, filter;
-}
-.showcase.is-stack .frame img { pointer-events: none; -webkit-user-drag: none; }
-.showcase.is-stack.dragging .frame { transition: none; }
+.shot.is-phone { max-width: 280px; }
 
-/* In front: follows the finger. */
-.showcase.is-stack .frame[data-pos="0"] {
-  z-index: 5; filter: none; opacity: 1;
-  transform: translate3d(var(--dx, 0px), 0, 0) rotate(var(--rot, 0deg));
+@media (min-width: 1180px) {
+  .shot.is-phone { justify-self: center; max-width: 320px; }
 }
-/* Behind: lower, smaller and blurred, so the one in focus stands out. */
-.showcase.is-stack .frame[data-pos="1"] { z-index: 4; transform: translate3d(0, 20px, 0) scale(0.94); filter: blur(5px); opacity: 0.95; }
-.showcase.is-stack .frame[data-pos="2"] { z-index: 3; transform: translate3d(0, 40px, 0) scale(0.88); filter: blur(9px); opacity: 0.8; }
-.showcase.is-stack .frame[data-pos="3"] { z-index: 2; transform: translate3d(0, 56px, 0) scale(0.84); filter: blur(12px); opacity: 0; pointer-events: none; }
-/* Already seen: off to the left. */
-.showcase.is-stack .frame[data-pos="-1"] { z-index: 6; transform: translate3d(-110%, 0, 0) rotate(-9deg); opacity: 0; pointer-events: none; }
-/* Only the front phone's caption shows; the ones behind would stack up under it. */
-.showcase.is-stack .frame:not([data-pos="0"]) figcaption { visibility: hidden; }
 
-.stack-dots { display: flex; justify-content: center; gap: 4px; margin-top: 2px; }
-.stack-dot {
-  width: 44px; height: 44px; padding: 0; border: 0; background: none; cursor: pointer; position: relative;
-}
-.stack-dot::before {
-  content: ""; position: absolute; left: 50%; top: 50%; width: 10px; height: 10px; margin: -5px 0 0 -5px;
-  border-radius: 50%; background: var(--muted); opacity: 0.45;
-  transition: width 0.45s var(--spring), margin 0.45s var(--spring), opacity 0.3s var(--spring-soft), background 0.3s var(--spring-soft);
-}
-.stack-dot[aria-current="true"]::before { width: 26px; margin-left: -13px; border-radius: 999px; background: var(--accent); opacity: 1; }
-.stack-hint { text-align: center; color: var(--muted); font-size: 0.9rem; margin: 2px 0 0; }
+/* ---- Footer: one row of links that wraps with even gaps. ---- */
 
+.foot {
+  align-self: end;
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--s5);
+  padding: var(--s3) 0 var(--s4);
+  border-top: 1px solid var(--line);
+  font-size: 0.875rem;
+}
+
+.foot a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--muted);
+}
+
+.foot a:hover { color: var(--text); }
+
+/* ---- Text pages (privacy, code signing policy) ---- */
+
+.doc {
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: 0 var(--s4);
+}
+
+@media (min-width: 720px) {
+  .doc { padding: 0 var(--s7); }
+}
+
+.doc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s4);
+  padding: var(--s3) 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.home {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s3);
+  min-height: 44px;
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.home img { width: 32px; height: 32px; }
+
+.doc-head .lang {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+.prose { padding: var(--s7) 0 var(--s8); }
+
+.prose h1 { font-size: clamp(2rem, 1.6rem + 1.6vw, 2.75rem); }
+
+
+.prose .updated {
+  margin: var(--s3) 0 0;
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+.prose h2 {
+  margin: var(--s7) 0 var(--s3);
+  font-size: 1.25rem;
+  font-weight: 650;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+}
+
+.prose p, .prose li { max-width: 68ch; }
+
+.prose p { margin: var(--s4) 0 0; }
+
+.prose h1 + p:not(.updated), .prose .updated + p { margin-top: var(--s5); }
+
+.prose ul { margin: var(--s3) 0 0; padding-left: 1.25em; }
+
+.prose li + li { margin-top: var(--s2); }
+
+.prose a { color: var(--accent-text); }
+
+.prose .short {
+  margin-top: var(--s5);
+  padding: var(--s4) 0 var(--s4) var(--s4);
+  border-left: 3px solid var(--accent);
+}
+
+.prose code { font-size: 0.9em; }
+
+/* ---- Pairing page: one link back to the site. ---- */
+
+.bare {
+  min-height: 100vh;
+  min-height: 100svh;
+  display: grid;
+  place-content: center;
+  padding: var(--s4);
+}
+
+/* Nothing on this site moves; keep it that way for people who ask for less motion. */
 @media (prefers-reduced-motion: reduce) {
-  .showcase.is-stack .frame { transition: none; }
+  *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
 }
-
-/* ================= nothing sticks out sideways ================= */
-
-/* The hero phone overlaps the window's edge on purpose. On a phone that could make
-   the page wider than the screen (the browser widens its layout viewport to fit,
-   so the page zooms out and the fixed bar runs off the edge). body's overflow-x:
-   hidden does not stop that on mobile; clipping does, and leaves vertical
-   overflow (shadows) alone. Never `hidden` here: it would break the sticky FAQ heading. */
-@supports (overflow: clip) {
-  html, body { overflow-x: clip; }
-  section, .hero, .site-footer { overflow-x: clip; }
-}
-
-/* The top bar stays on one line down to the narrowest phones. */
-@media (max-width: 400px) {
-  .site-header { padding: 0 8px; }
-  .site-header .wrap { padding: 0 8px 0 12px; gap: 6px; min-height: 58px; }
-  .brand { font-size: 1.02rem; gap: 8px; }
-  .brand img { width: 28px; height: 28px; border-radius: 8px; }
-  .nav a { padding: 7px 10px; font-size: 0.9rem; }
-  .nav .lang { margin-left: 2px; padding-left: 11px; }
-}
-
-/* ================= hero: the app shows what it does ================= */
-
-/* The hero is a small demonstration made of the real screenshots: the ducklings
-   photo on the Windows PC lifts off and lands in its place on the iPhone, then
-   it starts again. Everything is placed in units of the stage's width (cqw), so
-   the same numbers work at every size; a breakpoint only moves the two devices.
-   Without motion, the photo simply sits on the phone. */
-.hero { padding: 28px 0 56px; }
-.hero .wrap { display: block; }
-
-/* The hero fills the first screen (below the top bar), so the next section only
-   shows once you scroll. A chevron at the bottom says there is more. */
-.hero {
-  position: relative; min-height: calc(100svh - 88px);
-  display: flex; flex-direction: column; justify-content: center;
-  padding-bottom: 72px;
-}
-.hero > .wrap { width: 100%; }
-.scroll-cue {
-  position: absolute; left: 50%; bottom: 14px; translate: -50% 0;
-  display: grid; place-items: center; width: 44px; height: 44px; border-radius: 999px;
-  color: var(--muted); transition: color 0.35s var(--spring-soft);
-}
-.scroll-cue:hover { color: var(--text); }
-.scroll-cue svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-@media (prefers-reduced-motion: no-preference) {
-  .scroll-cue svg { animation: cue 2.4s var(--spring) infinite; }
-}
-/* a small drop, a bounce back, then a rest */
-@keyframes cue { 0%, 45%, 100% { transform: translateY(0); } 20% { transform: translateY(6px); } }
-/* The demo is sized by the window's height as well as its width, so the title,
-   the platform tags and the download button always fit on the first screen
-   under it (two lines: the title, then tags and buttons). The text column
-   narrows with it, so both stay aligned. About 330px is the top bar, the
-   padding, the two lines of text and the scroll chevron. */
-@media (min-width: 621px) {
-  .hero .wrap { max-width: clamp(640px, calc((100svh - 330px) * 1.98 + 44px), var(--max)); }
-}
-
-.demo {
-  position: relative; margin: 0; container-type: inline-size;
-  aspect-ratio: 100 / 50.5;
-  /* Windows window: left, top, outer width, glass padding */
-  --wl: 0cqw; --wt: 2.5cqw; --ww: 63cqw; --wp: 0.75cqw;
-  /* phone: left, top, outer width, bezel */
-  --pl: 76.6cqw; --pt: 0cqw; --pw: 23.2cqw; --pb: 0.45cqw;
-}
-.demo > * { position: absolute; }
-.demo-win { left: var(--wl); top: var(--wt); width: var(--ww); padding: var(--wp); border-radius: calc(var(--wp) + 1.1cqw); }
-.demo-screen { position: relative; overflow: hidden; border-radius: 1.1cqw; }
-.demo-screen img, .demo-phone img, .demo-fly img { display: block; width: 100%; height: auto; }
-.demo-phone {
-  left: var(--pl); top: var(--pt); width: var(--pw); overflow: hidden;
-  border: var(--pb) solid #111214; border-radius: 13% / 6%;
-  box-shadow: var(--device-shadow);
-}
-
-/* Where the photo starts (over the photo in the Windows window) and where it
-   lands (its slot on the phone), from pixel positions in the screenshots. */
-.demo-fly {
-  --inw: calc(var(--ww) - 2 * var(--wp));
-  --inp: calc(var(--pw) - 2 * var(--pb));
-  --x0: calc(var(--wl) + var(--wp) + var(--inw) * 0.3877);
-  --y0: calc(var(--wt) + var(--wp) + var(--inw) * 0.3255);
-  --w0: calc(var(--inw) * 0.2785);
-  --x1: calc(var(--pl) + var(--pb) + var(--inp) * 0.5143);
-  --y1: calc(var(--pt) + var(--pb) + var(--inp) * 0.7036);
-  --w1: calc(var(--inp) * 0.4429);
-  --lift: calc(min(var(--y0), var(--y1)) - 5cqw);
-  left: var(--x1); top: var(--y1); width: var(--w1); z-index: 3;
-  border-radius: 8.9% / 5.4%; overflow: hidden;
-}
-/* "Copied": a ring on the photo in the Windows window. */
-.demo-ring {
-  position: absolute; left: 38.6%; top: 45.5%; width: 27.9%; height: 70%;
-  border-radius: 0.6cqw; opacity: 0;
-  box-shadow: inset 0 0 0 2px var(--accent), 0 0 0 4px color-mix(in srgb, var(--accent) 30%, transparent);
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .demo-fly {
-    animation: fly-x 7s infinite, fly-y 7s infinite, fly-look 7s infinite;
-    will-change: transform, filter, opacity;
-  }
-  .demo-ring { animation: ring 7s infinite; }
-}
-/* left and width: along the way, no overshoot sideways */
-@keyframes fly-x {
-  0%, 22% { left: var(--x0); width: var(--w0); animation-timing-function: cubic-bezier(0.5, 0, 0.25, 1); }
-  50%, 100% { left: var(--x1); width: var(--w1); }
-}
-/* top: up a little, then down into the slot with the spring's bounce */
-@keyframes fly-y {
-  0%, 22% { top: var(--y0); animation-timing-function: cubic-bezier(0.2, 0.6, 0.35, 1); }
-  35% { top: var(--lift); animation-timing-function: var(--spring); }
-  52%, 100% { top: var(--y1); }
-}
-/* appears, lifts, blurs while moving, settles, then fades out for the next round */
-@keyframes fly-look {
-  0%, 12% { opacity: 0; filter: blur(8px); transform: scale(0.96); box-shadow: none; animation-timing-function: var(--spring-soft); }
-  21% { opacity: 1; filter: blur(0); transform: scale(1.06); box-shadow: 0 18px 40px -12px rgba(0, 0, 0, 0.45); animation-timing-function: ease-in; }
-  34% { filter: blur(2.5px); animation-timing-function: ease-out; }
-  45% { filter: blur(0); transform: scale(1.06); box-shadow: 0 18px 40px -12px rgba(0, 0, 0, 0.45); animation-timing-function: var(--spring); }
-  56%, 86% { opacity: 1; filter: blur(0); transform: scale(1); box-shadow: none; animation-timing-function: var(--exit); }
-  95%, 100% { opacity: 0; filter: blur(8px); transform: scale(0.97); }
-}
-@keyframes ring {
-  0%, 4% { opacity: 0; transform: scale(1.04); animation-timing-function: var(--spring); }
-  12%, 58% { opacity: 1; transform: scale(1); animation-timing-function: var(--spring-soft); }
-  68%, 100% { opacity: 0; }
-}
-
-/* The way between them: a dotted line, like the one in "Who can connect". */
-.demo-path { left: 64.2cqw; top: 15cqw; width: 11.6cqw; height: 8cqw; overflow: visible; }
-.demo-path path { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linecap: round; stroke-dasharray: 2 8; opacity: 0.7; vector-effect: non-scaling-stroke; }
-@media (prefers-reduced-motion: no-preference) {
-  .demo-path path { animation: flow 1.8s var(--wave) infinite; }
-}
-
-/* The words come after the picture: small, then one row with the platforms
-   and the button. */
-.hero-copy { margin-top: 34px; }
-.hero-copy h1 { font-size: clamp(1.75rem, 2.6vw, 2.15rem); line-height: 1.1; letter-spacing: -0.03em; margin: 0 0 18px; max-width: none; }
-.hero-row { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 28px; }
-.hero-row .chips { margin: 0; }
-/* One line on wider screens: Download first, the platform tags, then GitHub. */
-.plain-link { color: var(--text); font-weight: 600; text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 4px; transition: text-decoration-color 0.35s var(--spring-soft); }
-.plain-link:hover { text-decoration-color: var(--accent); }
-
-/* ================= phones: the same photo on each ================= */
-
-/* No shelf and no big heading: three phones on the page, each named by a tag that
-   jumps to its download. Each phone is moved down so the ducklings photo sits at
-   the same height on all three, a dotted line runs between them at that height,
-   and the photo is ringed on each in turn, left to right. (--drop is the
-   distance from the photo's middle to the lowest one's, in column widths.) */
-#screens { padding-top: 24px; }
-.trio { --gap: clamp(24px, 6vw, 88px); grid-template-columns: repeat(3, minmax(0, 240px)); justify-content: center; gap: var(--gap); align-items: start; }
-.trio .frame { margin-top: calc(var(--drop, 0) * 100%); }
-.trio .frame:not(:last-child) .frame-screen::after {
-  content: ""; position: absolute; z-index: -1; left: 100%; width: var(--gap);
-  top: calc(var(--cy) + var(--ch) / 2); height: 4px; margin-top: -2px; opacity: 0.75;
-  background: radial-gradient(circle, var(--accent) 1.3px, transparent 1.7px) 0 50% / 10px 4px repeat-x;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .trio .frame:not(:last-child) .frame-screen::after { animation: dots 1.8s var(--wave) infinite; }
-}
-@keyframes dots { to { background-position-x: 10px; } }
-.showcase.is-stack .frame { margin-top: 0; }
-.showcase.is-stack .frame-screen::after { display: none; }
-.trio .frame figcaption span { display: inline; font-size: inherit; }
-.frame-screen { position: relative; }
-.frame-screen img { display: block; width: 100%; height: auto; border-radius: 13% / 6%; border: 5px solid #111214; box-shadow: var(--device-shadow); }
-.frame-ring {
-  position: absolute; left: var(--cx); top: var(--cy); width: var(--cw); height: var(--ch);
-  margin: -1px 0 0 -1px; border-radius: 10% / 6%; opacity: 0;
-  box-shadow: 0 0 0 2px var(--accent), 0 0 0 6px color-mix(in srgb, var(--accent) 28%, transparent);
-}
-@media (prefers-reduced-motion: no-preference) {
-  .frame-ring { animation: frame-ring 6s infinite; }
-  .frame:nth-child(2) .frame-ring { animation-delay: 1.2s; }
-  .frame:nth-child(3) .frame-ring { animation-delay: 2.4s; }
-}
-@keyframes frame-ring {
-  0% { opacity: 0; transform: scale(1.06); animation-timing-function: var(--spring); }
-  8%, 30% { opacity: 1; transform: scale(1); animation-timing-function: var(--spring-soft); }
-  42%, 100% { opacity: 0; }
-}
-.trio .frame figcaption { padding-top: 18px; }
-.trio .frame .chip { font-size: 0.95rem; }
-
-@media (max-width: 620px) {
-  .hero { padding: 12px 0 64px; }
-  /* On a phone the demo stays on top but is compact (the window takes most of
-     the width and the phone overlaps its right edge, a little lower), so the
-     title, tags and download button under it still fit on the first screen.
-     They also keep the demo apart from the phone screenshots that follow. */
-  .hero .wrap { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; }
-  .demo { aspect-ratio: 100 / 70; --wt: 0cqw; --ww: 76cqw; --wp: 1.2cqw; --pl: 71cqw; --pt: 10cqw; --pw: 27cqw; --pb: 0.9cqw; }
-  .demo-screen { border-radius: 2cqw; }
-  .demo-win { border-radius: 3.2cqw; }
-  .demo-ring { box-shadow: inset 0 0 0 1.5px var(--accent); }
-  .hero-copy { margin: 22px 0 0; }
-  .hero-copy h1 { margin-bottom: 14px; }
-  .hero-row { gap: 14px; }
-  .hero-row .chips { gap: 5px; flex-wrap: nowrap; }
-  .hero-row .chip { padding: 5px 9px; font-size: 0.8rem; white-space: nowrap; }
-  /* On a phone the tags get their own line first, then Download and GitHub. */
-  .hero-row .chips { order: -1; flex: 1 1 100%; }
-  .hero-row .btn { flex: 0 0 auto; }
-  .demo-path { display: none; }
-  .trio { padding: 0; }
-  .frame-screen img { border-width: 4px; }
-}
-
-/* ================= slanted glass ================= */
-
-/* Every glass shape leans the same way: a parallelogram drawn by ::before and
-   skewed, behind the element's own content, so text, icons and screenshots stay
-   upright. The shared look uses :where() so any one shape can override it. --skew is the lean, the same
-   everywhere; on phones the layout keeps shapes short instead of leaning less. The live demo's window and phone are
-   real screens and stay square. */
-:root { --skew: 18deg; --slant-r: 0; }
-
-:is(.site-header .wrap, .chip, .btn, .feature-panel, .trust-diagram, .dl, .faq-list details, .dl-pending, .callout, .badge) {
-  position: relative; isolation: isolate;
-  background: none; border: 0; box-shadow: none; border-radius: 0;
-}
-:is(.site-header .wrap, .chip, .btn, .feature-panel, .trust-diagram, .dl, .faq-list details, .dl-pending, .callout, .badge):hover { background: none; }
-:where(.site-header .wrap, .chip, .btn, .feature-panel, .trust-diagram, .dl, .faq-list details, .dl-pending, .callout, .badge)::before {
-  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
-  transform: skewX(var(--skew)); border-radius: var(--slant-r);
-  background-color: var(--glass); background-image: var(--glass-sheen);
-  border: 1px solid var(--glass-edge);
-  box-shadow: inset 0 1px 0 var(--glass-rim), var(--glass-shadow);
-  transition: background-color 0.35s var(--spring-soft), border-color 0.35s var(--spring-soft);
-}
-@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-  :where(.site-header .wrap, .chip, .btn, .feature-panel, .trust-diagram, .dl, .faq-list details, .dl-pending, .callout, .badge)::before {
-    background-color: var(--surface); background-image: none;
-  }
-}
-/* Focus follows the slant too. */
-:is(.chip, .btn):focus-visible { outline: none; }
-:is(.chip, .btn):focus-visible::before { outline: 2px solid var(--text); outline-offset: 3px; }
-
-/* The header bar: the one pane that really blurs what scrolls under it. */
-.site-header .wrap { border-radius: 0; padding: 0 30px 0 34px; }
-.site-header .wrap::before {
-  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
-}
-/* Links split by slanted rules, with a slanted highlight on hover. */
-.nav { gap: 0; }
-.nav a { position: relative; isolation: isolate; border-radius: 0; padding: 8px 16px; }
-.nav a:hover { background: none; }
-.nav a::before {
-  content: ""; position: absolute; left: 0; top: 24%; bottom: 24%;
-  border-left: 1px solid var(--line-strong); transform: skewX(var(--skew));
-}
-.nav a::after {
-  content: ""; position: absolute; inset: 6px 4px; z-index: -1;
-  transform: skewX(var(--skew)); transition: background-color 0.35s var(--spring-soft);
-}
-.nav a:hover::after { background-color: var(--accent-soft); }
-.nav .lang { margin-left: 0; padding-left: 16px; border-left: 0; border-radius: 0; }
-
-/* Buttons and tags */
-.btn { border-radius: 0; padding: 12px 34px; }
-.btn.primary { background: none; border: 0; box-shadow: none; }
-.btn.primary::before { background: var(--accent); background-image: none; border-color: transparent; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 10px 26px -12px color-mix(in srgb, var(--accent) 70%, transparent); }
-.btn.primary:hover::before { background: var(--accent-hover); }
-.btn:not(.primary):hover::before, .chip:hover::before { background-color: var(--glass-strong); }
-.chip { border-radius: 0; padding: 6px 19px; }
-.chip::before { box-shadow: inset 0 1px 0 var(--glass-rim); }
-.badge { border-radius: 0; padding: 3px 11px; }
-.badge::before { box-shadow: none; background-image: none; }
-.badge[data-stage="release"] { background: none; color: var(--bg); }
-.badge[data-stage="release"]::before { background-color: var(--text); border-color: transparent; }
-.badge[data-stage="beta"], .badge[data-stage="alpha"] { border: 0; }
-.badge[data-stage="beta"]::before, .badge[data-stage="alpha"]::before { background-color: transparent; border-color: var(--line-strong); }
-.badge[data-stage="soon"]::before { display: none; }
-.badge-yours { background: none; }
-.badge-yours::before { background-color: var(--accent); border-color: transparent; }
-.dl-pending { border-radius: 0; }
-.dl-pending::before { background: none; border: 1px dashed var(--line-strong); box-shadow: none; }
-
-/* Features: one wide leaning panel. Its sides lean out by about a fifth of its
-   height, so the text sits further in. */
-.feature-panel { padding: 40px 96px; }
-
-/* Privacy: words on the left, the devices diagram in a leaning pane on the right. */
-.trust-diagram { padding: 30px 76px; }
-
-/* Download: a leaning bar per platform. Yours is tinted. */
-.downloads { display: grid; gap: 12px; padding: 0; }
-.dl { padding: 20px 44px; }
-.dl.is-yours { background: none; box-shadow: none; }
-.dl.is-yours::before {
-  background-color: color-mix(in srgb, var(--accent) 13%, transparent);
-  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
-}
-.dl:target { animation: none; }
-.dl:target::before { animation: picked 1.6s var(--spring-soft); }
-
-/* FAQ: a leaning bar per question; an open one grows, so it leans a little less. */
-.faq-list { display: grid; gap: 10px; padding: 0; }
-.faq-list details { padding: 18px 44px; }
-
-.callout { border-radius: 0; padding: 16px 40px; }
-
-@media (max-width: 620px) {
-  /* Same lean as on wider screens. A tall shape would push its corners far past
-     its text, so on a phone the layout keeps shapes short instead: each feature
-     becomes its own leaning bar rather than one tall panel. */
-  .feature-panel { padding: 0; gap: 12px; }
-  .feature-panel::before { display: none; }
-  .feature { position: relative; isolation: isolate; padding: 18px 40px; }
-  .feature::before {
-    content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
-    transform: skewX(var(--skew));
-    background-color: var(--glass); background-image: var(--glass-sheen);
-    border: 1px solid var(--glass-edge);
-    box-shadow: inset 0 1px 0 var(--glass-rim), var(--glass-shadow);
-  }
-  .trust-diagram { padding: 22px 64px; }
-  .dl { padding: 18px 42px; }
-  .faq-list details { padding: 16px 40px; }
-  .site-header .wrap { padding: 0 20px 0 26px; }
-  .nav a { padding: 8px 12px; }
-}
-@media (max-width: 400px) {
-  .site-header .wrap { padding: 0 8px 0 14px; }
-  .nav a { padding: 7px 10px; }
-}
-/* Each leaning row is its own layer, so a row with the Get app menu open is lifted
-   above the rows under it, or they would cover the menu. */
-.dl:has(.pick[open]) { z-index: 5; }
-
-/* ================= FAQ: plain list ================= */
-
-/* No glass: questions split by thin lines. */
-.faq-list { gap: 0; }
-.faq-list details { padding: 18px 0; }
-.faq-list details::before { display: none; }
-.faq-list details + details { border-top: 1px solid var(--line); }
-
-/* ================= Download: one platform at a time ================= */
-
-/* Leaning platform tabs over one short leaning panel that shows the chosen
-   platform. Without the script the first platform shows, or the one a link
-   points at (#dl-android); site.js then opens the visitor's own platform and
-   switches with a tap. */
-.dl-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 18px; }
-.dl-tabs .chip { padding: 8px 22px; }
-.dl-tabs .chip[aria-current="true"] { color: var(--accent); }
-.dl-tabs .chip[aria-current="true"]::before {
-  background-color: var(--accent-soft); background-image: none;
-  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
-}
-.downloads { display: block; }
-.downloads .dl { display: none; }
-.downloads:not(.js-tabs):not(:has(.dl:target)) .dl:first-child, .downloads:not(.js-tabs) .dl:target { display: grid; }
-.downloads.js-tabs .dl { display: none; }
-.downloads.js-tabs .dl.is-active { display: grid; animation: dl-in 0.5s var(--spring); }
-@keyframes dl-in { from { opacity: 0; filter: blur(6px); transform: translateY(6px); } }
-.dl { padding: 26px 56px; }
-.dl.is-yours::before { background-color: var(--glass); border-color: var(--glass-edge); }
-@media (max-width: 620px) {
-  .dl-tabs .chip { padding: 7px 14px; font-size: 0.88rem; }
-  .dl { padding: 22px 52px; }
-}
-
-/* ================= readable header ================= */
-
-/* The bar floats over the demo's bright screenshots, so a clear tint let them
-   wash out its text. It gets a deeper tint than the panels (still blurred). */
-:root { --bar: rgba(250, 250, 251, 0.78); }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bar: rgba(24, 25, 28, 0.78); } }
-:root[data-theme="dark"] { --bar: rgba(24, 25, 28, 0.78); }
-.site-header .wrap::before { background-color: var(--bar); }
-
-/* ================= download panel and buttons ================= */
-
-/* One platform's row: name, the details, then the button on one line. The
-   button keeps its label on one line and sizes to it. */
-.dl { grid-template-columns: 11rem minmax(0, 1fr) auto; gap: 8px 32px; }
-.dl-actions .btn, .dl-actions .pick-slot, .dl-pending { width: auto; min-width: 13rem; }
-.btn { white-space: nowrap; padding: 11px 28px; min-height: 46px; }
-.btn.primary::before { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22); }
-.dl-head { gap: 8px; }
-@media (max-width: 960px) {
-  .dl { grid-template-columns: minmax(0, 1fr) auto; }
-}
-@media (max-width: 620px) {
-  .dl { grid-template-columns: minmax(0, 1fr); }
-  .dl-actions .btn, .dl-actions .pick-slot, .dl-pending { width: 100%; min-width: 0; }
-}
-
-/* ================= reveal: the cursor lights the edges ================= */
-
-/* Like Windows 10's reveal: near the pointer, the edges of the leaning shapes
-   catch a soft light that follows it. Only the edge: ::after is a ring the
-   width of the border (the mask cuts its middle out), lit by a radial gradient
-   at the pointer. site.js sets --rx/--ry (in the shape's own leaning frame) and
-   --ro (how lit) on the shapes near the pointer, only on mouse-like pointers. */
-:root { --reveal: rgba(185, 74, 36, 0.75); }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --reveal: rgba(255, 228, 210, 0.85); } }
-:root[data-theme="dark"] { --reveal: rgba(255, 228, 210, 0.85); }
-:where(.site-header .wrap, .chip, .btn, .feature-panel, .trust-diagram, .dl, .dl-pending, .feature)::after {
-  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
-  transform: skewX(var(--skew));
-  border: 1.5px solid transparent;
-  background: radial-gradient(180px circle at var(--rx, -999px) var(--ry, -999px), var(--reveal), transparent 70%) border-box;
-  -webkit-mask: linear-gradient(#000 0 0) padding-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0) padding-box exclude, linear-gradient(#000 0 0);
-  opacity: var(--ro, 0);
-  transition: opacity 0.35s var(--spring-soft);
-}
-/* On wider screens a feature is plain text inside its panel, not a shape. */
-@media (min-width: 621px) { .feature::after { display: none; } }
