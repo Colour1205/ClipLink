@@ -65,9 +65,9 @@ export struct AutoConnectPage {
   @Builder
   switchCard() {
     Row({ space: 12 }) {
-      Image($r('app.media.ic_settings_passcode'))
-        .width(ICON_VP)
-        .height(ICON_VP)
+      SymbolGlyph($r('sys.symbol.link'))
+        .fontSize(ICON_VP)
+        .fontColor([$r('sys.color.font_primary')])
       Text($r('app.string.me_auto_connect'))
         .fontSize(15)
         .fontColor($r('sys.color.font_primary'))

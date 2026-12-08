@@ -376,6 +376,9 @@ interface SettingsRowOptions {
   // Red icon and label (a system trash symbol stands in for the baked-colour
   // icon, which can't be recoloured - see settingsRow).
   destructive?: boolean;
+  // A system symbol drawn instead of `icon`, for a row whose symbol must
+  // match the same action elsewhere (Auto connect on the pairing page).
+  symbol?: Resource;
 }
 
 // One accent colour theme. Each colour resource has its own dark-mode shade
@@ -7946,6 +7949,10 @@ struct Index {
         SymbolGlyph($r('sys.symbol.trash'))
           .fontSize(20)
           .fontColor([$r('sys.color.warning')])
+      } else if (opts.symbol !== undefined) {
+        SymbolGlyph(opts.symbol)
+          .fontSize(20)
+          .fontColor([$r('sys.color.font_primary')])
       } else {
         Image(opts.icon)
           .width(SETTINGS_ICON_VP)
@@ -8338,7 +8345,7 @@ struct Index {
       this.sectionHeader($r('app.string.me_section_network'))
       Column() {
         // The passcode's auto-trust, with its switch (identity/AutoConnect.ets).
-        this.settingsRow({ title: $r('app.string.me_auto_connect'), value: autoConnectActive(this.autoConnectOn, this.hasPassphrase) ? $r('app.string.common_on') : $r('app.string.common_off'), navigates: true, icon: $r('app.media.ic_settings_passcode'), onTap: () => { this.setMeScreen('autoconnect'); } })
+        this.settingsRow({ title: $r('app.string.me_auto_connect'), value: autoConnectActive(this.autoConnectOn, this.hasPassphrase) ? $r('app.string.common_on') : $r('app.string.common_off'), navigates: true, icon: $r('app.media.ic_settings_passcode'), symbol: $r('sys.symbol.link'), onTap: () => { this.setMeScreen('autoconnect'); } })
         Divider().color($r('sys.color.comp_divider'))
         this.settingsRow({ title: $r('app.string.me_tailscale_ip'), value: this.tailscaleIp.length > 0 ? this.tailscaleIp : $r('app.string.me_not_set'), navigates: true, icon: $r('app.media.ic_settings_network'), onTap: () => { this.setMeScreen('network'); } })
       }
