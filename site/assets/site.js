@@ -5,8 +5,9 @@
 
   var REPO = 'Colour1205/ClipLink';
 
-  // ---- 1. The visitor's own platform: a filled button (and first on phones, in CSS),
-  // and its screenshot. A #dl-<platform> link wins the highlight (CSS :target). ----
+  // ---- 1. The visitor's own platform: a filled button and an accent rule (the rows keep
+  // their order, so the focus order matches what you see), and its screenshot.
+  // A #dl-<platform> link wins the highlight (CSS :target). ----
   var ua = navigator.userAgent || '';
   var mine = /HarmonyOS|OpenHarmony/i.test(ua) ? 'harmonyos'
     : /Android/i.test(ua) ? 'android'
@@ -18,16 +19,23 @@
     if (row) row.classList.add('is-yours');
   }
 
-  // The screenshot is Windows by default; a phone gets its own ("src width height alt").
+  // The screenshot is Windows on wide screens and Android on narrow ones (a <picture>).
+  // A phone or tablet gets its own platform's at every width ("src width height alt").
   var shot = document.querySelector('.shot img');
-  var spec = shot && mine && shot.getAttribute('data-' + mine);
+  var spec = shot && mine && mine !== 'windows' && shot.getAttribute('data-' + mine);
   if (spec) {
     var parts = spec.split(' ');
+    var source = shot.parentNode.querySelector('source');
+    if (source) {
+      source.srcset = parts[0];
+      source.width = +parts[1];
+      source.height = +parts[2];
+    }
     shot.width = +parts[1];
     shot.height = +parts[2];
     shot.alt = parts.slice(3).join(' ');
     shot.src = parts[0];
-    shot.parentNode.classList.add('is-phone');
+    shot.closest('.shot').classList.add('is-phone');
   }
 
   // ---- 2. The Android menu is a <details>; also close it on a click elsewhere,
@@ -82,7 +90,10 @@
           if (!asset || String(asset.browser_download_url).indexOf('https://github.com/') !== 0) continue;
           button.href = asset.browser_download_url;
           var label = button.querySelector('.btn-label');
-          if (label && button.hasAttribute('data-label-ready')) label.textContent = button.getAttribute('data-label-ready');
+          if (label && button.hasAttribute('data-label-ready')) {
+            label.textContent = button.getAttribute('data-label-ready');
+            button.classList.add('is-ready');
+          }
           var version = button.closest('.dl') && button.closest('.dl').querySelector('.js-version');
           if (version) version.textContent = versionLine(published[i].tag_name, asset.size);
           break;

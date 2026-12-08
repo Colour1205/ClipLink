@@ -32,7 +32,7 @@
   <script src="assets/site.js" defer></script>
 </head>
 <body>
-  <a class="skip" href="#get">Skip to downloads</a>
+  <a class="skip" href="#download">Skip to downloads</a>
   <main id="main" class="page">
     <div class="intro">
       <img class="app-icon" src="assets/icon-256.png" width="88" height="88" alt="">
@@ -40,7 +40,7 @@
       <p class="line">Sync what you copy between your own devices, encrypted end to end, with no account.</p>
     </div>
 
-    <section class="get" id="get" aria-labelledby="get-title" tabindex="-1">
+    <section class="get" id="download" aria-labelledby="get-title" tabindex="-1">
       <h2 id="get-title" class="visually-hidden">Download</h2>
       <ul class="platforms">
         <li class="dl" id="dl-windows" data-platform="windows">
@@ -48,8 +48,9 @@
             <h3>Windows <span class="stage">Beta</span></h3>
             <p class="meta">10 or later</p>
             <p class="meta js-version"></p>
+            <p class="meta note">Installer not signed yet: choose <b>More info</b>, then <b>Run anyway</b>.</p>
           </div>
-          <a class="btn" data-asset="windows" data-label-ready="Download" href="https://github.com/Colour1205/ClipLink/releases"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/></svg><span class="btn-label">Download</span></a>
+          <a class="btn" data-asset="windows" data-label-ready="Download" href="https://github.com/Colour1205/ClipLink/releases"><svg class="ic-off" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5 7.5 8.5M11.5 9.5v4h-9v-9h4"/></svg><svg class="ic-on" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/></svg><span class="btn-label">Releases</span></a>
         </li>
         <li class="dl" id="dl-android" data-platform="android">
           <div class="dl-text">
@@ -81,14 +82,17 @@
           <span class="btn is-off">Coming soon</span>
         </li>
       </ul>
-      <p class="note">Windows installer not signed yet: choose <b>More info</b>, then <b>Run anyway</b>.</p>
     </section>
 
     <figure class="shot">
-      <img src="assets/shot-windows.webp" width="950" height="676" alt="The ClipLink window on Windows with its list of synced items" fetchpriority="high"
-        data-android="assets/shot-android.webp 560 1239 ClipLink on Android with its list of synced items"
-        data-harmonyos="assets/shot-hmos.webp 560 1208 ClipLink on HarmonyOS with its list of synced items"
-        data-ios="assets/shot-ios.webp 560 1212 ClipLink on iPhone with its list of synced items">
+      <picture>
+        <source media="(max-width: 719px)" srcset="assets/shot-android.webp" width="560" height="1239">
+        <img src="assets/shot-windows.webp" width="950" height="676" alt="ClipLink with its list of synced items"
+          data-windows="assets/shot-windows.webp 950 676 The ClipLink window on Windows with its list of synced items"
+          data-android="assets/shot-android.webp 560 1239 ClipLink on Android with its list of synced items"
+          data-harmonyos="assets/shot-hmos.webp 560 1208 ClipLink on HarmonyOS with its list of synced items"
+          data-ios="assets/shot-ios.webp 560 1212 ClipLink on iPhone with its list of synced items">
+      </picture>
     </figure>
 
     <footer class="foot">

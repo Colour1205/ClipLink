@@ -12,6 +12,7 @@
   --accent-hover: #d7845a;
   --accent-ink: #1c0f08;
   --accent-text: #93421c;
+  --accent-edge: #93421c;
   --hover: rgba(28, 25, 22, 0.06);
 
   --font: system-ui, -apple-system, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
@@ -32,6 +33,7 @@
     --accent-hover: #f0ab86;
     --accent-ink: #1c0f08;
     --accent-text: #f0aa85;
+    --accent-edge: #e59a72;
     --hover: rgba(241, 236, 230, 0.08);
   }
 }
@@ -85,7 +87,7 @@ a { color: inherit; text-underline-offset: 3px; }
 
 .skip:focus { transform: none; }
 
-/* ---- Home page layout: one column, then two from 1180px. ---- */
+/* ---- Home page layout: one column, then two from 1320px. ---- */
 
 .page {
   max-width: var(--max);
@@ -109,7 +111,7 @@ a { color: inherit; text-underline-offset: 3px; }
   .page { padding: var(--s8) var(--s7) 0; row-gap: var(--s7); }
 }
 
-@media (min-width: 1180px) {
+@media (min-width: 1320px) {
   .page {
     padding-top: 0;
     column-gap: var(--s8);
@@ -144,15 +146,16 @@ h1 {
 
 .line {
   margin: var(--s4) 0 0;
-  max-width: 34ch;
+  max-width: 44ch;
   font-size: clamp(1.125rem, 1.05rem + 0.35vw, 1.3125rem);
   line-height: 1.4;
   color: var(--muted);
-  text-wrap: pretty;
+  text-wrap: balance;
 }
 
 :lang(zh) h1, :lang(zh) h2 { letter-spacing: 0; }
 :lang(zh) .line { max-width: 30em; }
+.keep { white-space: nowrap; }
 
 @media (min-width: 720px) {
   .app-icon { width: 88px; height: 88px; }
@@ -179,14 +182,12 @@ h1 {
   border-bottom: 1px solid var(--line);
 }
 
-/* On phones the visitor's own platform comes first. */
-.dl.is-yours, .dl:target { order: -1; }
-
 .dl h3 {
   margin: 0;
   font-size: 1.0625rem;
   font-weight: 650;
   line-height: 1.3;
+  white-space: nowrap;
 }
 
 .meta {
@@ -200,7 +201,7 @@ h1 {
 
 .stage {
   display: inline-block;
-  margin-left: var(--s2);
+  margin-left: 6px;
   padding: 0 5px;
   border: 1px solid currentColor;
   color: var(--accent-text);
@@ -223,12 +224,8 @@ h1 {
   background: var(--accent);
 }
 
-.note {
-  margin: var(--s3) 0 0;
-  font-size: 0.875rem;
-  line-height: 1.4;
-  color: var(--muted);
-}
+/* The unsigned-installer note sits in the Windows cell, so it moves with it. */
+.meta.note { margin-top: var(--s2); }
 
 .note b { font-weight: 600; color: var(--text); }
 
@@ -247,7 +244,6 @@ h1 {
     border-right: 1px solid var(--line);
     background: var(--surface);
   }
-  .dl.is-yours, .dl:target { order: 0; }
 }
 
 /* ---- Buttons: square, 44px tall. ---- */
@@ -271,6 +267,10 @@ h1 {
 
 .btn:hover { background: var(--hover); }
 
+/* Windows: "Releases" (a page) until the script finds the installer, then "Download". */
+.btn .ic-on, .btn.is-ready .ic-off { display: none; }
+.btn.is-ready .ic-on { display: block; }
+
 .btn svg, .pick-menu svg {
   width: 16px;
   height: 16px;
@@ -284,12 +284,12 @@ h1 {
 .dl.is-yours .btn,
 .dl:target .btn {
   background: var(--accent);
-  border-color: var(--accent);
+  border-color: var(--accent-edge);
   color: var(--accent-ink);
 }
 
 .dl.is-yours .btn:hover,
-.dl:target .btn:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+.dl:target .btn:hover { background: var(--accent-hover); }
 
 .btn.is-off,
 .dl.is-yours .btn.is-off,
@@ -350,14 +350,21 @@ h1 {
   max-width: 760px;
 }
 
+.shot picture { display: block; }
+
 .shot img {
   width: 100%;
   border: 1px solid var(--line-strong);
 }
 
+/* Narrow screens get a phone screenshot from the <picture>. */
 .shot.is-phone { max-width: 280px; }
 
-@media (min-width: 1180px) {
+@media (max-width: 719px) {
+  .shot { max-width: 280px; }
+}
+
+@media (min-width: 1320px) {
   .shot.is-phone { justify-self: center; max-width: 320px; }
 }
 

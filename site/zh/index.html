@@ -32,15 +32,15 @@
   <script src="../assets/site.js" defer></script>
 </head>
 <body>
-  <a class="skip" href="#get">跳到下载</a>
+  <a class="skip" href="#download">跳到下载</a>
   <main id="main" class="page">
     <div class="intro">
       <img class="app-icon" src="../assets/icon-256.png" width="88" height="88" alt="">
       <h1>ClipLink</h1>
-      <p class="line">在你自己的设备之间同步复制的内容，端到端加密，不用账号。</p>
+      <p class="line">在你自己的设备之间同步复制的内容，<span class="keep">端到端加密</span>，不用账号。</p>
     </div>
 
-    <section class="get" id="get" aria-labelledby="get-title" tabindex="-1">
+    <section class="get" id="download" aria-labelledby="get-title" tabindex="-1">
       <h2 id="get-title" class="visually-hidden">下载</h2>
       <ul class="platforms">
         <li class="dl" id="dl-windows" data-platform="windows">
@@ -48,8 +48,9 @@
             <h3>Windows <span class="stage">Beta</span></h3>
             <p class="meta">10 或更高版本</p>
             <p class="meta js-version"></p>
+            <p class="meta note">安装程序还没有<span class="keep">代码签名</span>：点<b class="keep">“更多信息”</b>，再点<b class="keep">“仍要运行”</b>。</p>
           </div>
-          <a class="btn" data-asset="windows" data-label-ready="下载" href="https://github.com/Colour1205/ClipLink/releases"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/></svg><span class="btn-label">下载</span></a>
+          <a class="btn" data-asset="windows" data-label-ready="下载" href="https://github.com/Colour1205/ClipLink/releases"><svg class="ic-off" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5 7.5 8.5M11.5 9.5v4h-9v-9h4"/></svg><svg class="ic-on" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/></svg><span class="btn-label">发布页</span></a>
         </li>
         <li class="dl" id="dl-android" data-platform="android">
           <div class="dl-text">
@@ -81,14 +82,17 @@
           <span class="btn is-off">即将推出</span>
         </li>
       </ul>
-      <p class="note">Windows 安装程序还没有代码签名：点<b>“更多信息”</b>，再点<b>“仍要运行”</b>。</p>
     </section>
 
     <figure class="shot">
-      <img src="../assets/shot-windows.webp" width="950" height="676" alt="Windows 上的 ClipLink 窗口和同步内容列表" fetchpriority="high"
-        data-android="../assets/shot-android.webp 560 1239 Android 上的 ClipLink 和同步内容列表"
-        data-harmonyos="../assets/shot-hmos.webp 560 1208 鸿蒙上的 ClipLink 和同步内容列表"
-        data-ios="../assets/shot-ios.webp 560 1212 iPhone 上的 ClipLink 和同步内容列表">
+      <picture>
+        <source media="(max-width: 719px)" srcset="../assets/shot-android.webp" width="560" height="1239">
+        <img src="../assets/shot-windows.webp" width="950" height="676" alt="ClipLink 和同步内容列表"
+          data-windows="../assets/shot-windows.webp 950 676 Windows 上的 ClipLink 窗口和同步内容列表"
+          data-android="../assets/shot-android.webp 560 1239 Android 上的 ClipLink 和同步内容列表"
+          data-harmonyos="../assets/shot-hmos.webp 560 1208 鸿蒙上的 ClipLink 和同步内容列表"
+          data-ios="../assets/shot-ios.webp 560 1212 iPhone 上的 ClipLink 和同步内容列表">
+      </picture>
     </figure>
 
     <footer class="foot">
