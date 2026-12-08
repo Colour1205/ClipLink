@@ -24,6 +24,15 @@ interface PeerLink {
     /** Whether the link speaks v2 (history_head with keys, history_request, delete) rather than the older head and batch. */
     val isV2: Boolean get() = protocol >= 2
 
+    /** The `Caps` the peer's handshake named; none for a build that names none. */
+    val peerCaps: Set<String> get() = emptySet()
+
+    /**
+     * Whether file streams on this link are paced by file_ack, both ways: this build always names it
+     * (see [Protocol.CAPS]), so it is on exactly when the peer named it too.
+     */
+    val fileAck: Boolean get() = Protocol.CAP_FILE_ACK in peerCaps && Protocol.CAP_FILE_ACK in Protocol.CAPS
+
     /** Whether a line has decrypted with the session key yet - see [PeerConnection.onSessionProven]. */
     val isSessionProven: Boolean
 

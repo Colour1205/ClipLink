@@ -7,6 +7,7 @@ import io.uaena.cliplink.net.KeyListMessage
 import io.uaena.cliplink.net.Protocol
 import io.uaena.cliplink.net.SyncHead
 import io.uaena.cliplink.net.SyncManager
+import io.uaena.cliplink.store.HistoryStore
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -20,6 +21,8 @@ import org.junit.Test
  * delete payloads, and which keys a head makes worth asking for.
  */
 class SyncProtocolTest {
+
+    private val N = HistoryStore.MAX_ITEMS
 
     private fun strings(array: JSONArray) = (0 until array.length()).map { array.getString(it) }
 
@@ -164,25 +167,27 @@ class SyncProtocolTest {
     }
 
     @Test
-    fun `more than 25 keys use the first 25 and more than 500 deleted use the first 500`() {
-        val keys = (1..40).map { "k$it" }
+    fun `more than 100 keys use the first 100 and more than 500 deleted use the first 500`() {
+        val n = Protocol.MAX_HEAD_KEYS
+        assertEquals(100, n)
+        val keys = (1..n + 40).map { "k$it" }
         val deleted = (1..600).map { "d$it" }
         val head = SyncHead.parse(
             JSONObject()
                 .put("Keys", JSONArray(keys))
-                .put("Times", JSONArray((1..40).map { it.toLong() }))
+                .put("Times", JSONArray((1..n + 40).map { it.toLong() }))
                 .put("Deleted", JSONArray(deleted))
                 .toString(),
         )!!
-        assertEquals(keys.take(25), head.keys)
-        assertEquals((1..25).map { it.toLong() }, head.times)
+        assertEquals(keys.take(n), head.keys)
+        assertEquals((1..n).map { it.toLong() }, head.times)
         assertEquals(deleted.take(500), head.deleted)
         // What we send is capped the same way.
-        val big = SyncHead.forHistory((1..30).map { entryOf("e$it", it) }, deleted)
-        assertEquals(25, big.keys.size)
-        assertEquals(25, big.times!!.size)
+        val big = SyncHead.forHistory((1..n + 5).map { entryOf("e$it", it) }, deleted)
+        assertEquals(n, big.keys.size)
+        assertEquals(n, big.times!!.size)
         assertEquals(500, big.deleted.size)
-        assertEquals("sig-e30-30", big.keys.first())
+        assertEquals("sig-e${n + 5}-${n + 5}", big.keys.first())
     }
 
     @Test
@@ -241,24 +246,24 @@ class SyncProtocolTest {
         SyncHead(keysAndTimes.map { it.first }, keysAndTimes.map { it.second }, emptyList())
 
     @Test
-    fun `without times everything offered is wanted, up to 25`() {
-        val keys = (1..30).map { "m$it" }
+    fun `without times everything offered is wanted, up to 100`() {
+        val keys = (1..N + 5).map { "m$it" }
         val head = SyncHead(keys, null, emptyList())
-        assertEquals(keys.take(25), SyncManager.wantedKeys(keys, head, local(1..3)))
+        assertEquals(keys.take(N), SyncManager.wantedKeys(keys, head, local(1..3)))
         assertEquals(listOf("m1", "m2"), SyncManager.wantedKeys(listOf("m1", "m2"), SyncHead(listOf("m1", "m2"), null, emptyList()), emptyList()))
     }
 
     @Test
-    fun `only the 25 newest by time of what is here and what would come are wanted`() {
-        // 25 here, from second 100 to 124; three offered: one newer than all, one in between, one older than all.
-        val here = local(100..124)
+    fun `only the 100 newest by time of what is here and what would come are wanted`() {
+        // 100 here, from second 100 to 199; three offered: one newer than all, one in between, one older than all.
+        val here = local(100 until 100 + N)
         val head = head("new" to ms(200), "mid" to ms(120) + 500, "old" to ms(50))
         assertEquals(listOf("new", "mid"), SyncManager.wantedKeys(listOf("new", "mid", "old"), head, here))
     }
 
     @Test
     fun `the first offered is not wanted when it is older than everything kept`() {
-        val here = local(100..124)
+        val here = local(100 until 100 + N)
         val head = head("old" to ms(50), "older" to ms(40), "new" to ms(200))
         // Neither "old" nor "older" would survive the trim: downloaded, it would be dropped again on every
         // connection. Only "new" is worth it - and it is what the sync's convenience request asks for.
@@ -267,8 +272,8 @@ class SyncProtocolTest {
 
     @Test
     fun `an offered item and one here with the same time leave the one here in`() {
-        val here = local(100..124)
-        // 25 here from 100 to 124; "first" pushes out the oldest here (100), and "same" ties with it and loses.
+        val here = local(100 until 100 + N)
+        // 100 here from 100 to 199; "first" pushes out the oldest here (100), and "same" ties with it and loses.
         val head = head("first" to ms(150), "same" to ms(100))
         assertEquals(listOf("first"), SyncManager.wantedKeys(listOf("first", "same"), head, here))
         // First offered or not, the one that ties loses.
@@ -277,13 +282,13 @@ class SyncProtocolTest {
     }
 
     @Test
-    fun `times out of order never make more than 25 wanted`() {
-        val here = local(100..123) // 24 here
-        // The first offered is the oldest of all, then 25 newer ones: the 25 newer ones fill the history.
-        val keys = listOf("first") + (1..25).map { "m$it" }
-        val head = SyncHead(keys, listOf(ms(1)) + (1..25).map { ms(200 + it) }, emptyList())
+    fun `times out of order never make more than 100 wanted`() {
+        val here = local(100 until 99 + N) // 99 here
+        // The first offered is the oldest of all, then 100 newer ones: the 100 newer ones fill the history.
+        val keys = listOf("first") + (1..N).map { "m$it" }
+        val head = SyncHead(keys, listOf(ms(1)) + (1..N).map { ms(200 + it) }, emptyList())
         val wanted = SyncManager.wantedKeys(keys, head, here)
-        assertEquals(25, wanted.size)
+        assertEquals(N, wanted.size)
         assertEquals(keys.drop(1), wanted)
     }
 
@@ -293,7 +298,7 @@ class SyncProtocolTest {
         // pictures it dropped for size (older) are not wanted again; one newer than its oldest still is.
         val here = local(100..102)
         val head = head("dropped" to ms(90), "between" to ms(101) + 500, "new" to ms(300))
-        // With the usual 25, everything counts as fitting - the dropped picture too.
+        // With the usual 100, everything counts as fitting - the dropped picture too.
         assertEquals(listOf("dropped", "between", "new"), SyncManager.wantedKeys(listOf("dropped", "between", "new"), head, here))
         assertEquals(listOf("new"), SyncManager.wantedKeys(listOf("dropped", "between", "new"), head, here, cap = 1))
         assertEquals(listOf("between", "new"), SyncManager.wantedKeys(listOf("dropped", "between", "new"), head, here, cap = 3))
