@@ -86,6 +86,25 @@ public class LastWriteTests
     }
 
     [Fact]
+    public void A_batch_written_as_one_holds_only_the_whole_but_echoes_every_member()
+    {
+        var record = new LastWrite();
+        string whole = ContentPrint.Text("A, B");
+
+        record.Wrote(new[] { A, B, whole }, 9, whole: new[] { whole });
+
+        Assert.False(record.Holds(A));
+        Assert.False(record.Holds(B));
+        Assert.True(record.Holds(whole));
+        Assert.Equal(new[] { A, B, whole }.ToHashSet(), record.Prints);
+
+        record.Wrote(new[] { A, B }, 10, whole: Array.Empty<string>());
+        Assert.False(record.Holds(A));
+        record.Classified(new[] { A });
+        Assert.True(record.Holds(A));
+    }
+
+    [Fact]
     public void A_copy_looked_at_replaces_the_prints_and_keeps_the_count()
     {
         var record = new LastWrite();

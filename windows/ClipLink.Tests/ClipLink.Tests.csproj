@@ -37,6 +37,9 @@
     <Compile Include="..\ClipLink\Engine\Networking\DialDecision.cs" Link="Engine\DialDecision.cs" />
     <Compile Include="..\ClipLink\Engine\Networking\DialFallback.cs" Link="Engine\DialFallback.cs" />
     <Compile Include="..\ClipLink\Engine\Storage\ClipboardEntry.cs" Link="Engine\ClipboardEntry.cs" />
+    <Compile Include="..\ClipLink\Engine\Storage\BatchTag.cs" Link="Engine\BatchTag.cs" />
+    <Compile Include="..\ClipLink\Engine\Storage\ReceivedBatches.cs" Link="Engine\ReceivedBatches.cs" />
+    <Compile Include="..\ClipLink\Engine\Storage\ClipboardMark.cs" Link="Engine\ClipboardMark.cs" />
     <Compile Include="..\ClipLink\Engine\Storage\ImageName.cs" Link="Engine\ImageName.cs" />
     <Compile Include="..\ClipLink\Engine\Storage\FileNames.cs" Link="Engine\FileNames.cs" />
     <Compile Include="..\ClipLink\Engine\Storage\HistoryBatch.cs" Link="Engine\HistoryBatch.cs" />

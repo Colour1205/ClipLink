@@ -148,8 +148,9 @@ The heartbeat is not an envelope. It is the text `__ping__`, encrypted like any 
 | `Timestamp` | When it was made, in UTC, like `2026-10-13T14:20:05.1230000Z` |
 | `Signature` | The maker's signature (Base64) |
 | `Name` | Optional, for `image` only: the picture's original name, as a suggested file name (see below). Left out when it is not known |
+| `Batch` | Optional: marks entries that were copied together (see [Items copied together](#items-copied-together)). Left out for a single item |
 
-The signature is over the text `Content:Type:DeviceId:Timestamp`, with the timestamp written as above. A receiver accepts an entry only if the signature is valid and the maker is a device it trusts. `Name` is not part of the signature.
+The signature is over the text `Content:Type:DeviceId:Timestamp`, with the timestamp written as above. A receiver accepts an entry only if the signature is valid and the maker is a device it trusts. `Name` and `Batch` are not part of the signature.
 
 **A picture's name.** A picture copied as a picture has no name of its own. A screenshot has only pixels. But when you use "Copy image" in a browser, or in some other apps, the clipboard also says where the picture came from. So the Windows app looks, in this order, at the file it came from (a one-file `CF_HDROP`, `FileNameW`, `FileName`), a virtual file (`FileGroupDescriptorW`), the copied HTML (`HTML Format`, when the copied part holds exactly one `<img>`) and the address (`UniformResourceLocatorW`, `UniformResourceLocator`). It asks the address only when the HTML holds no `<img>` at all, and uses it only when its last part ends in a picture's extension (such as `.png`, `.jpg` or `.webp`), because next to a picture's HTML, or for a linked picture, the address can be the page's or the link's. It takes the last part of the path or address, decoded, without the query or fragment. It skips `data:` and `blob:` addresses and names without a letter, and cuts the name to a safe length. It leaves the extension out, since it always sends the picture as PNG. So `<img src="https://example.com/a/after-like.png?x=1">` gives `"Name":"after-like"`. A picture dropped on the window gets its name the same way.
 
@@ -158,7 +159,26 @@ The signature is over the text `Content:Type:DeviceId:Timestamp`, with the times
 - **Untrusted text.** A receiver treats `Name` like a received `FileName`: it keeps only a safe last part, with no folders, no control characters or invisible characters that disguise a name, no half characters (a surrogate without its pair), nothing Windows refuses in a file name, not a reserved device name (`CON`, `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, `COM1`–`COM9`, `LPT1`–`LPT9`, and `COM`/`LPT` with a superscript ¹, ² or ³), and not too long. If nothing usable is left, it uses its own name, such as "Image from <device> <date time>". It never takes the extension from `Name`. It picks the extension from the picture's bytes, and replaces any picture extension the name has.
 - **Stored and passed on.** The name stays with the entry: in history on disk, in `history_batch` answers and in the `Newest` entry of a version 1 `history_head`. Windows and HarmonyOS keep it across a restart and pass it on. Windows cleans an incoming name before it keeps it. An incoming `Name` that is not a string, or a string that is not valid text (an escaped surrogate without its pair such as `"\ud800"`, or bytes that are not UTF-8), counts as no name on Windows and never costs the entry or the rest of a `history_batch`. A device that keeps a name still never stores or sends one with half characters, because a JSON reader may refuse the whole message over such a string.
 - **Duplicates, deletes and keys do not change.** The key is still the signature. The same entry with and without a name is the same entry, and is kept once (whichever copy came first).
-- **Older builds.** Every build reads only the entry fields it knows, so an entry with a name works unchanged on all of them. Windows (System.Text.Json) skips properties it does not know. Android (`ClipboardEntry.fromJson`, `org.json`) and iOS (`ClipboardEntry.from` in `WireModels.swift`) read the five fields by name and rebuild the entry, so they drop the name when they store or relay the entry. HarmonyOS 2.2 and older keep the parsed object as it came (`JSON.parse`), so they may store and relay the name untouched, but never read it.
+- **Older builds (Name).** Every build reads only the entry fields it knows, so an entry with a name works unchanged on all of them. Windows (System.Text.Json) skips properties it does not know. Android (`ClipboardEntry.fromJson`, `org.json`) and iOS (`ClipboardEntry.from` in `WireModels.swift`) read the five fields by name and rebuild the entry, so they drop the name when they store or relay the entry. HarmonyOS 2.2 and older keep the parsed object as it came (`JSON.parse`), so they may store and relay the name untouched, but never read it.
+
+### Items copied together
+
+When you copy two or more items at once (two files, or a text and a picture on the phone), each one is sent as its own entry. Each of them carries the same `Batch`:
+
+```json
+{"Content":"…","Type":"file","DeviceId":"…","Timestamp":"…","Signature":"…","Batch":{"Id":"q9V0n1uZ3m0Q6cX2bS8kTw==","Index":0,"Count":2}}
+```
+
+| Field | What it holds |
+| --- | --- |
+| `Id` | The same random value for every entry of the group (the sender uses 16 random bytes as Base64). 1 to 64 characters |
+| `Index` | This entry's place in the group, from 0 |
+| `Count` | How many entries the group has, from 2 to 50 |
+
+- **Optional.** A single item has no `Batch`. A group larger than 50 is sent without one, item by item, as before. A receiver keeps only its newest 25 history items, and a member it has already dropped can't go on its clipboard. So when more than 25 items go out together, only the last 25 carry the `Batch` (with `Count` 25). The ones before go out without it. A `Batch` that is not an object, has a field of the wrong type, or breaks the bounds above counts as no `Batch`, and the entry is still kept.
+- **Not signed.** Like `Name`, it is not part of the signature, the key or duplicate checks. It only tells a receiver which entries belong on the clipboard together. A device that relays the entry keeps it.
+- **What Windows does with a group.** It waits until it has all `Count` entries of the same `Id` from the same device, and the bytes of every file among them. If a member is missing for 10 seconds, it goes on with the ones it has. Then it writes them to the clipboard in one go, in `Index` order: files and pictures as one file list (`CF_HDROP`, with `Preferred DropEffect` set to copy), texts joined with line breaks, and both formats in the same write when the group has both. So pasting in Explorer gives every file, not only the last one. If anything newer reached the clipboard while it waited (something you copied, or another item ClipLink put there), the group is only stored, not written. Items that arrive without a `Batch` are written one at a time, as before.
+- **Older builds.** They ignore the field and write each entry on its own, so the last one wins on the clipboard, as before.
 
 **Removing a device.** A device that is removed sends `unpair` over the encrypted link. A receiver that trusts the sender drops it from its trust list, closes the connection and stops reconnecting to it. A receiver that does not trust the sender does nothing. Only a device can say this about itself, since the message arrives over its own proven connection and changes only whether the receiver trusts that device.
 

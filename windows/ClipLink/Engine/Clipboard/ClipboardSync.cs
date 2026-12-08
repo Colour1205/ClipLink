@@ -28,7 +28,9 @@ public class ClipboardSync
     // only to be trimmed at once.
     private const int MaxFilesPerCopy = HistoryAccess.MaxHistoryItems;
 
-    private sealed record PendingSet(string Content, string Type, bool FromElsewhere, int Attempts);
+    // Group: a received batch written as one item (see GroupWrite); Content
+    // and Type are unused then.
+    private sealed record PendingSet(string Content, string Type, bool FromElsewhere, int Attempts, IReadOnlyList<ClipboardEntry>? Group = null);
 
     // A write goes through two queues. Prepare - everything slow about it:
     // saving a received picture, copying a received file (up to 1 GB) into
@@ -64,11 +66,22 @@ public class ClipboardSync
     // waiting to be applied for minutes - one selection at a time, in order.
     private readonly SemaphoreSlim _filesGate = new(1, 1);
 
-    // The received image's file (ReceivedFiles) this last put on the
-    // clipboard with the picture, and the clipboard's sequence number right
-    // after - see ImageFileOnClipboard.
-    private sealed record ImageFileWrite(string Path, uint Sequence);
+    // The received images' files (ReceivedFiles) this last put on the
+    // clipboard - one with a picture, several for a batch - and the
+    // clipboard's sequence number right after - see ImageFilesOnClipboard.
+    private sealed record ImageFileWrite(IReadOnlyList<string> Paths, uint Sequence);
     private volatile ImageFileWrite? _imageFileWrite;
+
+    // The newest sequence number seen that wasn't ClipLink's own write (see
+    // ChangedElsewhereSince): a copy here is remembered even after ClipLink
+    // writes over it.
+    private uint _lastForeignSequence;
+
+    // Writes queued so far (see Mark), counted under _queueGate with the
+    // queueing itself, so a write queued "unless changed" can't slip in
+    // behind a newer one.
+    private readonly object _queueGate = new();
+    private long _queued;
 
     // Text or a picture copied here that ClipLink hasn't written or seen
     // already. (Whether it is just the newest history item again is the
@@ -97,6 +110,30 @@ public class ClipboardSync
     // that content, as far as ClipLink knows. Any thread.
     public bool Holds(string? print) => _lastWrite.Holds(print);
 
+    // Where the clipboard stands now (see ClipboardMark). Any thread.
+    public ClipboardMark Mark
+    {
+        get { lock (_queueGate) { return new ClipboardMark(Win32Clipboard.Sequence, _queued); } }
+    }
+
+    // Whether anything newer went on the clipboard since mark: a copy made
+    // here, or a write ClipLink queued after it. Any thread.
+    public bool ChangedSince(ClipboardMark mark)
+    {
+        lock (_queueGate) { return _queued != mark.Queued || ChangedElsewhereSince(mark.Sequence); }
+    }
+
+    // Whether something other than ClipLink wrote the clipboard since it had
+    // this sequence number: it holds something else now, or something else
+    // was seen there in between (later overwritten by ClipLink).
+    private bool ChangedElsewhereSince(uint sequence)
+    {
+        uint current = Win32Clipboard.Sequence;
+        if (current != sequence && !_lastWrite.IsOwnWrite(current)) return true;
+        // Wrap-safe "seen after sequence".
+        return (int)(Volatile.Read(ref _lastForeignSequence) - sequence) > 0;
+    }
+
     // Runs the watcher on the calling thread until Stop: a message-only
     // window listening for clipboard changes, and that thread's message loop.
     public void Watch()
@@ -104,6 +141,7 @@ public class ClipboardSync
         try
         {
             _seenSequence = Win32Clipboard.Sequence;
+            Volatile.Write(ref _lastForeignSequence, _seenSequence);
             using var window = new MessageWindow(OnMessage);
             window.Listen();
             _window = window;
@@ -164,6 +202,7 @@ public class ClipboardSync
             _seenSequence = current;
             return;
         }
+        Volatile.Write(ref _lastForeignSequence, current);
         if (current != _failedSequence)
         {
             _failedSequence = current;
@@ -401,21 +440,37 @@ public class ClipboardSync
 
     // Puts content on the clipboard, on the watcher's thread. fromElsewhere:
     // another device's - a file then gets the Mark of the Web (see
-    // ReceivedFiles.SaveFile).
-    public void addToQueue(string content, string type = "text", bool fromElsewhere = false)
+    // ReceivedFiles.SaveFile). unlessChangedSince: only if nothing newer went
+    // on the clipboard since that mark (see ChangedSince); false then.
+    public bool addToQueue(string content, string type = "text", bool fromElsewhere = false, ClipboardMark? unlessChangedSince = null) =>
+        Queue(new PendingSet(content, type, fromElsewhere, 0), unlessChangedSince);
+
+    // Puts a received batch (Index order) on the clipboard in ONE write, on
+    // the watcher's thread - see GroupWrite. Only if nothing newer went on
+    // the clipboard since the batch began (since); false then.
+    public bool addGroupToQueue(IReadOnlyList<ClipboardEntry> members, bool fromElsewhere, ClipboardMark since) =>
+        Queue(new PendingSet("", "group", fromElsewhere, 0, members), since);
+
+    private bool Queue(PendingSet pending, ClipboardMark? unlessChangedSince)
     {
-        _toPrepare.Writer.TryWrite(new PendingSet(content, type, fromElsewhere, 0));
+        lock (_queueGate)
+        {
+            if (unlessChangedSince is { } mark && ChangedSince(mark)) return false;
+            _queued++;
+            _toPrepare.Writer.TryWrite(pending);
+            return true;
+        }
     }
 
-    // The received image's file the clipboard refers to right now - the one
-    // this put there with the picture (see Apply), while nothing else
-    // has been copied since - or null. Any thread. "Clear synced history"
-    // keeps that one (ReceivedFiles.DeleteImages): a clear never touches the
-    // clipboard, and pasting the picture into a folder needs its file.
-    public string? ImageFileOnClipboard()
+    // The received images' files the clipboard refers to right now - the
+    // ones this put there (see Apply), while nothing else has been copied
+    // since - or none. Any thread. "Clear synced history" keeps those
+    // (ReceivedFiles.DeleteImages): a clear never touches the clipboard, and
+    // pasting the pictures into a folder needs their files.
+    public IReadOnlyList<string> ImageFilesOnClipboard()
     {
         var written = _imageFileWrite;
-        return written != null && Win32Clipboard.Sequence == written.Sequence ? written.Path : null;
+        return written != null && Win32Clipboard.Sequence == written.Sequence ? written.Paths : Array.Empty<string>();
     }
 
     // The prepare worker (see _toPrepare): one write at a time, in order. One
@@ -491,7 +546,7 @@ public class ClipboardSync
             writing = true;
             bool bitmap = write.Put();
             uint after = Win32Clipboard.Sequence;
-            if (write.ImageFile != null) _imageFileWrite = new ImageFileWrite(write.ImageFile, after);
+            if (write.ImageFiles is { Count: > 0 }) _imageFileWrite = new ImageFileWrite(write.ImageFiles, after);
             // Our own write bumps the sequence number too - take it as already
             // seen, or WM_CLIPBOARDUPDATE has it read back as a fresh local
             // copy and sent straight back out. And what it wrote is remembered,
@@ -501,7 +556,7 @@ public class ClipboardSync
             // clipboard manager, RDP, Win+V) is then no new copy either.
             var prints = write.Prints.ToList();
             if (bitmap && ReadBackPrint() is string readBack) prints.Add(readBack);
-            _lastWrite.Wrote(prints, after);
+            _lastWrite.Wrote(prints, after, write.Held);
             _seenSequence = after;
             return true;
         }
@@ -524,14 +579,17 @@ public class ClipboardSync
 
     // A write, ready to go: Put writes the clipboard (true if a bitmap went
     // on), Prints are of the content written (ContentPrint.Of, as for its
-    // entry), ImageFile the received image's file it puts on with it.
-    private sealed record Write(Func<bool> Put, IReadOnlyList<string> Prints, string? ImageFile = null);
+    // entry), ImageFiles the received images' files it puts on with it.
+    // Held: the prints of the single items it is (see LastWrite.Holds); all
+    // of Prints when null.
+    private sealed record Write(Func<bool> Put, IReadOnlyList<string> Prints, IReadOnlyList<string>? ImageFiles = null, IReadOnlyList<string>? Held = null);
 
     // Everything slow about a write - saving a received picture, copying a
     // received file into place - before the clipboard is touched. Null:
     // nothing to write. On the prepare worker.
     private Write? Prepare(PendingSet pending)
     {
+        if (pending.Group != null) return PrepareGroup(pending.Group, pending.FromElsewhere);
         string content = pending.Content;
         if (pending.Type == "text")
         {
@@ -564,7 +622,7 @@ public class ClipboardSync
                 Console.WriteLine("image format not decodable here, and it couldn't be saved as a file - nothing to put on the clipboard");
                 return null;
             }
-            return new Write(() => SetImageAndFile(picture, imageFile), prints, imageFile);
+            return new Write(() => SetImageAndFile(picture, imageFile), prints, imageFile != null ? new[] { imageFile } : null);
         }
         if (pending.Type == "file")
         {
@@ -601,6 +659,28 @@ public class ClipboardSync
             }, filePrints);
         }
         throw new NotImplementedException($"Clipboard type '{pending.Type}' is not supported yet.");
+    }
+
+    // A batch: one opening of the clipboard - its files and pictures as one
+    // file list, marked as a copy, and its texts as one text.
+    private Write? PrepareGroup(IReadOnlyList<ClipboardEntry> members, bool fromElsewhere)
+    {
+        var group = GroupWrite.Prepare(members, fileStore, label, fromElsewhere);
+        if (group == null) return null;
+        return new Write(() =>
+        {
+            using (Win32Clipboard.Open(_window!.Handle))
+            {
+                Win32Clipboard.Empty();
+                if (group.Paths.Count > 0)
+                {
+                    Win32Clipboard.SetFiles(group.Paths);
+                    Win32Clipboard.SetDropEffectCopy();
+                }
+                if (group.Text != null) Win32Clipboard.SetText(group.Text);
+            }
+            return false;
+        }, group.Prints, group.ImageFiles, group.Held);
     }
 
     // The print of the clipboard's bitmap read back the way a copy here is

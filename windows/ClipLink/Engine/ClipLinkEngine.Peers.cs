@@ -81,7 +81,7 @@ public sealed partial class ClipLinkEngine
             }
             Console.WriteLine($"[clip] received {entry.Type} entry from {DeviceLabel.ShortId(entry.DeviceId)} - applying");
             NotifyHistoryChanged();
-            ApplyReceivedEntry(entry);
+            ApplyReceivedEntry(entry, live: true);
         }
         else if (envelope.Type == "history_head")
         {
@@ -234,10 +234,16 @@ public sealed partial class ClipLinkEngine
     }
 
     // Puts a received entry on this PC's clipboard (a file's once its bytes
-    // are here, asking for them if they aren't).
-    private void ApplyReceivedEntry(ClipboardEntry entry)
+    // are here, asking for them if they aren't). live: it came as an "entry"
+    // message; one of a batch then waits for the rest (see CollectBatchMember).
+    // Synced entries keep applying only the newest, batch or not.
+    private void ApplyReceivedEntry(ClipboardEntry entry, bool live = false)
     {
-        if (entry.Type == "file")
+        if (live && entry.Batch != null)
+        {
+            CollectBatchMember(entry);
+        }
+        else if (entry.Type == "file")
         {
             // Same handling as a live entry: if we don't have the bytes, ask
             // the whole network for them, not just whoever we're reconciling
@@ -255,16 +261,18 @@ public sealed partial class ClipLinkEngine
     // content (LastWrite): this PC's own copy echoed back by another device
     // (an older build re-sends what it was given), say. Then it's only
     // listed - as one card with its twin - and not announced either.
-    private void QueueReceived(ClipboardEntry entry)
+    // unlessChangedSince: only if nothing newer went on the clipboard since
+    // (see ClipboardSync.ChangedSince). Returns whether it was queued.
+    private bool QueueReceived(ClipboardEntry entry, ClipboardMark? unlessChangedSince = null)
     {
         if (clipboardSync.Holds(ContentPrint.Key(entry)))
         {
             Console.WriteLine($"[clip] {entry.Type} entry from {DeviceLabel.ShortId(entry.DeviceId)} is what the clipboard already holds - not applied again");
             historyAccess.MarkQuiet(entry.Key());
             NotifyHistoryChanged();
-            return;
+            return true;
         }
-        clipboardSync.addToQueue(entry.Content, entry.Type, fromElsewhere: entry.DeviceId != ownId);
+        return clipboardSync.addToQueue(entry.Content, entry.Type, fromElsewhere: entry.DeviceId != ownId, unlessChangedSince);
     }
 
     // ---- version 2 sync -------------------------------------------------------
@@ -535,25 +543,7 @@ public sealed partial class ClipLinkEngine
     // when they arrive.
     private void HandleIncomingFileEntry(ClipboardEntry entry, bool applyToClipboard = true)
     {
-        FilePayload? payload;
-        try
-        {
-            payload = JsonSerializer.Deserialize<FilePayload>(entry.Content);
-        }
-        catch (JsonException) { payload = null; }
-
-        if (payload == null || !FileStore.IsValidHash(payload.FileHash))
-        {
-            Console.WriteLine("Received malformed file entry from peer.");
-            return;
-        }
-
-        if (FileStore.IsEmptyFile(payload) && !fileStore.Exists(payload.FileHash))
-        {
-            // Nothing to receive: made here, not asked for (see
-            // FileStore.CreateEmpty).
-            CreateEmptyFile(payload);
-        }
+        if (ParseFileEntry(entry) is not { } payload) return;
 
         if (fileStore.Exists(payload.FileHash))
         {
@@ -578,6 +568,32 @@ public sealed partial class ClipLinkEngine
             }
         }
         SendFileRequest(payload.FileHash, connectionsByDeviceId.Values);
+    }
+
+    // A received file entry's payload, or null (logged) when it is
+    // malformed. A 0-byte file is made here on the way (nothing to receive).
+    private FilePayload? ParseFileEntry(ClipboardEntry entry)
+    {
+        FilePayload? payload;
+        try
+        {
+            payload = JsonSerializer.Deserialize<FilePayload>(entry.Content);
+        }
+        catch (JsonException) { payload = null; }
+
+        if (payload == null || !FileStore.IsValidHash(payload.FileHash))
+        {
+            Console.WriteLine("Received malformed file entry from peer.");
+            return null;
+        }
+
+        if (FileStore.IsEmptyFile(payload) && !fileStore.Exists(payload.FileHash))
+        {
+            // Nothing to receive: made here, not asked for (see
+            // FileStore.CreateEmpty).
+            CreateEmptyFile(payload);
+        }
+        return payload;
     }
 
     // A 0-byte file's blob, made here - best effort: if it can't be, the
@@ -997,6 +1013,8 @@ public sealed partial class ClipLinkEngine
     // Returns whether an entry was waiting for them.
     private bool TryFulfillPendingEntry(string fileHash)
     {
+        // A batch waiting on these bytes may be complete now.
+        CheckBatches();
         if (!fileTransferState.PendingEntries.TryRemove(fileHash, out var pending)) return false;
         var entry = pending.Entry;
         if (historyAccess.isEntryDeleted(entry) || !historyAccess.isEntryInHistory(entry)) return false;
@@ -1014,6 +1032,8 @@ public sealed partial class ClipLinkEngine
     // drops a pending apply for that exact entry.
     private void ForgetPendingApplies(List<ClipboardEntry> removed)
     {
+        // (A batch whose members were all deleted is only kept - none are now.)
+        CheckBatches();
         foreach (var entry in removed)
         {
             string? fileHash = HistoryAccess.FileHashOf(entry);

@@ -34,12 +34,19 @@ export function validEntryBatch(raw: Object | undefined | null): EntryBatch | nu
   return { Id: id, Index: index, Count: count };
 }
 
-// One tag per item sent together, or none at all for a single item (or more
-// than a batch may hold, which then goes out as separate items, as before).
-export function batchTags(count: number, id: string): (EntryBatch | null)[] {
+// One tag per item of an action that sends count entries, in the order they
+// go out. Only the last `kept` are tagged, all with the same Id: a receiver
+// keeps only its newest history items (MAX_HISTORY_ITEMS), and a member it has
+// trimmed can't go on its clipboard, so a Count above that could never be met.
+// Nulls for the rest, and for all of them when count is above MAX_BATCH_COUNT
+// or fewer than MIN_BATCH_COUNT would be tagged. Same rule as Windows'
+// BatchTag.For.
+export function batchTags(count: number, id: string, kept: number = MAX_BATCH_COUNT): (EntryBatch | null)[] {
   const tags: (EntryBatch | null)[] = [];
-  const tagged: boolean = count >= MIN_BATCH_COUNT && count <= MAX_BATCH_COUNT;
-  for (let i = 0; i < count; i++) tags.push(tagged ? { Id: id, Index: i, Count: count } : null);
+  for (let i = 0; i < count; i++) tags.push(null);
+  const tagged: number = Math.min(count, kept);
+  if (count > MAX_BATCH_COUNT || tagged < MIN_BATCH_COUNT) return tags;
+  for (let index = 0; index < tagged; index++) tags[count - tagged + index] = { Id: id, Index: index, Count: tagged };
   return tags;
 }
 

@@ -25,6 +25,15 @@ export default function entryBatchTest() {
       expect((two[1] as EntryBatch).Id).assertEqual('id');
       expect(batchTags(51, 'id')[0]).assertNull();
     });
+    it('tagsOnlyTheLastKept', 0, () => {
+      const tags = batchTags(30, 'id', 25);
+      expect(tags.length).assertEqual(30);
+      expect(tags[4]).assertNull();
+      expect((tags[5] as EntryBatch).Index).assertEqual(0);
+      expect((tags[29] as EntryBatch).Index).assertEqual(24);
+      expect((tags[29] as EntryBatch).Count).assertEqual(25);
+      expect(batchTags(3, 'id', 1)[2]).assertNull();
+    });
     it('acceptsWellFormed', 0, () => {
       const b = validEntryBatch(parsed('{"Id":"abc","Index":1,"Count":3}')) as EntryBatch;
       expect(b.Id).assertEqual('abc');

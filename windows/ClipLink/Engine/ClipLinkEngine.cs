@@ -233,6 +233,7 @@ public sealed partial class ClipLinkEngine : IDisposable
             passphraseKeyStore = new PassphraseKeyStore(label);
             deviceName = new DeviceNameStore(label);
             clipboardSync = new ClipboardSync(fileStore, label);
+            receivedBatches = new ReceivedBatches((long)this.options.BatchQuiet.TotalMilliseconds);
             clipboardSync.ClipboardChanged += content => localCopies.Writer.TryWrite(() => OnLocalClipboardChanged(content));
             clipboardSync.FilesCopied += files => localCopies.Writer.TryWrite(() => OnLocalFilesCopied(files));
             ownId = identity.GetPublicKey();
@@ -288,6 +289,7 @@ public sealed partial class ClipLinkEngine : IDisposable
             if (status.State == EngineState.Stopped) return;
             bool wasStarted = status.State != EngineState.NotStarted;
             stopping.Cancel();
+            StopBatchChecks();
             try { tcpListener?.Stop(); } catch (Exception) { }
             if (wasStarted)
             {
@@ -629,14 +631,22 @@ public sealed partial class ClipLinkEngine : IDisposable
     }
 
     // Files copied in Explorer (see ClipboardSync.FilesCopied): each goes out
-    // as if copied alone, except those the newest items already have - as
+    // as its own entry, except those the newest items already have - as
     // many newest as files were copied, from before any of them went out.
+    // Two or more go out as one batch (see BatchTag), so a receiver puts them
+    // on its clipboard together. Each is cached first, so the batch counts
+    // only the files that really go out.
     private void OnLocalFilesCopied(IReadOnlyList<(string content, string path)> files)
     {
         Console.WriteLine($"[clip] detected {files.Count} local file(s) copied - {connectionsByDeviceId.Count} peer(s) connected");
-        foreach (var file in SkipNewest(files, file => ContentPrint.Of(file.content, "file")))
+        var sending = SkipNewest(files, file => ContentPrint.Of(file.content, "file"))
+            .Select(file => (file.content, payload: StoreForSending(file.content, file.path, "copied")))
+            .Where(file => file.payload != null)
+            .ToList();
+        var tags = BatchTag.For(sending.Count, HistoryAccess.MaxHistoryItems);
+        for (int i = 0; i < sending.Count; i++)
         {
-            PublishLocal(file.content, "file", file.path, "copied");
+            SignAndSend(sending[i].content, "file", sending[i].payload, batch: tags[i]);
         }
     }
 
@@ -670,27 +680,41 @@ public sealed partial class ClipLinkEngine : IDisposable
     // or can't be stored - isn't sent at all: its entry would have nothing
     // behind it, on every device, for good. name: a picture's original name
     // (see ImageName), carried as the entry's unsigned Name; only for an
-    // image.
-    private void PublishLocal(string content, string type, string? sourceFilePath, string how, string? name = null)
+    // image. batch: its place in a batch (see BatchTag), if any.
+    private void PublishLocal(string content, string type, string? sourceFilePath, string how, string? name = null, BatchTag? batch = null)
     {
         FilePayload? payload = null;
         if (type == "file" && sourceFilePath != null)
         {
-            try { payload = JsonSerializer.Deserialize<FilePayload>(content); }
-            catch (JsonException) { }
+            payload = StoreForSending(content, sourceFilePath, how);
+            if (payload == null) return;
         }
-        if (payload != null)
-        {
-            Console.WriteLine($"[file] {how}: {payload.FileName} ({payload.FileSize} bytes, {payload.FileHash[..12]}...) - {connectionsByDeviceId.Count} peer(s) connected");
-            if (!fileStore.Exists(payload.FileHash)
-                && !LocalFiles.CopyInto(fileStore, sourceFilePath!, payload.FileHash, out var skip, out string? error))
-            {
-                Console.WriteLine($"[file] couldn't store {payload.FileName} to send it ({skip}{(error != null ? ": " + error : "")}) - not sent");
-                return;
-            }
-        }
+        SignAndSend(content, type, payload, name, batch);
+    }
 
-        var entry = new ClipboardEntry(content, type, ownId, DateTime.UtcNow, Name: type == "image" ? ImageName.Clean(name) : null);
+    // A local file's payload, its bytes cached in the FileStore to stream;
+    // null (logged) if it can't be - then it isn't sent at all.
+    private FilePayload? StoreForSending(string content, string sourceFilePath, string how)
+    {
+        FilePayload? payload = null;
+        try { payload = JsonSerializer.Deserialize<FilePayload>(content); }
+        catch (JsonException) { }
+        if (payload == null) return null;
+        Console.WriteLine($"[file] {how}: {payload.FileName} ({payload.FileSize} bytes, {payload.FileHash[..12]}...) - {connectionsByDeviceId.Count} peer(s) connected");
+        if (!fileStore.Exists(payload.FileHash)
+            && !LocalFiles.CopyInto(fileStore, sourceFilePath, payload.FileHash, out var skip, out string? error))
+        {
+            Console.WriteLine($"[file] couldn't store {payload.FileName} to send it ({skip}{(error != null ? ": " + error : "")}) - not sent");
+            return null;
+        }
+        return payload;
+    }
+
+    // Signs this PC's new entry, sends it to every connected device, adds it
+    // to history, and streams a file's cached bytes (payload) after it.
+    private void SignAndSend(string content, string type, FilePayload? payload, string? name = null, BatchTag? batch = null)
+    {
+        var entry = new ClipboardEntry(content, type, ownId, DateTime.UtcNow, Name: type == "image" ? ImageName.Clean(name) : null, Batch: batch);
         var signedEntry = SigningService.Sign(entry, identity);
         // Made once, as UTF-8, for every peer (see Wire.Envelope).
         var envelope = Wire.Envelope("entry", signedEntry);

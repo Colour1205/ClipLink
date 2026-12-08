@@ -14,13 +14,20 @@ namespace ClipboardDaemon.Storage;
 // SigningService), and it is not part of Key(): it is only a suggested file
 // name, from a trusted device over the encrypted link, and every incoming one
 // is cleaned (ImageNameJsonConverter). Older builds ignore the field.
+//
+// Batch is optional too, on any type: the entry is one of several sent by one
+// user action (see BatchTag). Unsigned and outside Key() and Equals in the
+// same way, left out of the JSON when null, kept in history and passed on.
 public record ClipboardEntry(
     string Content,
     string Type,
     string DeviceId,
     DateTime Timestamp,
     string? Signature = null,
-    string? Name = null)
+    string? Name = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [property: JsonConverter(typeof(BatchTagJsonConverter))]
+    BatchTag? Batch = null)
 {
     // The name reads as null on any entry that is not a picture, whatever a
     // peer sent, the history file held or a "with" set, so a text or file

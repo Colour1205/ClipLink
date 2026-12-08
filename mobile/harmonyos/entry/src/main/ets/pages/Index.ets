@@ -3410,7 +3410,7 @@ struct Index {
         }
       }
     }
-    const tags: (EntryBatch | null)[] = batchTags(outgoing.length, newBatchId());
+    const tags: (EntryBatch | null)[] = batchTags(outgoing.length, newBatchId(), MAX_HISTORY_ITEMS);
     for (let i = 0; i < outgoing.length; i++) {
       try {
         await this.recordLocalEntry(outgoing[i].type, outgoing[i].content, tags[i]);

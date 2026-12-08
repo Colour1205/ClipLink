@@ -13,16 +13,22 @@ public sealed class LastWrite
 {
     private readonly object gate = new();
     private HashSet<string> prints = new();
+    // The prints of single items the clipboard holds as they are (see Holds):
+    // the same as prints, but for a received batch written as one.
+    private HashSet<string> held = new();
     private uint? count;
     private long generation;
 
     // ClipLink wrote the clipboard - only once the write succeeded (on a
     // failure the record stays as it was). count: the sequence number after it.
-    public void Wrote(IEnumerable<string?> written, uint sequence)
+    // whole: the prints of the items the write is, each on its own (see
+    // Holds); all of written when left out.
+    public void Wrote(IEnumerable<string?> written, uint sequence, IEnumerable<string>? whole = null)
     {
         lock (gate)
         {
             prints = written.OfType<string>().ToHashSet();
+            held = whole?.ToHashSet() ?? prints;
             count = sequence;
             generation++;
         }
@@ -35,6 +41,7 @@ public sealed class LastWrite
         lock (gate)
         {
             prints = captured.ToHashSet();
+            held = prints;
             generation++;
         }
     }
@@ -48,15 +55,19 @@ public sealed class LastWrite
         {
             if (generation != since) return false;
             prints = captured.ToHashSet();
+            held = prints;
             generation++;
             return true;
         }
     }
 
+    // Whether the clipboard holds this one item, as far as ClipLink knows -
+    // received again, it needn't be written again. Not a member of a batch
+    // written as one: the clipboard holds the whole batch, not that item.
     public bool Holds(string? print)
     {
         if (print == null) return false;
-        lock (gate) { return prints.Contains(print); }
+        lock (gate) { return held.Contains(print); }
     }
 
     // Whether the clipboard still holds ClipLink's own last write, without

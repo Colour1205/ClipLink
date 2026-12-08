@@ -54,6 +54,14 @@ daemon process, so the iOS interop harness and old notes still line up.
   streamed SHA-256, 1 GB cap) shared by copied files and shared ones, and
   their copy into the FileStore, which refuses a file changed since it was
   hashed.
+  Several items sent by one action carry an optional, unsigned `Batch` tag
+  (`Storage/BatchTag.cs`; a multi-file copy here tags its entries too). Live
+  members are gathered (`Storage/ReceivedBatches.cs`,
+  `ClipLinkEngine.Batches.cs`) and put on the clipboard in one write once all
+  of them and their bytes are here (`Clipboard/GroupWrite.cs`: one file list,
+  texts joined); anything newer on the clipboard meanwhile - a copy made
+  here, or another item ClipLink applied (`Storage/ClipboardMark.cs`) -
+  keeps them in history only.
   `Clipboard/ClipboardSync.cs` watches the clipboard through Win32 directly
   (`Clipboard/Win32Clipboard.cs`: a message-only window told of every change,
   no timer, no WinForms); anything slow - hashing copied files, preparing a

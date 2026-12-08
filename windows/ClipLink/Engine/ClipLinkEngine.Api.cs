@@ -588,7 +588,7 @@ public sealed partial class ClipLinkEngine
     // devices that speak protocol 2 (see DeleteHistoryEntry). Every copy opened
     // from here (GetFileToOpen) but the ones the user has edited, and every image
     // this label received and saved for the clipboard (see ReceivedFiles) but the
-    // one on the clipboard now, goes too - best effort: one an app still has
+    // ones on the clipboard now, goes too - best effort: one an app still has
     // open stays. The clipboard is left alone. ("clear_history")
     public void ClearHistory()
     {
@@ -596,7 +596,7 @@ public sealed partial class ClipLinkEngine
         var removed = historyAccess.clearHistory();
         ForgetPendingApplies(removed);
         DeleteOpenCopies(OpenCopiesRoot());
-        ReceivedFiles.DeleteImages(label, keep: clipboardSync.ImageFileOnClipboard());
+        ReceivedFiles.DeleteImages(label, keep: clipboardSync.ImageFilesOnClipboard());
         BroadcastDelete(removed.Select(entry => entry.Key()).ToList());
         NotifyHistoryChanged();
     }
@@ -633,6 +633,7 @@ public sealed partial class ClipLinkEngine
             {
                 var shared = new List<string>();
                 var skipped = new List<SkippedShare>();
+                var sending = new List<(string path, FilePayload payload)>();
                 var known = historyAccess.NewestPrints(unique.Count);
                 foreach (string path in unique)
                 {
@@ -654,9 +655,18 @@ public sealed partial class ClipLinkEngine
                         shared.Add(path);
                         continue;
                     }
+                    sending.Add((path, payload));
+                }
+                // The files that go out are one batch (see BatchTag), so a
+                // receiver puts them all on its clipboard together - the
+                // newest as many as its history keeps.
+                var tags = BatchTag.For(sending.Count, HistoryAccess.MaxHistoryItems);
+                for (int i = 0; i < sending.Count; i++)
+                {
+                    var (path, payload) = sending[i];
                     try
                     {
-                        PublishLocal(JsonSerializer.Serialize(payload), "file", path, "shared");
+                        PublishLocal(JsonSerializer.Serialize(payload), "file", path, "shared", batch: tags[i]);
                         shared.Add(path);
                     }
                     catch (Exception ex)
