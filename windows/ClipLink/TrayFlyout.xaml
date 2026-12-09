@@ -76,7 +76,8 @@
                                   AutomationProperties.Name="{x:Bind AutomationName, Mode=OneWay}"
                                   Invoked="Item_Invoked" Tapped="Item_Tapped" DoubleTapped="Item_DoubleTapped" KeyDown="Item_KeyDown"
                                   CanDrag="True" DragStarting="Item_DragStarting" DropCompleted="Item_DropCompleted">
-                    <Grid>
+                    <!-- (A background: the whole row is the item, between its lines too.) -->
+                    <Grid Background="Transparent">
                         <Border x:Name="HoverFill" Style="{StaticResource HoverMark}" />
                         <Border Style="{StaticResource CurrentMark}" Visibility="{x:Bind IsCurrent, Mode=OneWay}">
                             <Border.Background>

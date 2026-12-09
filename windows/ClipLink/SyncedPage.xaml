@@ -255,7 +255,7 @@
                          see SyncedPage.DragOut.cs). -->
                     <!-- CardFace: the card itself, which zooms into the full view. -->
                     <Border x:Name="CardFace" Style="{StaticResource CardBorder}" Padding="16,10,8,14"
-                            Margin="{x:Bind StackCardMargin, Mode=OneWay}"
+                            Margin="{x:Bind StackCardMargin, Mode=OneWay}" Tag="{x:Bind}"
                             DragStarting="Card_DragStarting" DropCompleted="Item_DropCompleted"
                             AutomationProperties.Name="{x:Bind AutomationName, Mode=OneWay}">
                         <Grid>
@@ -302,7 +302,7 @@
             <ItemContainer CornerRadius="4" AutomationProperties.Name="{x:Bind AutomationName, Mode=OneWay}">
                 <Grid>
                     <Border x:Name="CardFace" Style="{StaticResource CardBorder}" Padding="12,12,6,6"
-                            Margin="{x:Bind StackCardMargin, Mode=OneWay}"
+                            Margin="{x:Bind StackCardMargin, Mode=OneWay}" Tag="{x:Bind}"
                             DragStarting="Card_DragStarting" DropCompleted="Item_DropCompleted"
                             AutomationProperties.Name="{x:Bind AutomationName, Mode=OneWay}">
                         <Grid>
@@ -329,8 +329,9 @@
                             <!-- When over where from: a narrow card has no room for both on one line. -->
                             <StackPanel Grid.Row="1" Grid.Column="1" VerticalAlignment="Center"
                                         ToolTipService.ToolTip="{x:Bind Origin, Mode=OneWay}">
-                                <TextBlock Text="{x:Bind When, Mode=OneWay}" Style="{StaticResource CaptionSecondary}" TextTrimming="CharacterEllipsis" />
-                                <TextBlock Text="{x:Bind Source, Mode=OneWay}" Style="{StaticResource CaptionSecondary}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="{x:Bind WhenBrief, Mode=OneWay}" Style="{StaticResource CaptionSecondary}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                                           ToolTipService.ToolTip="{x:Bind WhenExactly, Mode=OneWay}" />
+                                <TextBlock Text="{x:Bind Source, Mode=OneWay}" Style="{StaticResource CaptionSecondary}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
                             </StackPanel>
                             <ContentControl Grid.Row="1" Grid.Column="2" Margin="4,0,0,0" Content="{x:Bind}"
                                             ContentTemplate="{StaticResource CardActions}"
@@ -357,7 +358,7 @@
                     AutomationProperties.Name="{x:Bind AutomationName, Mode=OneWay}"
                     ToolTipService.ToolTip="{x:Bind Origin, Mode=OneWay}"
                     Tag="{x:Bind}" Click="Tile_Click" ContextRequested="Cards_ContextRequested">
-                <Grid x:Name="TileFace" DragStarting="Card_DragStarting" DropCompleted="Item_DropCompleted">
+                <Grid x:Name="TileFace" Tag="{x:Bind}" Background="Transparent" DragStarting="Card_DragStarting" DropCompleted="Item_DropCompleted">
                     <Border CornerRadius="{StaticResource ControlCornerRadius}" Visibility="{x:Bind HasThumbnail, Mode=OneWay}">
                         <Border.Background>
                             <ImageBrush ImageSource="{x:Bind Thumbnail, Mode=OneWay}" Stretch="UniformToFill" />

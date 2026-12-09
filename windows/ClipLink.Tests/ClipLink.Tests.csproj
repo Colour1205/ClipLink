@@ -71,10 +71,12 @@
     <Compile Include="..\ClipLink\WideLayout.cs" Link="WideLayout.cs" />
     <Compile Include="..\ClipLink\ColumnFit.cs" Link="ColumnFit.cs" />
     <Compile Include="..\ClipLink\DragContent.cs" Link="DragContent.cs" />
+    <Compile Include="..\ClipLink\DragStart.cs" Link="DragStart.cs" />
     <Compile Include="..\ClipLink\TrayClickGate.cs" Link="TrayClickGate.cs" />
     <Compile Include="..\ClipLink\FlyoutPlacement.cs" Link="FlyoutPlacement.cs" />
     <Compile Include="..\ClipLink\FlyoutDismiss.cs" Link="FlyoutDismiss.cs" />
     <Compile Include="..\ClipLink\FlyoutNavigation.cs" Link="FlyoutNavigation.cs" />
+    <Compile Include="..\ClipLink\Format.cs" Link="Format.cs" />
     <Compile Include="..\ClipLink\DropPayload.cs" Link="DropPayload.cs" />
     <Compile Include="..\ClipLink\CurrentClip.cs" Link="CurrentClip.cs" />
   </ItemGroup>

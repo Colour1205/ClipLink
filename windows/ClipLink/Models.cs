@@ -58,6 +58,7 @@ public sealed class HistoryCard : Observable
     public string Source => Item.FromThisDevice ? "This PC" : DeviceLabel.Of(Item.DeviceId, Item.DeviceName);
 
     public string When => Format.When(Item.TimestampUtc, DateTime.UtcNow);
+    public string WhenBrief => Format.Brief(Item.TimestampUtc, DateTime.UtcNow);
     public string WhenExactly => Format.Exactly(Item.TimestampUtc);
 
     // "Text  ·  5 min ago  ·  Pixel 8": what the list card's top line says.
@@ -460,7 +461,7 @@ public sealed class HistoryCard : Observable
     }
 
     // The relative time moved on.
-    public void Tick() => Raise(nameof(When), nameof(Summary), nameof(AutomationName));
+    public void Tick() => Raise(nameof(When), nameof(WhenBrief), nameof(Summary), nameof(AutomationName));
 
     // What UI Automation calls the list item.
     public override string ToString() => AutomationName;

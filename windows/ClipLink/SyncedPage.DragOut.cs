@@ -1,3 +1,4 @@
+using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
@@ -15,21 +16,33 @@ public sealed partial class SyncedPage
     // with the button still down, it is dragged. Started here, by
     // StartDragAsync, rather than by the face's own CanDrag, which never sees
     // the move: the list's container (a tile's button) takes the pointer when
-    // it is pressed. Heard on the content of the scroller, for both.
-    private (FrameworkElement Face, Windows.Foundation.Point At)? pressedCard;
-    private const double DragDistance = 6;
+    // it is pressed. The press is heard on the content of the scroller, the
+    // moves on the whole page (a pen's, see below, aren't the container's).
+    private (FrameworkElement Face, Windows.Foundation.Point At, bool Pen)? pressedCard;
 
     // What a drag starts from: a card's face (CardFace in the card templates)
-    // or a tile's (TileFace in MediaTile).
+    // or a tile's (TileFace in MediaTile), which carries its card in Tag (the
+    // list's containers have no DataContext).
     private static bool IsDragFace(DependencyObject at) =>
-        at is FrameworkElement { Name: "CardFace" or "TileFace", DataContext: HistoryCard };
+        at is FrameworkElement { Name: "CardFace" or "TileFace" } face && CardOf(face) != null;
 
     private void AttachDragOut()
     {
         // (Handled ones too: the card's container and a tile's button handle the press.)
         ListContent.AddHandler(PointerPressedEvent, new PointerEventHandler(Face_PointerPressed), true);
-        ListContent.AddHandler(PointerMovedEvent, new PointerEventHandler(Face_PointerMoved), true);
-        ListContent.AddHandler(PointerReleasedEvent, new PointerEventHandler((_, _) => pressedCard = null), true);
+        AddHandler(PointerMovedEvent, new PointerEventHandler(Face_PointerMoved), true);
+        AddHandler(PointerReleasedEvent, new PointerEventHandler((_, _) => pressedCard = null), true);
+        ListScroller.DirectManipulationStarted += Scroller_DirectManipulationStarted;
+        MediaScroller.DirectManipulationStarted += Scroller_DirectManipulationStarted;
+    }
+
+    // A pen on a card or a tile drags it, as the mouse does. The page's
+    // scroller (the strip's, for a tile) starts panning with it instead, and
+    // takes the pointer from the container: its moves go on to wherever it
+    // is. A finger still scrolls: that is what it is for.
+    private void Scroller_DirectManipulationStarted(object? sender, object e)
+    {
+        if (pressedCard is (var face, _, true)) face.CancelDirectManipulations();
     }
 
     private void Face_PointerPressed(object sender, PointerRoutedEventArgs e)
@@ -43,7 +56,7 @@ public sealed partial class SyncedPage
             if (at is ButtonBase) return;
             if (IsDragFace(at))
             {
-                pressedCard = ((FrameworkElement)at, point.Position);
+                pressedCard = ((FrameworkElement)at, point.Position, e.Pointer.PointerDeviceType == PointerDeviceType.Pen);
                 return;
             }
         }
@@ -51,7 +64,7 @@ public sealed partial class SyncedPage
 
     private async void Face_PointerMoved(object sender, PointerRoutedEventArgs e)
     {
-        if (pressedCard is not var (card, from)) return;
+        if (pressedCard is not var (card, from, _)) return;
         // One at a time: an earlier one may still be waiting for its file.
         if (dragging)
         {
@@ -64,7 +77,7 @@ public sealed partial class SyncedPage
             pressedCard = null;
             return;
         }
-        if (Math.Abs(point.Position.X - from.X) < DragDistance && Math.Abs(point.Position.Y - from.Y) < DragDistance) return;
+        if (!DragStart.HasMoved(from.X, from.Y, point.Position.X, point.Position.Y)) return;
         pressedCard = null;
         // Until the drag is over (dropped, or never started): letting go
         // meanwhile is not a click on the card.

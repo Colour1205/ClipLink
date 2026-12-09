@@ -25,6 +25,9 @@ public sealed partial class TrayFlyout : Window, IItemFeedback
         SetUpChrome();
         // Let go before a drag got going (see Item_DragStarting).
         Root.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, _) => releasedWhileStarting = true), true);
+        // A pen drags a tile or a clip out, as the mouse does, rather than
+        // panning the strip or the list.
+        _ = new PenDrag(Root, at => at as FlyoutItem, Body, TileScroller);
     }
 
     // ---- while it shows ------------------------------------------------------
@@ -86,7 +89,7 @@ public sealed partial class TrayFlyout : Window, IItemFeedback
         App.Instance.ShowMainWindow();
     }
 
-    private async void Clear_Click(object sender, RoutedEventArgs e) => await ItemActions.ClearAsync(host, this);
+    private void Clear_Click(object sender, RoutedEventArgs e) => ItemActions.Clear(host);
 
     private void Settings_Click(object sender, RoutedEventArgs e)
     {
