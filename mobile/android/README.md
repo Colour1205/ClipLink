@@ -10,6 +10,13 @@ same encrypted envelopes — so all three interoperate directly.
 ./gradlew :app:assembleDebug
 ```
 
+For a phone you use every day, or to judge how smooth the app is, build
+`./gradlew :app:assembleProfile` instead: release code (R8, not debuggable)
+signed with the debug key, so `adb install -r` puts it over a debug build and
+keeps the data. A debuggable build runs Compose several times slower. On a
+120 Hz phone the Synced grid dropped about a third of its frames in a debug
+build (90th percentile 30 ms) and none in the profile build (5 ms).
+
 Requires JDK 21 (Android Studio's bundled JBR works) and `ANDROID_HOME` set.
 Because this repo lives in a OneDrive-synced folder, the root build script
 redirects build output to `%TEMP%/cliplink-build`; OneDrive was otherwise
