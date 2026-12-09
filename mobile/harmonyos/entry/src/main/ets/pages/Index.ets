@@ -932,7 +932,7 @@ struct Index {
   // DeviceSettings.getNoticeNewCopies - see onPageShow.
   @State noticeOnOpen: boolean = true;
   // DeviceSettings.getAccentThemeSync - a key from THEMES, see accent().
-  @State accentTheme: string = '';
+  @State @Watch('onAccentThemeChanged') accentTheme: string = '';
   // Appearance: the bottom glow (see bottomGlow) and how see-through card
   // surfaces are, 0-100% (see cardFill).
   @State bottomGlowOn: boolean = true;
@@ -1141,6 +1141,7 @@ struct Index {
     AppStorage.setOrCreate<boolean>(MATERIAL_KEY, this.immersiveSupported);
     this.deviceFilter.attach(this.getUIContext(), (id: string) => { this.selectDeviceFilter(id); });
     this.pairingSwitch.onPick = (index: number) => { this.pickPairingView(index); };
+    this.pairingSwitch.accent = this.accent();
     this.pairingSlot = makePairingSwitchSlot(this.getUIContext(), this.pairingSwitch);
     try {
       const ctx = getContext(this) as common.UIAbilityContext;
@@ -1795,6 +1796,11 @@ struct Index {
     for (const name of names.slice(Math.max(at, 0))) {
       this.pairingStack().pushPath({ name: name }, false);
     }
+  }
+
+  // The pairing switch lives in a title-bar slot and cannot read accent().
+  onAccentThemeChanged(): void {
+    this.pairingSwitch.accent = this.accent();
   }
 
   private pickPairingView(index: number): void {

@@ -1,12 +1,12 @@
 import { iconLabel } from '../IconLabel';
-import { PingDot } from './PingDot';
+import { NearbyWave } from './NearbyWave';
 import { NearbyPeer, fingerprintSpaced } from '../../pairing/PairingModel';
 
 const LIST_GAP: number = 10;
 
 // The pairing page's Nearby view: the whole page is the list of devices on
-// the LAN that can be paired, one card each (glyph with the pinging dot,
-// name, fingerprint, Pair). With none, a quiet mark in the middle.
+// the LAN that can be paired, one card each (glyph, name, fingerprint,
+// Pair). With none, the searching wave in the middle.
 @Component
 export struct NearbyList {
   @Prop peers: NearbyPeer[] = [];
@@ -57,19 +57,15 @@ export struct NearbyList {
   @Builder
   peerCard(peer: NearbyPeer) {
     Row({ space: 14 }) {
-      Stack({ alignContent: Alignment.TopEnd }) {
-        Stack() {
-          Image($r('app.media.ic_device_desktop'))
-            .width(20)
-            .height(20)
-        }
-        .width(40)
-        .height(40)
-        .borderRadius(20)
-        .backgroundColor(this.tint)
-        PingDot()
-          .margin({ top: -2, right: -2 })
+      Stack() {
+        Image($r('app.media.ic_device_desktop'))
+          .width(20)
+          .height(20)
       }
+      .width(40)
+      .height(40)
+      .borderRadius(20)
+      .backgroundColor(this.tint)
       Column({ space: 2 }) {
         Text(peer.name ?? fingerprintSpaced(peer.fingerprint))
           .fontSize(16)
@@ -102,24 +98,12 @@ export struct NearbyList {
     .backgroundColor(this.surface)
   }
 
-  // No devices yet: the device glyph on a soft disc with the dot pinging
-  // beside it, centred in the room between the bars. No words.
+  // No devices yet: the device glyph on a soft disc with the wave radiating
+  // from it, centred in the room between the bars. No words.
   @Builder
   emptyMark() {
     Column() {
-      Stack({ alignContent: Alignment.TopEnd }) {
-        Stack() {
-          Image($r('app.media.ic_empty_devices'))
-            .width(34)
-            .height(34)
-        }
-        .width(72)
-        .height(72)
-        .borderRadius(36)
-        .backgroundColor(this.tint)
-        PingDot()
-          .margin({ top: 6, right: 6 })
-      }
+      NearbyWave({ accent: this.accent, tint: this.tint })
     }
     .width('100%')
     .height('100%')
