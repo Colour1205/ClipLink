@@ -87,7 +87,7 @@ public partial class App : Application
         }
 
         tray = new Tray(options.IsDefaultLabel ? "ClipLink" : $"ClipLink ({options.Label})",
-            new Tray.Actions(ShowMainWindow, Quit, () => flyout?.IsOpenOrJustClosed == true, ToggleFlyout));
+            new Tray.Actions(ShowMainWindow, Quit, () => flyout?.IsOpenOrJustClosed == true, ToggleFlyout, () => flyout?.Hide()));
         SetUpSignInStartup();
         SetUpShellIntegration();
         SystemEvents.SessionEnding += (_, e) => dispatcher.TryEnqueue(Quit); // signing out or shutting down

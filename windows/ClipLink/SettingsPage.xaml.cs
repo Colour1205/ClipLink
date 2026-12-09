@@ -209,7 +209,7 @@ public sealed partial class SettingsPage : Page
 
     // ---- synced history ----------------------------------------------------
 
-    private async void ClearHistory_Click(object sender, RoutedEventArgs e) => await ItemActions.ClearAsync(host, App.MainAppWindow);
+    private void ClearHistory_Click(object sender, RoutedEventArgs e) => ItemActions.Clear(host);
 
     // ---- updates -----------------------------------------------------------
 

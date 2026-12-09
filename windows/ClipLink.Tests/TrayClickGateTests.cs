@@ -9,25 +9,19 @@ public class TrayClickGateTests
     private const int DoubleClickMs = 500;
 
     [Fact]
-    public void A_single_click_counts_once_the_double_click_time_has_passed()
+    public void A_single_click_counts_at_once()
     {
         var gate = new TrayClickGate(DoubleClickMs);
-        Assert.Equal(1500, gate.Up(1000));
-        Assert.Equal(TrayClickGate.Click.None, gate.Due(1499));
-        Assert.Equal(TrayClickGate.Click.Single, gate.Due(1500));
-        // Once.
-        Assert.Equal(TrayClickGate.Click.None, gate.Due(1600));
+        Assert.Equal(TrayClickGate.Click.Single, gate.Up(1000));
     }
 
     [Fact]
-    public void A_double_click_drops_the_single_click_and_its_last_up_counts_for_nothing()
+    public void The_up_that_ends_a_double_click_counts_for_nothing()
     {
         var gate = new TrayClickGate(DoubleClickMs);
-        gate.Up(1000);
+        Assert.Equal(TrayClickGate.Click.Single, gate.Up(1000));
         Assert.Equal(TrayClickGate.Click.Double, gate.DoubleClick(1200));
-        Assert.Null(gate.Up(1260));
-        Assert.Equal(TrayClickGate.Click.None, gate.Due(1600));
-        Assert.Equal(TrayClickGate.Click.None, gate.Due(5000));
+        Assert.Equal(TrayClickGate.Click.None, gate.Up(1260));
     }
 
     [Fact]
@@ -45,17 +39,25 @@ public class TrayClickGateTests
         var gate = new TrayClickGate(DoubleClickMs);
         gate.Up(1000);
         gate.DoubleClick(1200);
-        Assert.Equal(4500, gate.Up(4000));
-        Assert.Equal(TrayClickGate.Click.Single, gate.Due(4500));
+        Assert.Equal(TrayClickGate.Click.Single, gate.Up(4000));
     }
 
     [Fact]
     public void Two_slow_clicks_are_two_single_clicks()
     {
         var gate = new TrayClickGate(DoubleClickMs);
+        Assert.Equal(TrayClickGate.Click.Single, gate.Up(1000));
+        Assert.Equal(TrayClickGate.Click.Single, gate.Up(2000));
+    }
+
+    [Fact]
+    public void A_later_double_click_counts_again()
+    {
+        var gate = new TrayClickGate(DoubleClickMs);
         gate.Up(1000);
-        Assert.Equal(TrayClickGate.Click.Single, gate.Due(1500));
-        gate.Up(2000);
-        Assert.Equal(TrayClickGate.Click.Single, gate.Due(2500));
+        gate.DoubleClick(1200);
+        gate.Up(1260);
+        gate.Up(3000);
+        Assert.Equal(TrayClickGate.Click.Double, gate.DoubleClick(3200));
     }
 }

@@ -39,11 +39,6 @@ internal static class ItemActions
         return false;
     }
 
-    public static async Task ClearAsync(EngineHost host, IItemFeedback feedback)
-    {
-        bool confirmed = await feedback.ConfirmAsync("Clear synced history?",
-            "Removes it here and on your paired devices. This can't be undone.",
-            "Clear all");
-        if (confirmed) host.Engine.ClearHistory();
-    }
+    // Here and on the paired devices, straight away: no asking first.
+    public static void Clear(EngineHost host) => host.Engine.ClearHistory();
 }
