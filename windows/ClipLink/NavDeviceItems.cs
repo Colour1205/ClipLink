@@ -80,7 +80,7 @@ internal sealed class NavDeviceItems
         {
             Tag = TagPrefix + row.Id,
             // This PC: a monitor; another device: the Devices page's glyph.
-            Icon = new FontIcon { Glyph = row.IsThisPC ? "" : "" },
+            Icon = new FontIcon { Glyph = DeviceGlyphs.For(row.IsThisPC) },
         };
         if (!row.IsThisPC)
         {

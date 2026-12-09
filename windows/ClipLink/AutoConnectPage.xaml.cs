@@ -9,7 +9,7 @@ namespace ClipLink;
 // with a passcode: devices that have the same passcode pair by themselves.
 // Off: as if no passcode were set, but it stays stored for turning it back
 // on. Turning it on with no passcode asks for one (PasscodeDialog).
-public sealed partial class AutoConnectPage : Page
+public sealed partial class AutoConnectPage : Page, IGoesBack
 {
     private readonly EngineHost host = App.Host;
     private readonly DelayedIndicator passcodeBusy;
@@ -20,6 +20,7 @@ public sealed partial class AutoConnectPage : Page
         InitializeComponent();
         Title.ItemsSource = new[] { "Settings", "Auto connect" };
         WheelScroll.Attach(Scroller);
+        Header.Attach(Scroller);
         passcodeBusy = new DelayedIndicator(PasscodeBusy);
         Loaded += (_, _) => Refresh();
     }
@@ -36,17 +37,21 @@ public sealed partial class AutoConnectPage : Page
         ClearPasscodeButton.Visibility = set ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private static void BackToSettings() => App.MainAppWindow.Navigate(typeof(SettingsPage));
+    // The breadcrumb's "Settings", Escape, Alt+Left or the mouse's back button.
+    public bool GoBack()
+    {
+        App.MainAppWindow.Navigate(typeof(SettingsPage));
+        return true;
+    }
 
     private void Title_ItemClicked(BreadcrumbBar sender, BreadcrumbBarItemClickedEventArgs args)
     {
-        if (args.Index == 0) BackToSettings();
+        if (args.Index == 0) GoBack();
     }
 
     private void Back_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        BackToSettings();
-        args.Handled = true;
+        args.Handled = GoBack();
     }
 
     // ---- the switch ----------------------------------------------------------

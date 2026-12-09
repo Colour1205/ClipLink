@@ -1,0 +1,16 @@
+<UserControl x:Class="ClipLink.PageHeaderHost"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Canvas.ZIndex="1">
+    <!-- A page's header, with the page's list scrolling under it: clear over
+         the Mica while the list is at its top, in-app acrylic (the list
+         blurred through it) with a hairline under it once the list has
+         scrolled. See PageHeaderHost.xaml.cs. -->
+    <Grid>
+        <Border x:Name="Backdrop" Opacity="0"
+                Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                BorderThickness="0,0,0,1" />
+        <ContentPresenter x:Name="Presenter" Margin="{StaticResource PageMargin}" Padding="0,0,0,8" />
+    </Grid>
+</UserControl>

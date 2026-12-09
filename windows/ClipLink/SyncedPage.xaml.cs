@@ -4,7 +4,6 @@ using System.IO;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using ClipboardDaemon.Engine;
-using ClipboardDaemon.Storage;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -14,9 +13,6 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Windows.ApplicationModel.DataTransfer;
-using Windows.Graphics.Imaging;
-using Windows.Storage;
-using Windows.Storage.Streams;
 
 namespace ClipLink;
 
@@ -28,12 +24,12 @@ namespace ClipLink;
 // its text, the image as big as fits), as tapping one does on the phones: in
 // place on a narrow window, in the preview pane beside the cards on a wide
 // one (SyncedPage.Wide.cs).
-public sealed partial class SyncedPage : Page
+public sealed partial class SyncedPage : Page, IGoesBack
 {
     private readonly EngineHost host = App.Host;
     // The card shown in full, if any.
     private HistoryCard? detail;
-    private bool wheelAttached;
+    private bool cardsScrollingOff;
 
     // A text is shown in full up to this long (Copy copies all of it).
     private const int MaxDetailChars = 100_000;
@@ -41,7 +37,11 @@ public sealed partial class SyncedPage : Page
     public SyncedPage()
     {
         InitializeComponent();
-        zoom = new CardZoom(DetailZoom, DetailView, Cards, ListBackdrop, DetailCover, FlyingPicture);
+        // The strip and the cards zoom away and back as one: they scroll as one.
+        zoom = new CardZoom(DetailZoom, DetailView, ListScroller, ListBackdrop, DetailCover, FlyingPicture)
+        {
+            ListTop = () => ListContent.Padding.Top,
+        };
         Cards.ItemsSource = host.History;
         EngineBanner.Track(StatusBanner, host);
         WheelScroll.Attach(DetailView);
@@ -50,16 +50,19 @@ public sealed partial class SyncedPage : Page
         host.History.CollectionChanged += (_, _) =>
         {
             OnShownCardsChanged();
+            UpdateClipsHeading();
             motionPending = true;
         };
-        host.Media.CollectionChanged += (_, _) => OnShownCardsChanged();
+        host.Media.CollectionChanged += (_, _) =>
+        {
+            OnShownCardsChanged();
+            UpdateClipsHeading();
+        };
         SizeChanged += (_, _) => ApplyLayout();
-        WheelScroll.Attach(MediaScroller);
+        WheelScroll.Attach(ListScroller, MediaTiles);
+        FollowListForHeaderBackdrop();
         Cards.LayoutUpdated += PlayPlannedMotions;
-        // (Handled ones too: the card's container handles the press.)
-        Cards.AddHandler(PointerPressedEvent, new PointerEventHandler(Cards_PointerPressed), true);
-        Cards.AddHandler(PointerMovedEvent, new PointerEventHandler(Cards_PointerMoved), true);
-        Cards.AddHandler(PointerReleasedEvent, new PointerEventHandler((_, _) => pressedCard = null), true);
+        AttachDragOut();
         // A drag that ended without a drop or a leave (it happens): the hint
         // goes once the pointer moves over the page again.
         AddHandler(PointerMovedEvent, new PointerEventHandler((_, _) => ShowDropHint(false)), true);
@@ -76,43 +79,64 @@ public sealed partial class SyncedPage : Page
             zoom.Finish(); // one still closing
             ShowDropHint(false);
         };
-        // New items arrive at the top: the view must stay where it is, not
-        // follow the card that used to be first (the default anchoring).
         Loaded += (_, _) =>
         {
             ApplyLayout();
-            if (wheelAttached || Cards.ScrollView is not { } scroll) return;
-            scroll.VerticalAnchorRatio = double.NaN;
-            WheelScroll.Attach(scroll);
-            wheelAttached = true;
+            if (!cardsScrollingOff) cardsScrollingOff = TurnOffCardsScrolling();
+            FitToHeader();
         };
         ShowAsGrid(App.Settings.SyncedGridView);
+        UpdateClipsHeading();
     }
 
-    // Escape, Alt+Left or the mouse's back button: from one item back to
-    // the cards.
-    private void Back_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    // Escape, Alt+Left, a keyboard's Back key or the mouse's back button:
+    // from one item open in place back to the cards.
+    public bool GoBack()
     {
-        if (detail == null || wide) return;
+        if (detail == null || wide) return false;
         ShowList(animate: true);
-        args.Handled = true;
+        return true;
     }
+
+    // From the tray flyout: the item shown in full (wide: in the pane;
+    // narrow: zoomed open in place), once the page is laid out.
+    internal void Reveal(HistoryCard card)
+    {
+        if (!IsShown(card)) return;
+        if (IsLoaded && XamlRoot != null)
+        {
+            ApplyLayout();
+            ShowDetail(card);
+            return;
+        }
+        void OnLoaded(object sender, RoutedEventArgs e)
+        {
+            Loaded -= OnLoaded;
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => Reveal(card));
+        }
+        Loaded += OnLoaded;
+    }
+
+    private void Back_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) => args.Handled = GoBack();
 
     private void Page_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        if (detail == null || wide || !e.GetCurrentPoint(this).Properties.IsXButton1Pressed) return;
-        ShowList(animate: true);
-        e.Handled = true;
+        if (e.GetCurrentPoint(this).Properties.IsXButton1Pressed) e.Handled = GoBack();
     }
 
     // ---- list or grid ----------------------------------------------------------
+
+    // The narrowest a grid card gets: its content, and along its bottom the
+    // kind, when and from where (cut short if need be), and two buttons: two
+    // columns beside the preview pane in a 1100 epx window.
+    private const double GridCardMinWidth = 200;
 
     private void ShowAsGrid(bool grid)
     {
         // The list is at most as wide as the other pages' content; the grid
         // takes as many columns as fit.
         Cards.Layout = grid
-            ? new MasonryLayout { MinColumnWidth = 260, Spacing = 12 }
+            ? new MasonryLayout { MinColumnWidth = GridCardMinWidth, Spacing = 12 }
             : new MasonryLayout { MaxColumns = 1, Spacing = 8, MaxWidth = (double)Application.Current.Resources["PageMaxWidth"] };
         Cards.ItemTemplate = (DataTemplate)Resources[grid ? "GridCard" : "ListCard"];
         ViewSwitch.SelectedIndex = grid ? 1 : 0;
@@ -168,11 +192,21 @@ public sealed partial class SyncedPage : Page
                 dragReleaseUnseen = false;
                 return;
             }
-            if (actionTick is not long tick || Environment.TickCount64 - tick > 500) ShowDetail(card);
+            if (!ActionJustRan) ShowDetail(card);
         });
     }
 
     private void ActionClicked() => actionTick = Environment.TickCount64;
+
+    // A button, a drag or a stack's handle just had the click.
+    private bool ActionJustRan => actionTick is long tick && Environment.TickCount64 - tick <= 500;
+
+    // Wide, a click on a card picks it (the list selects): the pane shows it.
+    // (A click invokes an item only while the list doesn't select, narrow.)
+    private void Cards_SelectionChanged(ItemsView sender, ItemsViewSelectionChangedEventArgs args)
+    {
+        if (wide && Cards.SelectedItem is HistoryCard card && card != detail) ShowInPane(card, picked: true);
+    }
 
     // Right-click or Shift+F10 on a card - the mobile apps' long-press menu.
     private void Cards_ContextRequested(UIElement sender, ContextRequestedEventArgs args)
@@ -209,10 +243,11 @@ public sealed partial class SyncedPage : Page
         return item;
     }
 
-    // A tile in the Files & media strip: shown in full, as a card is.
+    // A tile in the Files & media strip: shown in full, as a card is (not
+    // when the press was the start of dragging it out).
     private void Tile_Click(object sender, RoutedEventArgs e)
     {
-        if (CardOf(sender) is { } card) ShowDetail(card);
+        if (!ActionJustRan && CardOf(sender) is { } card) ShowDetail(card);
     }
 
     private void Copy_Click(object sender, RoutedEventArgs e)
@@ -440,7 +475,7 @@ public sealed partial class SyncedPage : Page
         // The tapped card zooms into the full view (and back): where it is, is
         // taken now, while the list is still showing.
         var source = ZoomSourceOf(card);
-        var cardsWere = CardZoom.LayoutOrigin(Cards);
+        var cardsWere = CardZoom.LayoutOrigin(ListScroller);
         if (detail != null) detail.PropertyChanged -= Detail_PropertyChanged;
         detail = card;
         card.PropertyChanged += Detail_PropertyChanged;
@@ -451,11 +486,11 @@ public sealed partial class SyncedPage : Page
 
         // The header is the item's at once (nothing slides in). The cards stay
         // on screen behind the card that grows, until the full view covers them.
-        ListTitle.Visibility = ListSubtitle.Visibility = ViewSwitch.Visibility = MediaStrip.Visibility = Visibility.Collapsed;
+        ListTitle.Visibility = ListSubtitle.Visibility = ViewSwitch.Visibility = Visibility.Collapsed;
         EmptyState.Visibility = Visibility.Collapsed;
         DetailTitle.Visibility = DetailOrigin.Visibility = DetailZoom.Visibility = Visibility.Visible;
         DetailView.ChangeView(null, 0, null, disableAnimation: true);
-        if (source is not { } from || !ZoomIn(card, from, cardsWere)) Cards.Visibility = Visibility.Collapsed;
+        if (source is not { } from || !ZoomIn(card, from, cardsWere)) ListScroller.Visibility = Visibility.Collapsed;
         // Keyboard users land on the first action.
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
             () => (DetailCopy.Visibility == Visibility.Visible ? DetailCopy : DetailDelete).Focus(FocusState.Programmatic));
@@ -520,9 +555,8 @@ public sealed partial class SyncedPage : Page
     private void ShowListChrome()
     {
         DetailTitle.Visibility = DetailOrigin.Visibility = Visibility.Collapsed;
-        ListTitle.Visibility = ListSubtitle.Visibility = ViewSwitch.Visibility = Cards.Visibility = Visibility.Visible;
-        MediaStrip.Visibility = host.HasMedia ? Visibility.Visible : Visibility.Collapsed;
-        CardZoom.Nudge(Cards, Vector2.Zero);
+        ListTitle.Visibility = ListSubtitle.Visibility = ViewSwitch.Visibility = ListScroller.Visibility = Visibility.Visible;
+        CardZoom.Nudge(ListScroller, Vector2.Zero);
         EmptyState.Visibility = host.HistoryIsEmpty ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -560,7 +594,7 @@ public sealed partial class SyncedPage : Page
     {
         if (!MotionPreference.Enabled || ElementOf(card) is not { } element) return null;
         var face = CardZoom.FindNamed(element, "CardFace") ?? element;
-        if (CardZoom.WindowRect(face) is not { } at) return null;
+        if (CardZoom.WindowRect(face) is not { } at || !InView(at)) return null;
         var picture = card.ShowsPicture && card.HasThumbnail ? CardZoom.FindNamed(face, "CardPicture") : null;
         var pictureAt = CardZoom.WindowRect(picture);
         return (face, at, pictureAt != null ? picture : null, pictureAt);
@@ -579,14 +613,14 @@ public sealed partial class SyncedPage : Page
             var origin = CardZoom.LayoutOrigin(DetailZoom);
             // The cards stay where they were, though the header above them
             // may have changed height.
-            CardZoom.Nudge(Cards, cardsWere - CardZoom.LayoutOrigin(Cards));
+            CardZoom.Nudge(ListScroller, cardsWere - CardZoom.LayoutOrigin(ListScroller));
             var flight = FlightOf(card, from.Picture, from.PictureAt, origin, Vector2.Zero);
             var plan = new CardZoom.Plan(CardZoom.Relative(from.At, origin), from.Face, (from.Face as Border)?.Padding.Top ?? 0, Vector2.Zero, flight);
             bool zooming = zoom.Open(plan, () =>
             {
                 // Covered by the full view now.
-                Cards.Visibility = Visibility.Collapsed;
-                CardZoom.Nudge(Cards, Vector2.Zero);
+                ListScroller.Visibility = Visibility.Collapsed;
+                CardZoom.Nudge(ListScroller, Vector2.Zero);
             });
             if (zooming) return true;
         }
@@ -595,7 +629,7 @@ public sealed partial class SyncedPage : Page
             // Only the movement is lost.
             Console.WriteLine($"[app] card zoom failed: {ex.Message}");
         }
-        CardZoom.Nudge(Cards, Vector2.Zero);
+        CardZoom.Nudge(ListScroller, Vector2.Zero);
         return false;
     }
 
@@ -620,6 +654,8 @@ public sealed partial class SyncedPage : Page
                 return;
             }
             var face = element != null ? CardZoom.FindNamed(element, "CardFace") ?? element : null;
+            // (Every card has an element: one scrolled out of view, or under the header, counts as not on screen.)
+            if (CardZoom.WindowRect(face) is not { } onScreen || !InView(onScreen)) face = null;
             ZoomMorph.Rect? at = CardZoom.WindowRect(face) is { } rect ? CardZoom.Relative(rect, origin) : null;
             var offset = viewWas - origin;
             CardZoom.Flight? flight = null;
@@ -720,188 +756,11 @@ public sealed partial class SyncedPage : Page
         if (detail is { } card) await DeleteAsync(card);
     }
 
-    // ---- dragging an item out ----------------------------------------------------
-
-    // A card - or the picture or file in the full view - dragged into another
-    // app or a folder carries the item itself, as on the phones: the text, or
-    // the file (the same copy Open opens, marked as from elsewhere).
-    // A press on a card, where it was: moved far enough with the button still
-    // down, the card is dragged. Started here rather than by the card's own
-    // CanDrag alone, which never sees the move: the list's container takes
-    // the pointer when it is pressed.
-    private (FrameworkElement Card, Windows.Foundation.Point At)? pressedCard;
-    private const double DragDistance = 6;
-
-    private void Cards_PointerPressed(object sender, PointerRoutedEventArgs e)
-    {
-        pressedCard = null;
-        var point = e.GetCurrentPoint(Cards);
-        if (!point.Properties.IsLeftButtonPressed) return;
-        // A card's buttons (and the stack's handle, which isn't in the card) don't drag.
-        for (var at = e.OriginalSource as DependencyObject; at != null && at != Cards; at = VisualTreeHelper.GetParent(at))
-        {
-            if (at is ButtonBase) return;
-            if (at is FrameworkElement { CanDrag: true, DataContext: HistoryCard } card)
-            {
-                pressedCard = (card, point.Position);
-                return;
-            }
-        }
-    }
-
-    private async void Cards_PointerMoved(object sender, PointerRoutedEventArgs e)
-    {
-        if (pressedCard is not var (card, from)) return;
-        // One at a time: an earlier one may still be waiting for its file.
-        if (dragging)
-        {
-            pressedCard = null;
-            return;
-        }
-        var point = e.GetCurrentPoint(Cards);
-        if (!point.Properties.IsLeftButtonPressed)
-        {
-            pressedCard = null;
-            return;
-        }
-        if (Math.Abs(point.Position.X - from.X) < DragDistance && Math.Abs(point.Position.Y - from.Y) < DragDistance) return;
-        pressedCard = null;
-        // Until the drag is over (dropped, or never started): letting go
-        // meanwhile is not a click on the card.
-        dragging = dragReleaseUnseen = true;
-        try
-        {
-            await card.StartDragAsync(e.GetCurrentPoint(card));
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"[app] couldn't start dragging an item: {ex.Message}");
-        }
-        finally
-        {
-            dragging = dragReleaseUnseen = draggingOut = false;
-            ActionClicked();
-        }
-    }
-
-    private bool dragging, dragReleaseUnseen;
-
-    private void Card_DragStarting(UIElement sender, DragStartingEventArgs args)
-    {
-        pressedCard = null;
-        ActionClicked();
-        StartDrag(CardOf(sender), args);
-    }
-
-    private void Detail_DragStarting(UIElement sender, DragStartingEventArgs args) => StartDrag(detail, args);
-
-    // Let go over another app: that is not a click on the card.
-    private void Item_DropCompleted(UIElement sender, DropCompletedEventArgs args)
-    {
-        draggingOut = false;
-        ActionClicked();
-    }
-
-    // An item of ours is being dragged: let go over this page, it is not
-    // something new to send.
-    private bool draggingOut;
-
-    // The first drag of a big file waits for its copy out of ClipLink's
-    // store: one let go of meanwhile (mouse, pen or finger) isn't dragged -
-    // it would drop wherever the pointer had got to. The copy is kept for
-    // the next drag (see DragCopyAsync).
-    private bool releasedWhileStarting;
-
-    // Copies made for dragging, by item: one still as it was made is dragged
-    // again at once (GetFileToOpen reads a big one through to check it).
-    private readonly Dictionary<string, (string Path, long Length, DateTime Written)> dragCopies = new();
-
-    private async Task<string?> DragCopyAsync(HistoryCard card)
-    {
-        if (dragCopies.TryGetValue(card.Key, out var made))
-        {
-            var info = new FileInfo(made.Path);
-            if (info.Exists && info.Length == made.Length && info.LastWriteTimeUtc == made.Written) return made.Path;
-        }
-        // As for Open: the first time copies the file out of ClipLink's store.
-        string? path = await Task.Run(() =>
-        {
-            string? copy = host.Engine.GetFileToOpen(card.Key);
-            if (copy != null) FileOpener.MarkAsFromElsewhere(copy);
-            return copy;
-        });
-        if (path != null)
-        {
-            var info = new FileInfo(path);
-            dragCopies[card.Key] = (path, info.Length, info.LastWriteTimeUtc);
-        }
-        return path;
-    }
-
-    private async void StartDrag(HistoryCard? card, DragStartingEventArgs args)
-    {
-        // A file that hasn't arrived yet has nothing to carry.
-        if (card == null || !(card.IsText || card.CanOpen))
-        {
-            args.Cancel = true;
-            return;
-        }
-        draggingOut = true;
-        releasedWhileStarting = false;
-        Console.WriteLine($"[app] dragging out an item ({card.KindText})");
-        var data = args.Data;
-        data.RequestedOperation = DataPackageOperation.Copy;
-        if (card.IsText)
-        {
-            // All of it - the card only has the first 1000 characters.
-            string text = host.Engine.GetText(card.Key) ?? card.Text ?? "";
-            data.SetText(text);
-            if (card.IsLink && Uri.TryCreate(text.Trim(), UriKind.Absolute, out var link)) data.SetWebLink(link);
-            return;
-        }
-        var deferral = args.GetDeferral();
-        try
-        {
-            string? path = await DragCopyAsync(card);
-            var file = path == null ? null : await StorageFile.GetFileFromPathAsync(path);
-            if (file == null)
-            {
-                draggingOut = false;
-                args.Cancel = true;
-                return;
-            }
-            // (Nothing is awaited from here on: no release can come in between.)
-            if (releasedWhileStarting)
-            {
-                draggingOut = false;
-                args.Cancel = true;
-                App.MainAppWindow.ToastError("Drag it again", "It's ready now.");
-                return;
-            }
-            data.SetStorageItems(new[] { file }, true);
-            // A picture also drops into an app that takes pictures, not files.
-            if (card.ShowsPicture) data.SetBitmap(RandomAccessStreamReference.CreateFromFile(file));
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"[app] couldn't start dragging an item: {ex.Message}");
-            draggingOut = false;
-            args.Cancel = true;
-        }
-        finally
-        {
-            deferral.Complete();
-        }
-    }
-
     // ---- dropping something in ---------------------------------------------------
 
     // Files, a picture or text dragged here from another app or a folder go to
-    // your devices, as "Share to ClipLink" does: into Synced and out to every
-    // device, without touching this PC's clipboard.
-    private static bool CanTake(DataPackageView data) =>
-        data.Contains(StandardDataFormats.StorageItems) || data.Contains(StandardDataFormats.Bitmap)
-        || data.Contains(StandardDataFormats.Text) || data.Contains(StandardDataFormats.WebLink);
+    // your devices (DropSender).
+    private static bool CanTake(DataPackageView data) => DropSender.CanTake(data);
 
     private void Page_DragOver(object sender, DragEventArgs e)
     {
@@ -939,68 +798,14 @@ public sealed partial class SyncedPage : Page
         dropLeaveTimer?.Stop();
         ShowDropHint(false);
         if (draggingOut || !CanTake(e.DataView)) return;
-        var data = e.DataView;
         var deferral = e.GetDeferral();
-        // Files that are only in another app (an attachment, say) are copied
-        // out first, and deleted once they have been shared.
-        string? copies = null;
         try
         {
-            var items = data.Contains(StandardDataFormats.StorageItems) ? await data.GetStorageItemsAsync() : null;
-            // A link dragged from a browser also comes as a shortcut file
-            // ("Page title.url") that is only in the browser: it goes as the link.
-            bool linkShortcut = items is { Count: > 0 }
-                && items.All(item => string.IsNullOrEmpty(item.Path) && item.Name.EndsWith(".url", StringComparison.OrdinalIgnoreCase))
-                && (data.Contains(StandardDataFormats.WebLink) || data.Contains(StandardDataFormats.Text));
-            // Files before a picture or text: a file brings its own name.
-            if (items != null && !linkShortcut)
-            {
-                var paths = new List<string>();
-                // (One with a path that can't be shared is the share's to report.)
-                var skipped = new List<SkippedShare>();
-                foreach (var item in items)
-                {
-                    if (!string.IsNullOrEmpty(item.Path)) paths.Add(item.Path);
-                    else if (item is StorageFile file)
-                    {
-                        copies ??= Path.Combine(Path.GetTempPath(), "ClipLink", "dropped", Guid.NewGuid().ToString("N"));
-                        Directory.CreateDirectory(copies);
-                        var folder = await StorageFolder.GetFolderFromPathAsync(copies);
-                        paths.Add((await file.CopyAsync(folder, file.Name, NameCollisionOption.GenerateUniqueName)).Path);
-                    }
-                    // A folder that is only in another app (on a phone, in a zip).
-                    else skipped.Add(new SkippedShare(item.Name, FileSkipReason.Folder, null));
-                }
-                await App.Instance.ShareAsync(paths, skipped);
-            }
-            else if (data.Contains(StandardDataFormats.Bitmap))
-            {
-                var bitmap = await data.GetBitmapAsync();
-                using var stream = await bitmap.OpenReadAsync();
-                byte[] png = await ToPngAsync(stream);
-                string? name = await DroppedImageNameAsync(data);
-                await Task.Run(() => host.Engine.ShareImage(png, name));
-            }
-            else
-            {
-                string text = data.Contains(StandardDataFormats.Text) ? await data.GetTextAsync()
-                    : (await data.GetWebLinkAsync()).ToString();
-                await Task.Run(() => host.Engine.ShareText(text));
-            }
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"[app] couldn't send what was dropped: {ex}");
-            App.MainAppWindow.ToastError("Couldn't send that", ex.Message);
+            await DropSender.SendAsync(host, e.DataView, App.MainAppWindow);
         }
         finally
         {
             deferral.Complete();
-            if (copies != null)
-            {
-                try { Directory.Delete(copies, recursive: true); }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-            }
         }
     }
 
@@ -1089,71 +894,11 @@ public sealed partial class SyncedPage : Page
         }
     }
 
-    // A picture dragged from a browser also brings its HTML (an <img src>) or
-    // its address, which can say its original name (see ImageName), as a
-    // copied one does. The address is asked only when the HTML holds no
-    // picture, and only counts with a picture's extension, because it can be
-    // the link the picture was in. Null when neither gives a name, or either
-    // can't be read: the name is a nicety, never a reason not to send the
-    // picture.
-    private static async Task<string?> DroppedImageNameAsync(DataPackageView data)
-    {
-        try
-        {
-            string? html = data.Contains(StandardDataFormats.Html) ? await data.GetHtmlFormatAsync() : null;
-            if (ImageName.FromHtml(html, out bool decided) is string fromHtml) return fromHtml;
-            if (!decided && data.Contains(StandardDataFormats.WebLink)) return ImageName.FromPictureUrl((await data.GetWebLinkAsync()).OriginalString);
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"[app] couldn't read a dropped picture's name: {ex.GetType().Name}: {ex.Message}");
-        }
-        return null;
-    }
-
-    // A dropped picture comes in whatever form the app had it (often a
-    // bitmap): stored and sent as PNG, as a copied one is.
-    private static async Task<byte[]> ToPngAsync(IRandomAccessStream source)
-    {
-        var decoder = await BitmapDecoder.CreateAsync(source);
-        using var pixels = await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied);
-        using var output = new InMemoryRandomAccessStream();
-        var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, output);
-        encoder.SetSoftwareBitmap(pixels);
-        await encoder.FlushAsync();
-        output.Seek(0);
-        using var bytes = new MemoryStream();
-        await output.AsStreamForRead().CopyToAsync(bytes);
-        return bytes.ToArray();
-    }
-
     // ---- the actions ------------------------------------------------------------
 
-    private void Copy(HistoryCard card)
-    {
-        if (host.IsFaulted)
-        {
-            // Its clipboard watcher (which does the copying) isn't running.
-            App.MainAppWindow.ToastError("Can't copy right now", "ClipLink isn't running.");
-            return;
-        }
-        // Through the engine, never straight from here: its clipboard
-        // watcher then knows the copy came from ClipLink and doesn't send
-        // it back out as something new.
-        if (!host.Engine.CopyToClipboard(card.Key))
-            App.MainAppWindow.ToastError("Couldn't copy that", card.IsFile ? "The file hasn't arrived on this PC." : "It's no longer in the synced history.");
-    }
+    private void Copy(HistoryCard card) => ItemActions.Copy(host, card, App.MainAppWindow);
 
-    private async Task DeleteAsync(HistoryCard card)
-    {
-        bool confirmed = await App.MainAppWindow.ConfirmAsync("Delete this item?",
-            "Removes it here and on your paired devices. This can't be undone.",
-            "Delete");
-        if (confirmed && !host.Engine.DeleteHistoryEntry(card.Key))
-        {
-            App.MainAppWindow.ToastError("It was already gone");
-        }
-    }
+    private Task DeleteAsync(HistoryCard card) => ItemActions.DeleteAsync(host, card, App.MainAppWindow);
 
     private async Task OpenAsync(HistoryCard card, bool showInFolder)
     {

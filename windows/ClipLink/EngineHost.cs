@@ -13,7 +13,7 @@ namespace ClipLink;
 // The engine as the UI sees it: owns the ClipLinkEngine, brings its events
 // (raised on the engine's own thread) onto the UI thread, and keeps the
 // state the pages bind to. Everything here is UI-thread only.
-public sealed class EngineHost : Observable
+public sealed partial class EngineHost : Observable
 {
     private readonly DispatcherQueue dispatcher;
     private readonly DispatcherQueueTimer clock;
@@ -280,6 +280,7 @@ public sealed class EngineHost : Observable
 
         // A card for every entry: made, updated, or dropped when it's gone.
         var present = new HashSet<string>(items.Select(item => item.Key));
+        FollowCurrent(items, present);
         foreach (string gone in cards.Keys.Where(key => !present.Contains(key)).ToList()) cards.Remove(gone);
         var made = new HashSet<string>();
         foreach (var item in items)
@@ -380,6 +381,7 @@ public sealed class EngineHost : Observable
             return; // not started
         }
         long now = Environment.TickCount64;
+        transfers = WithDemoTransfer(transfers, now);
         var byHash = new Dictionary<string, IncomingTransfer>(StringComparer.OrdinalIgnoreCase);
         foreach (var transfer in transfers) byHash[transfer.FileHash] = transfer;
         foreach (string hash in speeds.Keys.Where(hash => byHash.GetValueOrDefault(hash)?.Phase != TransferPhase.Receiving).ToList())
@@ -399,6 +401,27 @@ public sealed class EngineHost : Observable
         }
         if (speeds.Count == 0) transferClock.Stop();
         else if (!transferClock.IsRunning) transferClock.Start();
+    }
+
+    // ---- the item ClipLink put on the clipboard ------------------------------
+
+    private readonly CurrentClip current = new();
+
+    // A card was just copied from ClipLink: it is the clipboard's item now.
+    public void MarkCurrent(HistoryCard card)
+    {
+        if (current.Key is { } old && cards.TryGetValue(old, out var was)) was.IsCurrent = false;
+        current.Mark(card.Key, latestItems.Count > 0 ? latestItems[0].Key : null);
+        card.IsCurrent = true;
+    }
+
+    private void FollowCurrent(IReadOnlyList<HistoryItem> items, IReadOnlySet<string> keys)
+    {
+        string? was = current.Key;
+        if (current.Follow(items.Count > 0 ? items[0].Key : null, keys) && was != null && cards.TryGetValue(was, out var card))
+        {
+            card.IsCurrent = false;
+        }
     }
 
     private void ApplyDevices(IReadOnlyList<DeviceListing> devices)

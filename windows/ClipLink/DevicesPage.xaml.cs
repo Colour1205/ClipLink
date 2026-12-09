@@ -17,7 +17,7 @@ namespace ClipLink;
 // PC's QR code; and pasting pairing info, pairing by address and Auto
 // connect. Opening it ends any quiet time for devices whose requests were
 // ignored or removed (ClipLinkEngine.LiftRequestQuiet).
-public sealed partial class DevicesPage : Page
+public sealed partial class DevicesPage : Page, IGoesBack
 {
     private readonly EngineHost host = App.Host;
     private bool pairViewOpen;
@@ -31,11 +31,16 @@ public sealed partial class DevicesPage : Page
         InitializeComponent();
         qrBusy = new DelayedIndicator(QrProgress);
         pasteBusy = new DelayedIndicator(PasteBusy);
-        zoom = new CardZoom(DetailZoom, DetailView, DeviceList, ListBackdrop, DetailCover, null);
+        zoom = new CardZoom(DetailZoom, DetailView, DeviceList, ListBackdrop, DetailCover, null)
+        {
+            ListTop = () => Header.ContentTop,
+        };
         EngineBanner.Track(StatusBanner, host);
         WheelScroll.Attach(DeviceList);
         WheelScroll.Attach(NearbyView);
         WheelScroll.Attach(ThisDeviceView);
+        // The list scrolls under the header (a device's detail opens below it).
+        Header.Attach(DeviceList);
         PairTitle.ItemsSource = new[] { "Devices", "Add a device" };
         PairSwitch.SelectedIndex = 0;
         SizeChanged += (_, _) => ApplyLayout();
@@ -64,15 +69,21 @@ public sealed partial class DevicesPage : Page
 
     private void Escape_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
+        if (GoBack()) args.Handled = true;
+    }
+
+    // Escape, Alt+Left or the mouse's back button (MainWindow): a device open
+    // in place goes back to the list, and so does the pairing view.
+    public bool GoBack()
+    {
         if (detailKey != null && !wide)
         {
             CloseDetail(animate: true);
-            args.Handled = true;
-            return;
+            return true;
         }
-        if (!pairViewOpen) return;
+        if (!pairViewOpen) return false;
         ShowPairView(false);
-        args.Handled = true;
+        return true;
     }
 
     private void AddDevice_Click(object sender, RoutedEventArgs e) => ShowPairView(true);
@@ -323,7 +334,9 @@ public sealed partial class DevicesPage : Page
         // where it is, is taken now, while the list is still showing.
         var face = MotionPreference.Enabled ? CardOf(row.PublicKey) : null;
         var at = CardZoom.WindowRect(face);
-        var listWas = CardZoom.LayoutOrigin(DeviceList);
+        // (The cards, not the list: the list sits under the header and stays
+        // put, but its cards move with the header's height.)
+        var listWas = CardZoom.LayoutOrigin(DeviceListContent);
         detailKey = row.PublicKey;
         // The header is the device's at once (nothing slides in). The list stays
         // on screen behind the card that grows, until the detail covers it.
@@ -332,9 +345,10 @@ public sealed partial class DevicesPage : Page
         RefreshDetail();
         DetailView.ChangeView(null, 0, null, disableAnimation: true);
         if (face == null || at is not { } from || !ZoomIn(face, from, listWas)) DeviceList.Visibility = Visibility.Collapsed;
-        // Keyboard users land on the first action.
+        // Keyboard users land on the breadcrumb (back to the list), not on
+        // Remove: that acts at once, so a stray Enter would unpair the device.
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
-            () => (DetailRemove.Visibility == Visibility.Visible ? DetailRemove : DetailBlock).Focus(FocusState.Programmatic));
+            () => DetailTitle.Focus(FocusState.Programmatic));
     }
 
     // Back to the list: the detail zooms back onto its card (not when it is
@@ -398,10 +412,12 @@ public sealed partial class DevicesPage : Page
         try
         {
             UpdateLayout();
+            Header.Sync();
+            UpdateLayout();
             var origin = CardZoom.LayoutOrigin(DetailZoom);
-            // The list stays where it was, though the header above it may have
-            // changed height.
-            CardZoom.Nudge(DeviceList, listWas - CardZoom.LayoutOrigin(DeviceList));
+            // The cards stay where they were, though the header above them may
+            // have changed height (the breadcrumb is a little taller than the title).
+            CardZoom.Nudge(DeviceList, listWas - CardZoom.LayoutOrigin(DeviceListContent));
             var plan = new CardZoom.Plan(CardZoom.Relative(at, origin), face, CardInset, Vector2.Zero, null);
             bool zooming = zoom.Open(plan, () =>
             {
@@ -427,6 +443,8 @@ public sealed partial class DevicesPage : Page
     {
         try
         {
+            UpdateLayout();
+            Header.Sync();
             UpdateLayout();
             var origin = CardZoom.LayoutOrigin(DetailZoom);
             var face = CardOf(key);
@@ -516,9 +534,9 @@ public sealed partial class DevicesPage : Page
             $"Fingerprint: {DeviceLabel.Fingerprint(row.PublicKey)}";
     }
 
-    private async void DetailRemove_Click(object sender, RoutedEventArgs e)
+    private void DetailRemove_Click(object sender, RoutedEventArgs e)
     {
-        if (detailRow is { } row) await RemoveAsync(row);
+        if (detailRow is { } row) Remove(row);
     }
 
     private async void DetailBlock_Click(object sender, RoutedEventArgs e)
@@ -535,18 +553,12 @@ public sealed partial class DevicesPage : Page
         if (RowOf(sender) is { } row) host.Engine.TrustDevice(row.PublicKey);
     }
 
-    private async void Remove_Click(object sender, RoutedEventArgs e)
+    private void Remove_Click(object sender, RoutedEventArgs e)
     {
-        if (RowOf(sender) is { } row) await RemoveAsync(row);
+        if (RowOf(sender) is { } row) Remove(row);
     }
 
-    private async Task RemoveAsync(DeviceRow row)
-    {
-        string name = row.Title;
-        bool confirmed = await App.MainAppWindow.ConfirmAsync($"Remove {name}?",
-            "It stops syncing until you pair again.",
-            "Remove");
-        if (!confirmed) return;
-        host.Engine.UntrustDevice(row.PublicKey);
-    }
+    // At once, no "are you sure": it is undone by pairing again, and the row
+    // leaving the list says it worked.
+    private void Remove(DeviceRow row) => host.Engine.UntrustDevice(row.PublicKey);
 }

@@ -5,14 +5,15 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media.Animation;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Graphics;
+using Windows.System;
 using WinRT.Interop;
 
 namespace ClipLink;
 
-public sealed partial class MainWindow : Window
+public sealed partial class MainWindow : Window, IItemFeedback
 {
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(nint hwnd);
@@ -84,6 +85,7 @@ public sealed partial class MainWindow : Window
             if (e.PropertyName == nameof(EngineHost.DeviceFilter)) FollowDeviceFilter();
         };
         RootNavigation.SelectedItem = RootNavigation.MenuItems[0];
+        ListenForBack();
     }
 
     // A dot on Settings while an update is waiting, so it's seen from any page.
@@ -174,6 +176,9 @@ public sealed partial class MainWindow : Window
         if (ContentFrame.CurrentSourcePageType != page) ContentFrame.Navigate(page);
     }
 
+    // Selecting the page's row shows it - but when the row is selected
+    // already (Settings, while one of its own pages shows) nothing changes,
+    // so the page is shown here too.
     public void Navigate(Type page)
     {
         if (page == typeof(AutoConnectPage))
@@ -183,7 +188,47 @@ public sealed partial class MainWindow : Window
         }
         string tag = page == typeof(DevicesPage) ? "devices" : page == typeof(SettingsPage) ? "settings" : "synced";
         SelectTag(tag);
+        Show(page);
     }
+
+    // From the tray flyout: the window in front, on Synced with the item
+    // shown in full.
+    public void ShowItem(HistoryCard card)
+    {
+        Present();
+        if (ContentFrame.Content is not SyncedPage) Navigate(typeof(SyncedPage));
+        (ContentFrame.Content as SyncedPage)?.Reveal(card);
+    }
+
+    // From the tray flyout: the window in front, on Settings.
+    public void ShowSettings()
+    {
+        Present();
+        Navigate(typeof(SettingsPage));
+    }
+
+    // ---- back -------------------------------------------------------------------
+
+    // Alt+Left, a keyboard's Back key and the mouse's back button, from
+    // anywhere in the window: the page showing goes back a step, if it can
+    // (IGoesBack).
+    private void ListenForBack()
+    {
+        foreach (var (key, modifiers) in new[] { (VirtualKey.Left, VirtualKeyModifiers.Menu), (VirtualKey.GoBack, VirtualKeyModifiers.None) })
+        {
+            var accelerator = new KeyboardAccelerator { Key = key, Modifiers = modifiers };
+            accelerator.Invoked += (_, e) => e.Handled = GoBack();
+            Root.KeyboardAccelerators.Add(accelerator);
+        }
+        Root.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
+        Root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) =>
+        {
+            if (e.Handled || !e.GetCurrentPoint(Root).Properties.IsXButton1Pressed) return;
+            e.Handled = GoBack();
+        }), true);
+    }
+
+    private bool GoBack() => ContentFrame.Content is IGoesBack page && page.GoBack();
 
     // Settings > Auto connect, from anywhere (the pairing view has a button for it).
     public void OpenAutoConnect()
@@ -212,45 +257,8 @@ public sealed partial class MainWindow : Window
 
     // ---- toasts and dialogs -----------------------------------------------------
 
-    // A short error message at the bottom of the window: it fades out after
-    // three seconds. Only errors get one. Something that worked says nothing -
-    // the window already shows it (the device is gone from the list, the
-    // setting is switched) - and a green "done" message that stays up, or
-    // pops up after every click, is just noise.
-    public void ToastError(string title, string? message = null)
-    {
-        var bar = new InfoBar
-        {
-            Title = title,
-            Message = message ?? "",
-            Severity = InfoBarSeverity.Error,
-            IsOpen = true,
-            IsClosable = false,
-            MaxWidth = 560,
-            Margin = new Thickness(0, 8, 0, 0),
-        };
-        ToastHost.Children.Add(bar);
-        while (ToastHost.Children.Count > 3) ToastHost.Children.RemoveAt(0);
-
-        var timer = DispatcherQueue.CreateTimer();
-        // Kept on the bar itself: a timer nothing refers to can be collected
-        // before it fires, and the toast then never goes away.
-        bar.Tag = timer;
-        timer.Interval = TimeSpan.FromSeconds(3);
-        timer.IsRepeating = false;
-        timer.Tick += (_, _) =>
-        {
-            timer.Stop();
-            var fade = new Storyboard();
-            var opacity = new DoubleAnimation { To = 0, Duration = TimeSpan.FromMilliseconds(300) };
-            Storyboard.SetTarget(opacity, bar);
-            Storyboard.SetTargetProperty(opacity, "Opacity");
-            fade.Children.Add(opacity);
-            fade.Completed += (_, _) => ToastHost.Children.Remove(bar);
-            fade.Begin();
-        };
-        timer.Start();
-    }
+    // A short error message at the bottom of the window (ErrorToast).
+    public void ToastError(string title, string? message = null) => ErrorToast.Show(ToastHost, title, message);
 
     public async Task<ContentDialogResult> ShowDialogAsync(ContentDialog dialog)
     {
@@ -269,25 +277,10 @@ public sealed partial class MainWindow : Window
     }
 
     // "Delete this item?" and the like. True if confirmed.
-    // Cancel, the safe choice, comes first. No message: the title says it all.
-    public async Task<bool> ConfirmAsync(string title, string? message, string confirmText)
-    {
-        var dialog = new ContentDialog
-        {
-            Title = title,
-            Content = message == null ? null : Paragraph(message),
-            PrimaryButtonText = "Cancel",
-            SecondaryButtonText = confirmText,
-            DefaultButton = ContentDialogButton.Primary,
-        };
-        return await ShowDialogAsync(dialog) == ContentDialogResult.Secondary;
-    }
+    public async Task<bool> ConfirmAsync(string title, string? message, string confirmText) =>
+        await ShowDialogAsync(Confirmation.Dialog(title, message, confirmText)) == ContentDialogResult.Secondary;
 
-    internal static TextBlock Paragraph(string text) => new()
-    {
-        Text = text,
-        TextWrapping = TextWrapping.Wrap,
-    };
+    internal static TextBlock Paragraph(string text) => Confirmation.Paragraph(text);
 
     // ---- new items -----------------------------------------------------------
 

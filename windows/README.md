@@ -68,8 +68,17 @@ with Inno Setup's compiler, fetched once from NuGet into `windows\.tools`
 Quit ClipLink first if it's running from `windows\dist`: its files are locked.
 
 - Double-click: the window opens. Closing the window keeps ClipLink running
-  in the notification area — left-click its icon to bring the window back;
+  in the notification area — double-click its icon to bring the window back;
   right-click it for **Open** and **Quit**. **Settings > Quit** also stops it.
+- A single click on the icon opens the tray flyout above it (`TrayFlyout`):
+  the device count, Open / Clear / Settings, the Files & media strip and the
+  clips. Click an item to copy it, double-click to open it in the window,
+  drag it out like a Synced card, or drop files or text on the flyout to send
+  them. Arrow keys move, Enter copies, Ctrl+Enter opens, Delete deletes. It
+  closes when you click elsewhere, press Escape or click the icon again.
+  A debug build's test copy opens it with `--label <name> --flyout` (without
+  taking the focus), and `--demo-receive` shows its first missing file as
+  arriving.
 - Starting it again while it runs just brings up the running one's window.
 - The sidebar can be collapsed to icons only (the button at its top); it's
   remembered.

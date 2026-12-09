@@ -34,6 +34,7 @@ public sealed partial class SettingsPage : Page
         InitializeComponent();
         EngineBanner.Track(StatusBanner, host);
         WheelScroll.Attach(Scroller);
+        Header.Attach(Scroller);
         updateBusy = new DelayedIndicator(UpdateProgressPanel);
         DeviceNameBox.PlaceholderText = ComputerName();
         AboutCard.Description = $"Version {App.Version}"
@@ -208,14 +209,7 @@ public sealed partial class SettingsPage : Page
 
     // ---- synced history ----------------------------------------------------
 
-    private async void ClearHistory_Click(object sender, RoutedEventArgs e)
-    {
-        bool confirmed = await App.MainAppWindow.ConfirmAsync("Clear synced history?",
-            "Removes it here and on your paired devices. This can't be undone.",
-            "Clear all");
-        if (!confirmed) return;
-        host.Engine.ClearHistory();
-    }
+    private async void ClearHistory_Click(object sender, RoutedEventArgs e) => await ItemActions.ClearAsync(host, App.MainAppWindow);
 
     // ---- updates -----------------------------------------------------------
 

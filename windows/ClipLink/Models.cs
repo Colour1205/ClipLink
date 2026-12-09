@@ -410,6 +410,27 @@ public sealed class HistoryCard : Observable
     public bool CanCopy => IsText || IsImage || (IsFile && Item.IsAvailable);
     public bool CanOpen => IsImage || (IsFile && Item.IsAvailable);
 
+    // A file whose bytes haven't all arrived: shown greyed, and does nothing
+    // until they have.
+    public bool IsReceiving => IsFile && !Item.IsAvailable;
+
+    // ClipLink put this item on the clipboard, and nothing newer has come
+    // since (EngineHost.MarkCurrent, CurrentClip).
+    private bool isCurrent;
+    public bool IsCurrent
+    {
+        get => isCurrent;
+        set
+        {
+            if (isCurrent == value) return;
+            isCurrent = value;
+            Raise(nameof(IsCurrent));
+        }
+    }
+
+    // The device it came from, as the navigation pane draws it.
+    public string SourceGlyph => DeviceGlyphs.For(Item.FromThisDevice);
+
     // What a screen reader says for the card: what, from where, when - and
     // enough of the item to tell it apart from the others.
     public string AutomationName
@@ -435,7 +456,7 @@ public sealed class HistoryCard : Observable
         Item = item;
         Raise(nameof(Item), nameof(Source), nameof(Summary), nameof(Text), nameof(PreviewText), nameof(GridPreviewText), nameof(FileName), nameof(FileDetail), nameof(ImageDetail),
             nameof(ShowsFileName), nameof(ShowsPicture), nameof(ShowsPlaceholder), nameof(KindText), nameof(KindSymbol),
-            nameof(CanCopy), nameof(CanOpen), nameof(AutomationName), nameof(Origin), nameof(TileSymbol));
+            nameof(CanCopy), nameof(CanOpen), nameof(IsReceiving), nameof(SourceGlyph), nameof(AutomationName), nameof(Origin), nameof(TileSymbol));
     }
 
     // The relative time moved on.

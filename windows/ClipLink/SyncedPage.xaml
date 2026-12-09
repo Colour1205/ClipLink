@@ -251,11 +251,12 @@
                      adornment is only there while the card is one. -->
                 <Grid>
                     <!-- Dragged into another app or a folder, it carries the
-                         item (not the stack's handle: that opens the stack). -->
+                         item (not the stack's handle: that opens the stack;
+                         see SyncedPage.DragOut.cs). -->
                     <!-- CardFace: the card itself, which zooms into the full view. -->
                     <Border x:Name="CardFace" Style="{StaticResource CardBorder}" Padding="16,10,8,14"
                             Margin="{x:Bind StackCardMargin, Mode=OneWay}"
-                            CanDrag="True" DragStarting="Card_DragStarting" DropCompleted="Item_DropCompleted"
+                            DragStarting="Card_DragStarting" DropCompleted="Item_DropCompleted"
                             AutomationProperties.Name="{x:Bind AutomationName, Mode=OneWay}">
                         <Grid>
                             <Grid.RowDefinitions>
@@ -302,7 +303,7 @@
                 <Grid>
                     <Border x:Name="CardFace" Style="{StaticResource CardBorder}" Padding="12,12,6,6"
                             Margin="{x:Bind StackCardMargin, Mode=OneWay}"
-                            CanDrag="True" DragStarting="Card_DragStarting" DropCompleted="Item_DropCompleted"
+                            DragStarting="Card_DragStarting" DropCompleted="Item_DropCompleted"
                             AutomationProperties.Name="{x:Bind AutomationName, Mode=OneWay}">
                         <Grid>
                             <Grid.RowDefinitions>
@@ -356,7 +357,7 @@
                     AutomationProperties.Name="{x:Bind AutomationName, Mode=OneWay}"
                     ToolTipService.ToolTip="{x:Bind Origin, Mode=OneWay}"
                     Tag="{x:Bind}" Click="Tile_Click" ContextRequested="Cards_ContextRequested">
-                <Grid CanDrag="True" DragStarting="Card_DragStarting" DropCompleted="Item_DropCompleted">
+                <Grid x:Name="TileFace" DragStarting="Card_DragStarting" DropCompleted="Item_DropCompleted">
                     <Border CornerRadius="{StaticResource ControlCornerRadius}" Visibility="{x:Bind HasThumbnail, Mode=OneWay}">
                         <Border.Background>
                             <ImageBrush ImageSource="{x:Bind Thumbnail, Mode=OneWay}" Stretch="UniformToFill" />
@@ -387,7 +388,6 @@
           DragEnter="Page_DragOver" DragOver="Page_DragOver" DragLeave="Page_DragLeave" Drop="Page_Drop">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
         <Grid.ColumnDefinitions>
@@ -395,75 +395,47 @@
             <ColumnDefinition x:Name="PaneColumn" Width="0" />
         </Grid.ColumnDefinitions>
 
-        <!-- Header: stays put while the list scrolls. -->
-        <Grid Margin="{StaticResource PageMargin}">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" MaxWidth="{StaticResource PageMaxWidth}" />
-            </Grid.ColumnDefinitions>
-            <StackPanel>
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <TextBlock x:Name="ListTitle" Text="{x:Bind host.SyncedTitle, Mode=OneWay}" Style="{StaticResource TitleTextBlockStyle}" TextTrimming="CharacterEllipsis" />
-                    <!-- One item in full: "Synced > Text", Synced going back. -->
-                    <BreadcrumbBar x:Name="DetailTitle" Style="{StaticResource PageBreadcrumb}" Visibility="Collapsed" ItemClicked="DetailTitle_ItemClicked" />
+        <!-- The strip and the cards scroll as one, under the header (the
+             content's top padding is the header's height, so at rest nothing
+             is under it). The cards are a ListBox-like view: each takes
+             keyboard focus (arrow keys between cards, Enter shows it in full,
+             Shift+F10 its menu) and screen readers get a real list of items.
+             Its own scrolling is off (SyncedPage.Scroll.cs); its layout and
+             card template (list or grid) are set in code. -->
+        <ScrollViewer x:Name="ListScroller" Grid.RowSpan="2"
+                      HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
+                      VerticalScrollMode="Enabled" VerticalScrollBarVisibility="Auto"
+                      ViewChanged="ListScroller_ViewChanged">
+            <StackPanel x:Name="ListContent">
+                <!-- Pictures and files, above the cards (hidden when there are none). -->
+                <StackPanel x:Name="MediaStrip" Visibility="{x:Bind host.HasMedia, Mode=OneWay}" Margin="36,0,36,0">
+                    <TextBlock Text="Files &amp; media" Style="{StaticResource SectionHeader}" Margin="1,4,0,8" />
+                    <ScrollViewer x:Name="MediaScroller" HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Auto"
+                                  VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled" Padding="0,0,0,12">
+                        <ItemsRepeater x:Name="MediaTiles" ItemsSource="{x:Bind host.Media}" ItemTemplate="{StaticResource MediaTile}">
+                            <ItemsRepeater.Layout>
+                                <StackLayout Orientation="Horizontal" Spacing="8" />
+                            </ItemsRepeater.Layout>
+                        </ItemsRepeater>
+                    </ScrollViewer>
+                </StackPanel>
+                <!-- Over the cards when the strip is above them. -->
+                <TextBlock x:Name="ClipsHeading" Text="Clips" Style="{StaticResource SectionHeader}"
+                           Margin="37,4,36,-4" Visibility="Collapsed" />
 
-                    <!-- List or grid, as on the phones. -->
-                    <controls:Segmented x:Name="ViewSwitch" Grid.Column="1" SelectionMode="Single"
-                                        VerticalAlignment="Center" Margin="12,0,0,0"
-                                        AutomationProperties.Name="View"
-                                        SelectionChanged="ViewSwitch_SelectionChanged">
-                        <controls:SegmentedItem ToolTipService.ToolTip="List view" AutomationProperties.Name="List view">
-                            <controls:SegmentedItem.Icon>
-                                <FontIcon Glyph="&#xE8FD;" />
-                            </controls:SegmentedItem.Icon>
-                        </controls:SegmentedItem>
-                        <controls:SegmentedItem ToolTipService.ToolTip="Grid view" AutomationProperties.Name="Grid view">
-                            <controls:SegmentedItem.Icon>
-                                <FontIcon Glyph="&#xF0E2;" />
-                            </controls:SegmentedItem.Icon>
-                        </controls:SegmentedItem>
-                    </controls:Segmented>
-                </Grid>
-                <TextBlock x:Name="ListSubtitle" Text="{x:Bind host.ConnectionSummary, Mode=OneWay}"
-                           Style="{StaticResource BodyTextBlockStyle}"
-                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="0,2,0,0" />
-                <TextBlock x:Name="DetailOrigin" Style="{StaticResource BodyTextBlockStyle}" TextTrimming="CharacterEllipsis"
-                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="0,2,0,0"
-                           Visibility="Collapsed" />
-                <InfoBar x:Name="StatusBanner" Margin="0,12,0,0" />
+                <ItemsView x:Name="Cards"
+                           Padding="36,12,36,32"
+                           SelectionMode="None"
+                           IsItemInvokedEnabled="True"
+                           ItemInvoked="Cards_ItemInvoked"
+                           SelectionChanged="Cards_SelectionChanged"
+                           ContextRequested="Cards_ContextRequested"
+                           AutomationProperties.Name="Synced items" />
             </StackPanel>
-        </Grid>
-
-        <!-- A ListBox-like view of the cards: each takes keyboard focus (arrow
-             keys between cards, Enter shows it in full, Shift+F10 its menu)
-             and screen readers get a real list of items. Its layout and card
-             template (list or grid) are set in code. -->
-        <!-- Pictures and files, above the cards (hidden when there are none). -->
-        <StackPanel x:Name="MediaStrip" Grid.Row="1" Visibility="{x:Bind host.HasMedia, Mode=OneWay}" Margin="36,4,36,0">
-            <TextBlock Text="Files &amp; media" Style="{StaticResource SectionHeader}" Margin="1,4,0,8" />
-            <ScrollViewer x:Name="MediaScroller" HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Auto"
-                          VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled" Padding="0,0,0,12">
-                <ItemsRepeater x:Name="MediaTiles" ItemsSource="{x:Bind host.Media}" ItemTemplate="{StaticResource MediaTile}">
-                    <ItemsRepeater.Layout>
-                        <StackLayout Orientation="Horizontal" Spacing="8" />
-                    </ItemsRepeater.Layout>
-                </ItemsRepeater>
-            </ScrollViewer>
-        </StackPanel>
-
-        <ItemsView x:Name="Cards" Grid.Row="2"
-                   Padding="36,12,36,32"
-                   SelectionMode="None"
-                   IsItemInvokedEnabled="True"
-                   ItemInvoked="Cards_ItemInvoked"
-                   ContextRequested="Cards_ContextRequested"
-                   AutomationProperties.Name="Synced items" />
+        </ScrollViewer>
 
         <!-- Nothing yet. -->
-        <StackPanel x:Name="EmptyState" Grid.Row="1" Grid.RowSpan="2" Visibility="{x:Bind host.HistoryIsEmpty, Mode=OneWay}"
+        <StackPanel x:Name="EmptyState" Grid.Row="1" Visibility="{x:Bind host.HistoryIsEmpty, Mode=OneWay}"
                     HorizontalAlignment="Center" VerticalAlignment="Top" MaxWidth="380" Margin="0,56,0,0">
             <Border Style="{StaticResource EmptyStateDisc}">
                 <FontIcon Glyph="&#xE77F;" FontSize="34" />
@@ -476,8 +448,8 @@
              tapped card zooms into it, and it back onto the card (CardZoom):
              ListBackdrop draws the cards around it while it does, DetailCover
              holds the card's picture of itself. -->
-        <Border x:Name="ListBackdrop" Grid.Row="1" Grid.RowSpan="2" Visibility="Collapsed" IsHitTestVisible="False" />
-        <Grid x:Name="DetailZoom" Grid.Row="1" Grid.RowSpan="2" Visibility="Collapsed">
+        <Border x:Name="ListBackdrop" Grid.RowSpan="2" Visibility="Collapsed" IsHitTestVisible="False" />
+        <Grid x:Name="DetailZoom" Grid.Row="1" Visibility="Collapsed">
             <ScrollViewer x:Name="DetailView" SizeChanged="DetailView_SizeChanged">
                 <Grid x:Name="DetailInner" Margin="{StaticResource PageContentMargin}">
                     <Grid.ColumnDefinitions>
@@ -490,33 +462,35 @@
                             <TextBlock x:Name="PaneKind" Style="{StaticResource SubtitleTextBlockStyle}" />
                             <TextBlock x:Name="PaneOrigin" Style="{StaticResource CaptionSecondary}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
                         </StackPanel>
-                        <controls:WrapPanel Orientation="Horizontal" HorizontalSpacing="8" VerticalSpacing="8">
-                            <Button x:Name="DetailCopy" Style="{StaticResource AccentButtonStyle}" MinWidth="96"
+                        <!-- One row when they fit; otherwise rows of equal cells
+                             (ActionGrid). Delete last. -->
+                        <local:ActionGrid Spacing="8">
+                            <Button x:Name="DetailCopy" AutomationProperties.Name="Copy" Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Stretch"
                                     ToolTipService.ToolTip="Copy" Click="DetailCopy_Click">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <SymbolIcon Symbol="Copy" />
                                     <TextBlock Text="Copy" />
                                 </StackPanel>
                             </Button>
-                            <Button x:Name="DetailOpen" MinWidth="96" Click="DetailOpen_Click">
+                            <Button x:Name="DetailOpen" AutomationProperties.Name="Open" HorizontalAlignment="Stretch" Click="DetailOpen_Click">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <SymbolIcon Symbol="OpenFile" />
                                     <TextBlock Text="Open" />
                                 </StackPanel>
                             </Button>
-                            <Button x:Name="DetailShowInFolder" Click="DetailShowInFolder_Click">
+                            <Button x:Name="DetailShowInFolder" AutomationProperties.Name="Show in folder" HorizontalAlignment="Stretch" Click="DetailShowInFolder_Click">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <SymbolIcon Symbol="Folder" />
                                     <TextBlock Text="Show in folder" />
                                 </StackPanel>
                             </Button>
-                            <Button x:Name="DetailDelete" MinWidth="96" Click="DetailDelete_Click">
+                            <Button x:Name="DetailDelete" AutomationProperties.Name="Delete" HorizontalAlignment="Stretch" Click="DetailDelete_Click">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <SymbolIcon Symbol="Delete" />
                                     <TextBlock Text="Delete" />
                                 </StackPanel>
                             </Button>
-                        </controls:WrapPanel>
+                        </local:ActionGrid>
 
                         <!-- The item, in a card as it was in the list. -->
                         <Border x:Name="DetailCard" Style="{StaticResource CardBorder}" Margin="0,12,0,0">
@@ -550,13 +524,65 @@
 
         <!-- A picture card's picture, flying between the card and its place in
              the full view (CardZoom). -->
-        <Canvas Grid.Row="1" Grid.RowSpan="2" IsHitTestVisible="False">
+        <Canvas Grid.Row="1" IsHitTestVisible="False">
             <Image x:Name="FlyingPicture" Stretch="Fill" Visibility="Collapsed" />
         </Canvas>
 
+        <!-- Header: stays put while the strip and the cards scroll under it,
+             through Windows' in-app acrylic once anything is under it. -->
+        <Grid x:Name="Header" SizeChanged="Header_SizeChanged">
+            <Border x:Name="HeaderBackdrop" Opacity="0" IsHitTestVisible="False"
+                    Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1">
+                <Border.OpacityTransition>
+                    <ScalarTransition Duration="0:0:0.167" />
+                </Border.OpacityTransition>
+            </Border>
+            <Grid Margin="{StaticResource PageMargin}" Padding="0,0,0,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" MaxWidth="{StaticResource PageMaxWidth}" />
+                </Grid.ColumnDefinitions>
+                <StackPanel>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="ListTitle" Text="{x:Bind host.SyncedTitle, Mode=OneWay}" Style="{StaticResource TitleTextBlockStyle}" TextTrimming="CharacterEllipsis" />
+                        <!-- One item in full: "Synced > Text", Synced going back. -->
+                        <BreadcrumbBar x:Name="DetailTitle" Style="{StaticResource PageBreadcrumb}" Visibility="Collapsed" ItemClicked="DetailTitle_ItemClicked" />
+
+                        <!-- List or grid, as on the phones. -->
+                        <controls:Segmented x:Name="ViewSwitch" Grid.Column="1" SelectionMode="Single"
+                                            VerticalAlignment="Center" Margin="12,0,0,0"
+                                            AutomationProperties.Name="View"
+                                            SelectionChanged="ViewSwitch_SelectionChanged">
+                            <controls:SegmentedItem ToolTipService.ToolTip="List view" AutomationProperties.Name="List view">
+                                <controls:SegmentedItem.Icon>
+                                    <FontIcon Glyph="&#xE8FD;" />
+                                </controls:SegmentedItem.Icon>
+                            </controls:SegmentedItem>
+                            <controls:SegmentedItem ToolTipService.ToolTip="Grid view" AutomationProperties.Name="Grid view">
+                                <controls:SegmentedItem.Icon>
+                                    <FontIcon Glyph="&#xF0E2;" />
+                                </controls:SegmentedItem.Icon>
+                            </controls:SegmentedItem>
+                        </controls:Segmented>
+                    </Grid>
+                    <TextBlock x:Name="ListSubtitle" Text="{x:Bind host.ConnectionSummary, Mode=OneWay}"
+                               Style="{StaticResource BodyTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="0,2,0,0" />
+                    <TextBlock x:Name="DetailOrigin" Style="{StaticResource BodyTextBlockStyle}" TextTrimming="CharacterEllipsis"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="0,2,0,0"
+                               Visibility="Collapsed" />
+                    <InfoBar x:Name="StatusBanner" Margin="0,12,0,0" />
+                </StackPanel>
+            </Grid>
+        </Grid>
+
         <!-- While something is dragged over the page: the cards under
              Windows' own in-app acrylic, and what letting go does. -->
-        <Grid x:Name="DropHint" Grid.Row="1" Grid.RowSpan="2" Grid.ColumnSpan="2" Visibility="Collapsed" IsHitTestVisible="False"
+        <Grid x:Name="DropHint" Grid.Row="1" Grid.ColumnSpan="2" Visibility="Collapsed" IsHitTestVisible="False"
               Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}">
             <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
                 <SymbolIcon Symbol="Send" HorizontalAlignment="Center"

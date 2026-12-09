@@ -86,7 +86,8 @@ public partial class App : Application
             return;
         }
 
-        tray = new Tray(options.IsDefaultLabel ? "ClipLink" : $"ClipLink ({options.Label})", ShowMainWindow, Quit);
+        tray = new Tray(options.IsDefaultLabel ? "ClipLink" : $"ClipLink ({options.Label})",
+            new Tray.Actions(ShowMainWindow, Quit, () => flyout?.IsOpenOrJustClosed == true, ToggleFlyout));
         SetUpSignInStartup();
         SetUpShellIntegration();
         SystemEvents.SessionEnding += (_, e) => dispatcher.TryEnqueue(Quit); // signing out or shutting down
@@ -182,6 +183,25 @@ public partial class App : Application
         window.Present();
     }
 
+    // ---- the tray flyout ------------------------------------------------------------
+
+    // Made the first time it opens, then kept.
+    private TrayFlyout? flyout;
+
+    // A left click on the tray icon. wasShowing: the flyout was open when the
+    // icon was pressed (that press may have closed it already).
+    private void ToggleFlyout(bool wasShowing)
+    {
+        if (host == null || IsQuitting) return;
+        if (wasShowing)
+        {
+            flyout?.Hide();
+            return;
+        }
+        flyout ??= new TrayFlyout(host);
+        flyout.Open(activate: true);
+    }
+
     private void OnInstanceMessage(InstancePipe.Message message)
     {
         switch (message.Command)
@@ -205,6 +225,19 @@ public partial class App : Application
                     Console.WriteLine($"[shell] couldn't remove \"Share to ClipLink\": {ex.Message}");
                 }
                 break;
+#if DEBUG
+            // ClipLink.exe --label <name> --flyout: the flyout opens (or
+            // closes) without taking the focus from what is in front, so a
+            // test copy's can be looked at while someone works.
+            case InstancePipe.Flyout when host != null:
+                flyout ??= new TrayFlyout(host);
+                if (flyout.IsOpen) flyout.Hide();
+                else flyout.Open(activate: false);
+                break;
+            case InstancePipe.DemoReceive:
+                host?.StartDemoTransfer();
+                break;
+#endif
             case InstancePipe.Quit:
                 Console.WriteLine("[instance] another launch asked to quit");
                 Quit();
@@ -283,6 +316,7 @@ public partial class App : Application
         host?.Stop();
         // Or its icon lingers in the tray until the mouse passes over it.
         tray?.Dispose();
+        flyout?.Close();
         window?.Close();
         Exit();
     }

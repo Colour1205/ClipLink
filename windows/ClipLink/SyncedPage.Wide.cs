@@ -41,7 +41,7 @@ public sealed partial class SyncedPage
         wide = true;
         Grid.SetColumn(DetailZoom, 1);
         Grid.SetRow(DetailZoom, 0);
-        Grid.SetRowSpan(DetailZoom, 3);
+        Grid.SetRowSpan(DetailZoom, 2);
         DetailInner.Margin = new Thickness(24, 20, 36, 32);
         DetailZoom.Background = (Brush)Application.Current.Resources["LayerFillColorDefaultBrush"];
         DetailZoom.BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"];
@@ -58,7 +58,7 @@ public sealed partial class SyncedPage
         PaneColumn.Width = new GridLength(0);
         Grid.SetColumn(DetailZoom, 0);
         Grid.SetRow(DetailZoom, 1);
-        Grid.SetRowSpan(DetailZoom, 2);
+        Grid.SetRowSpan(DetailZoom, 1);
         DetailInner.Margin = (Thickness)Application.Current.Resources["PageContentMargin"];
         DetailZoom.Background = null;
         DetailZoom.BorderThickness = new Thickness(0);

@@ -38,7 +38,7 @@ public sealed class MasonryLayout : NonVirtualizingLayout
     protected override Size MeasureOverride(NonVirtualizingLayoutContext context, Size available)
     {
         double width = double.IsInfinity(available.Width) ? minColumnWidth : Math.Min(available.Width, maxWidth);
-        int columns = Math.Clamp((int)((width + spacing) / (minColumnWidth + spacing)), 1, Math.Max(1, maxColumns));
+        int columns = ColumnFit.Count(width, minColumnWidth, spacing, maxColumns);
         double columnWidth = Math.Max(0, (width - spacing * (columns - 1)) / columns);
         var heights = new double[columns];
         var children = context.Children;

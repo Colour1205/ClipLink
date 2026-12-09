@@ -1,6 +1,7 @@
 <Page x:Class="ClipLink.SettingsPage"
       xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:local="using:ClipLink"
       xmlns:controls="using:CommunityToolkit.WinUI.Controls"
       NavigationCacheMode="Required">
     <Grid>
@@ -9,18 +10,7 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- Header: stays put while the cards scroll. -->
-        <Grid Margin="{StaticResource PageMargin}">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" MaxWidth="{StaticResource PageMaxWidth}" />
-            </Grid.ColumnDefinitions>
-            <StackPanel>
-                <TextBlock Text="Settings" Style="{StaticResource TitleTextBlockStyle}" />
-                <InfoBar x:Name="StatusBanner" Margin="0,12,0,0" />
-            </StackPanel>
-        </Grid>
-
-        <ScrollViewer x:Name="Scroller" Grid.Row="1">
+        <ScrollViewer x:Name="Scroller" Grid.RowSpan="2">
             <Grid Margin="{StaticResource PageContentMargin}">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" MaxWidth="{StaticResource PageMaxWidth}" />
@@ -189,5 +179,18 @@
                 </StackPanel>
             </Grid>
         </ScrollViewer>
+
+        <!-- Header: stays put while the cards scroll under it. -->
+        <local:PageHeaderHost x:Name="Header">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" MaxWidth="{StaticResource PageMaxWidth}" />
+                </Grid.ColumnDefinitions>
+                <StackPanel>
+                    <TextBlock Text="Settings" Style="{StaticResource TitleTextBlockStyle}" />
+                    <InfoBar x:Name="StatusBanner" Margin="0,12,0,0" />
+                </StackPanel>
+            </Grid>
+        </local:PageHeaderHost>
     </Grid>
 </Page>

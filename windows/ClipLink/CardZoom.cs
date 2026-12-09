@@ -17,7 +17,7 @@ namespace ClipLink;
 // through it: a solid colour never matched, since the cards and the page are
 // see-through over the window's Mica (it showed a flat grey, unlike the card
 // it grew from). Instead the list is drawn again, live, everywhere but where
-// the view is - four strips around it, cut to its edge as it grows - and the
+// the view is - strips around it, cut to its edge as it grows - and the
 // list itself is hidden meanwhile. Inside the view there is only the window's
 // own backdrop, as there is under a card and under the page.
 //
@@ -63,7 +63,7 @@ internal sealed class CardZoom
     private readonly Image? flying;
     private readonly Compositor compositor;
     private readonly CompositionPropertySet zoom;
-    private readonly CompositionEasingFunction ease, sharp;
+    private readonly CompositionEasingFunction ease, sharp, fastOut;
     // Bumped by every start and stop: a zoom that was taken over (a close
     // started while it opened, a card tapped while it closed) lands nowhere.
     private int generation;
@@ -84,6 +84,10 @@ internal sealed class CardZoom
     private CompositionVisualSurface? listSurface;
     private bool stripsBound;
 
+    // Where the list's own content starts, from its top, when it scrolls
+    // under the page's header (its top padding): null or 0 when it doesn't.
+    public Func<double>? ListTop { get; init; }
+
     public CardZoom(FrameworkElement view, FrameworkElement content, FrameworkElement list, FrameworkElement backdrop,
         FrameworkElement cover, Image? flying)
     {
@@ -103,6 +107,7 @@ internal sealed class CardZoom
         if (flying != null) ElementCompositionPreview.SetIsTranslationEnabled(flying, true);
         ease = compositor.CreateCubicBezierEasingFunction(new Vector2(0.2f, 0.1f), new Vector2(0.2f, 1f));
         sharp = compositor.CreateCubicBezierEasingFunction(new Vector2(0.33f, 0f), new Vector2(0.67f, 1f));
+        fastOut = compositor.CreateCubicBezierEasingFunction(new Vector2(0f, 0f), new Vector2(0f, 1f));
     }
 
     // Grows the view out of the card. The view must already be laid out (and
@@ -301,7 +306,7 @@ internal sealed class CardZoom
         listSurface = compositor.CreateVisualSurface();
         listSurface.SourceVisual = VisualOf(list);
         var brush = compositor.CreateSurfaceBrush(listSurface);
-        strips = new SpriteVisual[4];
+        strips = new SpriteVisual[5];
         for (int i = 0; i < strips.Length; i++)
         {
             strips[i] = compositor.CreateSpriteVisual();
@@ -314,11 +319,13 @@ internal sealed class CardZoom
     }
 
     // The strips follow the view's edge by P: the view's place and size on
-    // screen are the same sums Bind gives its Translation, Scale and clip. The
-    // list, the view and the backdrop are laid out at one place (the same
-    // row), so only a Translation the list has on top of that (Nudge) moves
-    // its picture. Going back to a card that is gone, the list is shown whole
-    // and the view fades over it.
+    // screen are the same sums Bind gives its Translation, Scale and clip.
+    // The list, the view and the backdrop need not be laid out at one place
+    // (Synced's list starts under its header, its full view below it): the
+    // list's picture goes where the list is - with any Translation it has on
+    // top of its layout (Nudge) - and the view's edges are taken to the list's
+    // own coordinates. Going back to a card that is gone, the list is shown
+    // whole and the view fades over it.
     private void BindStrips(ZoomMorph.Rect? card, Vector2 offset, double pageW, double s0, double h0, double h1)
     {
         var size = new Vector2((float)list.ActualWidth, (float)list.ActualHeight);
@@ -330,11 +337,16 @@ internal sealed class CardZoom
             return;
         }
         listSurface.SourceSize = size;
-        var at = VisualOf(list).Properties.TryGetVector3("Translation", out var nudge) == CompositionGetValueStatus.Succeeded ? nudge : Vector3.Zero;
+        var nudge = VisualOf(list).Properties.TryGetVector3("Translation", out var moved) == CompositionGetValueStatus.Succeeded ? moved : Vector3.Zero;
+        // Where the list is, from the view's layout and from the backdrop's.
+        var listAt = LayoutOrigin(list) + new Vector2(nudge.X, nudge.Y);
+        var inView = listAt - LayoutOrigin(view);
+        var at = new Vector3(listAt - LayoutOrigin(backdrop), 0);
+        double listTop = ListTop?.Invoke() ?? 0;
         (string, double)[] scalars =
         {
             ("cx", c.X), ("cy", c.Y), ("ox", offset.X), ("oy", offset.Y), ("w", pageW), ("s0", s0),
-            ("h0", h0), ("h1", h1), ("lx", at.X), ("ly", at.Y), ("W", size.X), ("H", size.Y),
+            ("h0", h0), ("h1", h1), ("lx", inView.X), ("ly", inView.Y), ("W", size.X), ("H", size.Y), ("T", listTop),
         };
         // The view's edges, on the strip's own picture of the list.
         const string s = "(s0 + (1 - s0) * z.P)";
@@ -342,10 +354,18 @@ internal sealed class CardZoom
         const string top = "(cy + (oy - cy) * z.P - ly)";
         const string right = $"({left} + w * {s})";
         const string bottom = $"({top} + (h0 + (h1 - h0) * z.P) * {s})";
-        // Above, below, left of and right of the view: (left, top, right, bottom) insets.
+        // Above the view comes in two: what is under the page's header (down
+        // to the list's own top, T), and from there to the view. The header
+        // is taller while an item is open than over the list, so some of the
+        // list lies below the one but above the view's place: that is cut off
+        // as the view reaches its place - the open view never has the list's
+        // first lines (the strip's heading) showing over its top edge.
+        string ceiling = listTop > 0 ? $"Max(0, Min(T + (oy - ly - T) * z.P, {top}))" : "0";
+        // Above (twice), below, left of and right of the view: (left, top, right, bottom) insets.
         string[][] insets =
         {
-            new[] { "0", "0", "0", $"Max(0, H - {top})" },
+            new[] { "0", "0", "0", $"Max(0, H - Min(T, {top}))" },
+            new[] { "0", ceiling, "0", $"Max(0, H - {top})" },
             new[] { "0", $"Max(0, {bottom})", "0", "0" },
             new[] { "0", $"Max(0, {top})", $"Max(0, W - {left})", $"Max(0, H - {bottom})" },
             new[] { $"Max(0, {right})", $"Max(0, {top})", "0", $"Max(0, H - {bottom})" },
@@ -529,8 +549,11 @@ internal sealed class CardZoom
         }
         else
         {
-            Fade(VisualOf(content), null, 0f, 67, 0);
-            if (sprite != null) Fade(sprite, null, 1f, 83, 40);
+            // Out at once (most of it in the first frames): the view sweeps
+            // over what is above the card first - Synced's Files & media - and
+            // its text is not to be seen over that.
+            Fade(VisualOf(content), null, 0f, 50, 0, fastOut);
+            if (sprite != null) Fade(sprite, null, 1f, 83, 25);
         }
         batch.End();
 
@@ -557,12 +580,12 @@ internal sealed class CardZoom
     }
 
     // From (null: from wherever it is now) to, after delay.
-    private void Fade(Visual visual, float? from, float to, int durationMs, int delayMs)
+    private void Fade(Visual visual, float? from, float to, int durationMs, int delayMs, CompositionEasingFunction? curve = null)
     {
         var fade = compositor.CreateScalarKeyFrameAnimation();
         if (from is { } start) fade.InsertKeyFrame(0f, start);
         else fade.InsertExpressionKeyFrame(0f, "this.StartingValue");
-        fade.InsertKeyFrame(1f, to, sharp);
+        fade.InsertKeyFrame(1f, to, curve ?? sharp);
         fade.Duration = TimeSpan.FromMilliseconds(durationMs);
         if (delayMs > 0)
         {
