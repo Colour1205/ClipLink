@@ -31,7 +31,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsLayerScope
@@ -40,7 +39,6 @@ import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -401,7 +399,17 @@ internal class CardZoom(private val scope: CoroutineScope, private val sources: 
         shown = null
         closing = false
         vanish = false
-        atRest(active = false)
+        // Left looking closed - at the card, the card's picture over the view -
+        // never reset to how the open view looks. The view reads these as it
+        // is drawn, and a frame can be drawn before it is taken out of the
+        // composition: with the open view's values that frame was the whole
+        // detail page, flashing up just as the card had closed. open() and
+        // showAtRest() set them all again.
+        p = 0f
+        fade = 0f
+        cover = 1f
+        barShown = false
+        flying = false
         backdrop = 0f
         cardLayer = null
         cardHole = null
@@ -461,6 +469,11 @@ internal class CardZoom(private val scope: CoroutineScope, private val sources: 
 
     /** The zoom's place on the page, in the view's layer. */
     internal fun applyTo(layer: GraphicsLayerScope) = with(layer) {
+        // Gone, though still in the composition for a frame: nothing of it is drawn.
+        if (shown == null) {
+            alpha = 0f
+            return@with
+        }
         if (!active) {
             scaleX = 1f
             scaleY = 1f
@@ -555,24 +568,6 @@ private object NoTouchShape : Shape {
         Outline.Rectangle(Rect.Zero)
 }
 
-/**
- * The page behind a zoom: blurred as the view grows over it, sharp again as
- * it shrinks - never faded. Under a view that covers it, not drawn at all:
- * nothing of it can be seen, and a full-screen blur redrawn under every frame
- * of the view would cost for nothing.
- */
-internal fun Modifier.zoomBackdrop(zoom: CardZoom, blurRadius: Float): Modifier = graphicsLayer {
-    val covered = zoom.coversPage
-    val level = zoom.backdrop.coerceIn(0f, 1f)
-    alpha = if (covered) 0f else 1f
-    renderEffect = if (level > 0f && !covered) {
-        BlurEffect(blurRadius * level, blurRadius * level, TileMode.Clamp)
-    } else {
-        null
-    }
-    clip = true
-}
-
 /** The darkening of the page behind a zoom, over it. Takes no touches. */
 @Composable
 internal fun ZoomDim(zoom: CardZoom) {
@@ -665,7 +660,8 @@ internal fun ZoomOverlay(zoom: CardZoom, page: Color, content: @Composable (key:
     Spacer(
         Modifier
             .fillMaxSize()
-            .drawBehind { drawLayer(recorded) },
+            // The recording is a frame old: once the view is gone it is not drawn again.
+            .drawBehind { if (zoom.shown != null) drawLayer(recorded) },
     )
 }
 
