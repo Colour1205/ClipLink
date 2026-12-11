@@ -134,8 +134,21 @@ class DeviceSettings(context: Context) {
             edit.commit()
         }
 
+    /**
+     * The Discoverability setting as stored: "on", "when_pairing" or "off"
+     * (see [io.uaena.cliplink.engine.Discoverability]), null when never set.
+     * commit(), as for [autoConnect]: the engine's network threads read the
+     * value it keeps right after this is written.
+     */
+    var discoverability: String?
+        get() = prefs.getString(DISCOVERABILITY_KEY, null)
+        set(value) {
+            prefs.edit().putString(DISCOVERABILITY_KEY, value).commit()
+        }
+
     private companion object {
         const val AUTO_CONNECT_KEY = "auto_connect"
+        const val DISCOVERABILITY_KEY = "discoverability"
         const val DEVICE_NAME_KEY = "device_name"
         const val TAILSCALE_IP_KEY = "tailscale_ip"
         const val KEEP_ALIVE_KEY = "keep_alive"

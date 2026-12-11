@@ -54,6 +54,12 @@ class Discovery {
      * captured once. Each can change while running - a passcode set later, a
      * Tailscale IP typed in, the device renamed - and must take effect
      * without a restart.
+     *
+     * The same goes for the Discoverability gates, asked at every send:
+     * [broadcasting] - whether to broadcast at all; [answers] - whether a
+     * heard beacon gets ours back; [hiddenTargets] - where the beacon goes by
+     * unicast while not broadcasting (paired devices only). Listening never
+     * stops: it is how a hidden device still hears the devices it is paired with.
      */
     suspend fun start(
         deviceId: String,
@@ -61,6 +67,9 @@ class Discovery {
         proof: () -> String?,
         ownAddress: () -> String?,
         ownName: () -> String?,
+        broadcasting: () -> Boolean = { true },
+        answers: (Beacon) -> Boolean = { true },
+        hiddenTargets: () -> List<String> = { emptyList() },
     ) = withContext(Dispatchers.IO) {
         stop()
 
@@ -79,14 +88,19 @@ class Discovery {
         scope = discoveryScope
 
         val beaconText = { build(tcpPort, deviceId, proof(), ownAddress(), ownName()) }
-        discoveryScope.launch { receiveLoop(udp, deviceId, beaconText) }
-        discoveryScope.launch { sendLoop(udp, deviceId, tcpPort, proof, ownAddress, ownName) }
+        discoveryScope.launch { receiveLoop(udp, deviceId, beaconText, answers) }
+        discoveryScope.launch { sendLoop(udp, beaconText, broadcasting, hiddenTargets) }
     }
 
     /** Each sender heard gets this device's beacon back by unicast (see [BeaconReplies]). */
     private val replies = BeaconReplies()
 
-    private suspend fun receiveLoop(udp: DatagramSocket, deviceId: String, beaconText: () -> String) {
+    private suspend fun receiveLoop(
+        udp: DatagramSocket,
+        deviceId: String,
+        beaconText: () -> String,
+        answers: (Beacon) -> Boolean,
+    ) {
         val buffer = ByteArray(2048)
         while (currentCoroutineContext().isActive) {
             try {
@@ -96,7 +110,7 @@ class Discovery {
                 val beacon = parse(text, packet.address?.hostAddress ?: "") ?: continue
                 onPeer?.invoke(beacon)
                 val sender = packet.address
-                if (sender != null && beacon.deviceId != deviceId &&
+                if (sender != null && beacon.deviceId != deviceId && answers(beacon) &&
                     replies.shouldReply(beacon.senderIp, System.currentTimeMillis())
                 ) {
                     val bytes = beaconText().toByteArray(Charsets.UTF_8)
@@ -122,21 +136,35 @@ class Discovery {
         }
     }
 
+    /**
+     * Every [SEND_INTERVAL_MS]: the broadcast, or - while hidden - the beacon
+     * sent to each of [hiddenTargets] every [HIDDEN_SEND_EVERY]th time. Each
+     * target is sent to on its own: one unreachable address must not keep
+     * the beacon from the rest.
+     */
     private suspend fun sendLoop(
         udp: DatagramSocket,
-        deviceId: String,
-        tcpPort: Int,
-        proof: () -> String?,
-        ownAddress: () -> String?,
-        ownName: () -> String?,
+        beaconText: () -> String,
+        broadcasting: () -> Boolean,
+        hiddenTargets: () -> List<String>,
     ) {
         val broadcast = InetAddress.getByName(BROADCAST_ADDRESS)
         var alreadyReported = false
+        var tick = 0L
         while (currentCoroutineContext().isActive) {
             try {
-                val message = build(tcpPort, deviceId, proof(), ownAddress(), ownName())
-                val bytes = message.toByteArray(Charsets.UTF_8)
-                udp.send(DatagramPacket(bytes, bytes.size, broadcast, Protocol.UDP_PORT))
+                val bytes = beaconText().toByteArray(Charsets.UTF_8)
+                if (broadcasting()) {
+                    udp.send(DatagramPacket(bytes, bytes.size, broadcast, Protocol.UDP_PORT))
+                } else if (tick % HIDDEN_SEND_EVERY == 0L) {
+                    for (target in hiddenTargets()) {
+                        try {
+                            udp.send(DatagramPacket(bytes, bytes.size, InetAddress.getByName(target), Protocol.UDP_PORT))
+                        } catch (e: java.io.IOException) {
+                            if (udp.isClosed) return
+                        }
+                    }
+                }
                 alreadyReported = false
             } catch (e: CancellationException) {
                 throw e
@@ -151,6 +179,7 @@ class Discovery {
                     onError?.invoke("send", e)
                 }
             }
+            tick++
             delay(SEND_INTERVAL_MS)
         }
     }
@@ -174,6 +203,9 @@ class Discovery {
     companion object {
         private const val BROADCAST_ADDRESS = "255.255.255.255"
         private const val SEND_INTERVAL_MS = 2000L
+
+        /** While hidden, the beacon goes to paired devices every 3rd interval (6 s): enough to be found within a peer's 30 s beacon window. */
+        private const val HIDDEN_SEND_EVERY = 3L
 
         /** Longest a device id, a proof and an address may be in a beacon - the real ones are 124, 44 and 15 characters. */
         const val MAX_ID_LENGTH = 256
