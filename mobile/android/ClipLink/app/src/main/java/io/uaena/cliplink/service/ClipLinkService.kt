@@ -80,7 +80,10 @@ class ClipLinkService : Service() {
         }
 
         val engine = ClipLinkApplication.engine()
-        if (!engine.deviceSettings.keepAlive) {
+        // Not before the privacy policy is agreed to: a service the system
+        // revives (sticky) from an install that predates the consent would
+        // otherwise start syncing behind the first-launch sheet.
+        if (!engine.deviceSettings.keepAlive || !engine.deviceSettings.privacyAgreed) {
             // Keep-alive was switched off since this start was queued (an on
             // and an off in quick succession), or this is the sticky revival of
             // a service the user has since turned off. The foreground call above
