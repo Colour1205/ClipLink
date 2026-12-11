@@ -114,7 +114,9 @@ fun AutoConnectScreen(
 private fun SetPasscodeDialog(busy: Boolean, onSet: (String) -> Unit, onDismiss: () -> Unit) {
     // Not saved, like PasscodeGroup's field: a passcode never goes into the saved state.
     var passphrase by remember { mutableStateOf("") }
-    val set = { if (canSetPasscode(passphrase, busy)) onSet(passphrase) }
+    val set = fieldSubmit {
+        canSetPasscode(passphrase, busy).also { ok -> if (ok) onSet(passphrase) }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Set passcode") },

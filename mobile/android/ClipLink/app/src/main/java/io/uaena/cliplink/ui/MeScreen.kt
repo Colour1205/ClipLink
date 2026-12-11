@@ -48,7 +48,7 @@ data class MeState(
 )
 
 data class MeActions(
-    val onSaveTailscaleIp: (String) -> Unit,
+    val onSaveTailscaleIp: (String) -> Boolean,
     val onSaveDeviceName: (String) -> Unit,
     val onKeepAliveChange: (Boolean) -> Unit,
     val onAutoApplyChange: (Boolean) -> Unit,
@@ -94,7 +94,10 @@ fun MeScreen(
                     onValueChange = { deviceName = it },
                     label = "Device name",
                     saveDescription = "Save device name",
-                    onSave = { actions.onSaveDeviceName(deviceName) },
+                    onSave = {
+                        actions.onSaveDeviceName(deviceName)
+                        true
+                    },
                     // Empty field = the phone's own name, so show which one that is.
                     placeholder = state.defaultDeviceName,
                 )

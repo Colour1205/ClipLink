@@ -10,7 +10,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import io.uaena.cliplink.ui.icons.Icons
@@ -18,7 +17,8 @@ import io.uaena.cliplink.ui.icons.filled.Check
 
 /**
  * A one-line text field inside a settings group, saved by the check at its end
- * or by the keyboard's Done. Either one also puts the keyboard away.
+ * or by the keyboard's Done. [onSave] returns whether the text was taken; taken,
+ * the field lets go of focus and the keyboard goes away.
  */
 @Composable
 fun SavableField(
@@ -26,15 +26,11 @@ fun SavableField(
     onValueChange: (String) -> Unit,
     label: String,
     saveDescription: String,
-    onSave: () -> Unit,
+    onSave: () -> Boolean,
     placeholder: String? = null,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
 ) {
-    val focusManager = LocalFocusManager.current
-    val save = {
-        onSave()
-        focusManager.clearFocus()
-    }
+    val save = fieldSubmit(onSave)
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,

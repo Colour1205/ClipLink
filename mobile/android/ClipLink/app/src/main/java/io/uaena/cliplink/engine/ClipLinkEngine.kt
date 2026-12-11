@@ -1439,21 +1439,22 @@ class ClipLinkEngine(context: Context) {
      * accepted (IPv6 would need an encoding the other platforms don't have);
      * anything else is refused and the previous value kept. Blank clears it.
      */
-    fun saveTailscaleIp(ip: String) {
+    fun saveTailscaleIp(ip: String): Boolean {
         val trimmed = ip.trim()
         if (trimmed.isEmpty()) {
             deviceSettings.tailscaleIp = ""
             _tailscaleIp.value = ""
-            return
+            return true
         }
         val valid = Ipv4.normalize(trimmed)
         if (valid == null) {
             log("Tailscale address not saved: not an IPv4 address")
             showToast("Enter an IPv4 address, like 100.64.0.1.")
-            return
+            return false
         }
         deviceSettings.tailscaleIp = valid
         _tailscaleIp.value = valid
+        return true
     }
 
     /** Blank clears the override, and the phone's own name is used again. */

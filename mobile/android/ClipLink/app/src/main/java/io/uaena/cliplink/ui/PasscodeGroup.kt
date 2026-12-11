@@ -67,11 +67,7 @@ fun PasscodeField(
             }
         },
         keyboardOptions = PasscodeKeyboard,
-        // Done still puts the keyboard away, as it did before it also set the passcode.
-        keyboardActions = KeyboardActions(onDone = {
-            onDone()
-            defaultKeyboardAction(ImeAction.Done)
-        }),
+        keyboardActions = KeyboardActions(onDone = { onDone() }),
         modifier = modifier.fillMaxWidth(),
     )
 }
@@ -92,10 +88,12 @@ fun PasscodeGroup(
     // Bundle (which can be written to disk when the process is killed), so a
     // recreation clears this field and hides it again.
     var passphrase by remember { mutableStateOf("") }
-    val set = {
-        if (canSetPasscode(passphrase, busy)) {
-            onSet(passphrase)
-            passphrase = ""
+    val set = fieldSubmit {
+        canSetPasscode(passphrase, busy).also { ok ->
+            if (ok) {
+                onSet(passphrase)
+                passphrase = ""
+            }
         }
     }
 

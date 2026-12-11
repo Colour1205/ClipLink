@@ -37,10 +37,13 @@ fun AddressDialog(
         if (dialled && !connecting) onDismiss()
     }
     val canConnect = typed.isNotBlank() && !connecting
-    fun submit() {
-        if (!canConnect) return
-        dialled = true
-        onConnect(typed)
+    val submit = fieldSubmit {
+        canConnect.also { ok ->
+            if (ok) {
+                dialled = true
+                onConnect(typed)
+            }
+        }
     }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -63,7 +66,7 @@ fun AddressDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = { submit() },
+                onClick = submit,
                 enabled = canConnect,
             ) {
                 IconLabel(Icons.Outlined.Link, if (connecting) "Connecting…" else "Connect")
