@@ -98,7 +98,9 @@ import { PairingQrCard } from '../ui/pairing/PairingQrCard';
 import { NearbyList } from '../ui/pairing/NearbyList';
 import { PAIRING_ACTIONS_GAP, PAIRING_ACTIONS_HEIGHT, PairingActions } from '../ui/pairing/PairingActions';
 import { PAIRING_NEARBY, PairingSwitchParams } from '../ui/pairing/PairingSwitch';
-import { DiscoverabilityChipParams, PAIRING_HEADER_SLOT_HEIGHT, PairingHeaderParams, makePairingHeaderSlot } from '../ui/pairing/PairingHeader';
+import { PAIRING_HEADER_SLOT_HEIGHT, makePairingHeaderSlot } from '../ui/pairing/PairingHeader';
+import { DiscoverabilityBarParams, makeDiscoverabilityBar } from '../ui/pairing/DiscoverabilityBarSelect';
+import { TitleBarStack, withStack } from '../ui/TitleBarStack';
 import { DiscoverabilitySelect } from '../ui/DiscoverabilitySelect';
 import { DEFAULT_DISCOVERABILITY, Discoverability } from '../identity/Discoverability';
 import { StrangerVisibility } from '../networking/StrangerVisibility';
@@ -1161,10 +1163,11 @@ struct Index {
     this.deviceFilter.attach(this.getUIContext(), (id: string) => { this.selectDeviceFilter(id); });
     this.pairingSwitch.onPick = (index: number) => { this.pickPairingView(index); };
     this.pairingSwitch.accent = this.accent();
-    this.discoverabilityChip.onPick = (mode: Discoverability) => { void this.strangers.pickMode(mode); };
-    this.discoverabilityChip.accent = this.accent();
-    this.discoverabilityChip.tint = this.accentTint();
-    this.pairingSlot = makePairingHeaderSlot(this.getUIContext(), new PairingHeaderParams(this.pairingSwitch, this.discoverabilityChip));
+    this.discoverabilityBar.onPick = (mode: Discoverability) => { void this.strangers.pickMode(mode); };
+    this.discoverabilityBar.accent = this.accent();
+    this.discoverabilityBar.tint = this.accentTint();
+    this.pairingSlot = makePairingHeaderSlot(this.getUIContext(), this.pairingSwitch);
+    this.pairingBarStack = makeDiscoverabilityBar(this.getUIContext(), this.discoverabilityBar);
     try {
       const ctx = getContext(this) as common.UIAbilityContext;
       // First, before this run stores anything: it tells an upgrade from a fresh install.
@@ -1188,7 +1191,7 @@ struct Index {
     } catch (e) {
       // unreadable - stays On, as every build before the setting
     }
-    this.discoverabilityChip.mode = this.discoverability;
+    this.discoverabilityBar.mode = this.discoverability;
     try {
       this.reduceMotion = accessibility.isAnimationReduceEnabledSync();
       AppStorage.setOrCreate<boolean>(REDUCE_MOTION_KEY, this.reduceMotion);
@@ -1744,6 +1747,7 @@ struct Index {
     this.stopTransferTicker();
     this.deviceFilter.dispose();
     this.pairingSlot?.dispose();
+    this.pairingBarStack?.dispose();
     try {
       accessibility.offAnimationReduceStateChange(this.onAnimationReduce);
     } catch (e) {
@@ -1825,7 +1829,7 @@ struct Index {
       withdrawStrangerRequest: (): void => { this.withdrawStrangerRequest(); },
       applyMode: (mode: Discoverability): void => {
         this.discoverability = mode;
-        this.discoverabilityChip.mode = mode;
+        this.discoverabilityBar.mode = mode;
       },
       storeMode: (mode: Discoverability): Promise<void> =>
         this.deviceSettings.setDiscoverability(getContext(this) as common.UIAbilityContext, mode),
@@ -1852,9 +1856,11 @@ struct Index {
   // What the switch in the pairing title bar follows; see TitleBarSlot for why
   // the slot is a plain field.
   private pairingSwitch: PairingSwitchParams = new PairingSwitchParams();
-  private pairingSlot: TitleBarSlot<PairingHeaderParams> | null = null;
-  // What the Discoverability chip under the switch follows (ui/pairing/PairingHeader.ets).
-  private discoverabilityChip: DiscoverabilityChipParams = new DiscoverabilityChipParams();
+  private pairingSlot: TitleBarSlot<PairingSwitchParams> | null = null;
+  // The Discoverability select at the bar's right end, and what it follows
+  // (ui/pairing/DiscoverabilityBarSelect.ets).
+  private pairingBarStack: TitleBarStack<DiscoverabilityBarParams> | null = null;
+  private discoverabilityBar: DiscoverabilityBarParams = new DiscoverabilityBarParams();
   // The layout pairing was pushed in: one column on devicesNavStack, the split
   // on devicesSplitStack (its right pane).
   private pairingInSplit: boolean = false;
@@ -1917,8 +1923,8 @@ struct Index {
   // The pairing switch lives in a title-bar slot and cannot read accent().
   onAccentThemeChanged(): void {
     this.pairingSwitch.accent = this.accent();
-    this.discoverabilityChip.accent = this.accent();
-    this.discoverabilityChip.tint = this.accentTint();
+    this.discoverabilityBar.accent = this.accent();
+    this.discoverabilityBar.tint = this.accentTint();
   }
 
   private pickPairingView(index: number): void {
@@ -5323,6 +5329,7 @@ struct Index {
   onColorModeChanged(): void {
     this.deviceFilter.updateConfiguration();
     this.pairingSlot?.updateConfiguration();
+    this.pairingBarStack?.updateConfiguration();
   }
 
   // ---- stacks: the items one history batch brought, as one card ----
@@ -7099,9 +7106,11 @@ struct Index {
     return chips === null ? options : withBottomSlot(options, chips.bottom);
   }
 
-  // Pair a device's title, with the Nearby | This device switch under it.
+  // Pair a device's title, the Discoverability select at its right end, and
+  // the Nearby | This device switch under it.
   private pairingTitleBar(): HdsNavigationTitleBarOptions {
-    const options: HdsNavigationTitleBarOptions = this.hdsTitleBar($r('app.string.me_qr_scan'), false, []);
+    let options: HdsNavigationTitleBarOptions = this.hdsTitleBar($r('app.string.me_qr_scan'), false, []);
+    if (this.pairingBarStack !== null) options = withStack(options, this.pairingBarStack);
     return this.pairingSlot === null ? options : withBottomSlot(options, this.pairingSlot.bottom);
   }
 

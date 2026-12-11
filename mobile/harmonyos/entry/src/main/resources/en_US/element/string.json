@@ -665,6 +665,10 @@
       "value": "When pairing"
     },
     {
+      "name": "discoverability_with_mode",
+      "value": "Discoverability: %1$s"
+    },
+    {
       "name": "pairing_this_device",
       "value": "This device"
     },
