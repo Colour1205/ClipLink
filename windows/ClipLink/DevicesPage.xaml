@@ -243,26 +243,21 @@
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
-            <!-- Nearby or this PC's code; under it, Discoverability as it is now,
-                 whose menu changes it (DiscoverabilityButton). -->
-            <StackPanel Margin="36,12,36,4" Spacing="8" HorizontalAlignment="Left">
-                <controls:Segmented x:Name="PairSwitch" SelectionMode="Single"
-                                    HorizontalAlignment="Left"
-                                    AutomationProperties.Name="Pair with"
-                                    SelectionChanged="PairSwitch_SelectionChanged">
-                    <controls:SegmentedItem Content="Nearby">
-                        <controls:SegmentedItem.Icon>
-                            <FontIcon Glyph="&#xE701;" />
-                        </controls:SegmentedItem.Icon>
-                    </controls:SegmentedItem>
-                    <controls:SegmentedItem Content="This device">
-                        <controls:SegmentedItem.Icon>
-                            <FontIcon Glyph="&#xED14;" />
-                        </controls:SegmentedItem.Icon>
-                    </controls:SegmentedItem>
-                </controls:Segmented>
-                <DropDownButton x:Name="DiscoverabilityPicker" />
-            </StackPanel>
+            <controls:Segmented x:Name="PairSwitch" SelectionMode="Single" Margin="36,12,36,4"
+                                HorizontalAlignment="Left"
+                                AutomationProperties.Name="Pair with"
+                                SelectionChanged="PairSwitch_SelectionChanged">
+                <controls:SegmentedItem Content="Nearby">
+                    <controls:SegmentedItem.Icon>
+                        <FontIcon Glyph="&#xE701;" />
+                    </controls:SegmentedItem.Icon>
+                </controls:SegmentedItem>
+                <controls:SegmentedItem Content="This device">
+                    <controls:SegmentedItem.Icon>
+                        <FontIcon Glyph="&#xED14;" />
+                    </controls:SegmentedItem.Icon>
+                </controls:SegmentedItem>
+            </controls:Segmented>
 
             <!-- Pasting pairing info: how it went. -->
             <StackPanel Grid.Row="1" Margin="36,4,36,0">
@@ -381,6 +376,11 @@
                         <BreadcrumbBar x:Name="PairTitle" Style="{StaticResource PageBreadcrumb}" Visibility="Collapsed" ItemClicked="PairTitle_ItemClicked" />
                         <!-- One device in full: "Devices > Name", Devices going back. -->
                         <BreadcrumbBar x:Name="DetailTitle" Style="{StaticResource PageBreadcrumb}" Visibility="Collapsed" ItemClicked="DetailTitle_ItemClicked" />
+                        <!-- In the pairing view: Discoverability as it is now, whose
+                             menu changes it (DiscoverabilityButton). -->
+                        <DropDownButton x:Name="DiscoverabilityPicker" Grid.Column="1"
+                                        VerticalAlignment="Center" Margin="12,0,0,0"
+                                        Visibility="Collapsed" />
                         <Button x:Name="AddDeviceButton" Grid.Column="1"
                                 Style="{StaticResource AccentButtonStyle}"
                                 VerticalAlignment="Center" Margin="12,0,0,0"
