@@ -31,7 +31,10 @@ public sealed partial class SyncedPage
         // (Handled ones too: the card's container and a tile's button handle the press.)
         ListContent.AddHandler(PointerPressedEvent, new PointerEventHandler(Face_PointerPressed), true);
         AddHandler(PointerMovedEvent, new PointerEventHandler(Face_PointerMoved), true);
-        AddHandler(PointerReleasedEvent, new PointerEventHandler((_, _) => pressedCard = null), true);
+        AddHandler(PointerReleasedEvent, new PointerEventHandler(Face_PointerReleased), true);
+        // (Only the menu: the press itself has to last until the scroller's
+        // pan starts, which may come after this, so the pan can be called off.)
+        AddHandler(PointerCanceledEvent, new PointerEventHandler((_, _) => menuOnRelease = null), true);
         ListScroller.DirectManipulationStarted += Scroller_DirectManipulationStarted;
         MediaScroller.DirectManipulationStarted += Scroller_DirectManipulationStarted;
     }
@@ -44,12 +47,27 @@ public sealed partial class SyncedPage
     // is for.
     private void Scroller_DirectManipulationStarted(object? sender, object e)
     {
-        if (pressedCard is { } press && !press.TakesPan()) pressedCard = null;
+        if (pressedCard is { } press && !press.TakesPan()) EndPress();
+    }
+
+    // The press became a drag or a scroll, or was called off: it no longer
+    // opens the card's menu as it lets go either (SyncedPage.CardMenu.cs).
+    private void EndPress()
+    {
+        pressedCard = null;
+        menuOnRelease = null;
+    }
+
+    private void Face_PointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        bool pending = pressedCard != null;
+        pressedCard = null;
+        ShowMenuOnRelease(pending);
     }
 
     private void Face_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        pressedCard = null;
+        EndPress();
         if (!e.GetCurrentPoint(ListContent).Properties.IsLeftButtonPressed) return;
         // A card's buttons (and the stack's handle, which isn't in the card) don't drag.
         for (var at = e.OriginalSource as DependencyObject; at != null && at != ListContent; at = VisualTreeHelper.GetParent(at))
@@ -69,20 +87,25 @@ public sealed partial class SyncedPage
         // One at a time: an earlier one may still be waiting for its file.
         if (dragging)
         {
-            pressedCard = null;
+            EndPress();
             return;
         }
         var point = e.GetCurrentPoint(ListContent);
         if (!point.Properties.IsLeftButtonPressed)
         {
-            pressedCard = null;
+            EndPress();
             return;
         }
         if (!press.HasMovedTo(point.Position)) return;
-        pressedCard = null;
+        EndPress();
         // A finger moving at once is scrolling, where the scroller didn't
         // take it (across the page's list, say).
         if (!press.Drags) return;
+        // A pen's or a held finger's scroller may not have started panning
+        // yet (it waits for a longer move than a drag does): called off now,
+        // or it would start under the drag, take the pointer and end it
+        // with nothing dropped. (Nothing to call off is fine.)
+        if (press.Pointer != DragStart.Pointer.Mouse) press.Source.CancelDirectManipulations();
         // Until the drag is over (dropped, or never started): letting go
         // meanwhile is not a click on the card.
         dragging = dragReleaseUnseen = true;
@@ -105,7 +128,7 @@ public sealed partial class SyncedPage
 
     private void Card_DragStarting(UIElement sender, DragStartingEventArgs args)
     {
-        pressedCard = null;
+        EndPress();
         ActionClicked();
         StartDrag(CardOf(sender), args);
     }

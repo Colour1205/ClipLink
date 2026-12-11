@@ -249,7 +249,12 @@
         <!-- List: what it is, when, where from, and the buttons along the
              top; the content under them. -->
         <DataTemplate x:Key="ListCard" x:DataType="local:HistoryCard">
-            <ItemContainer CornerRadius="4" AutomationProperties.Name="{x:Bind AutomationName, Mode=OneWay}">
+            <!-- The ring, the hover fill and the focus ring keep to the card's
+                 own border, not its stack's tail (CardContainer.xaml). -->
+            <ItemContainer Style="{StaticResource CardContainer}" CornerRadius="{x:Bind StackItemCornerRadius, Mode=OneWay}"
+                           Padding="{x:Bind StackCardMargin, Mode=OneWay}"
+                           FocusVisualMargin="{x:Bind StackCardMargin, Mode=OneWay}"
+                           AutomationProperties.Name="{x:Bind AutomationName, Mode=OneWay}">
                 <!-- A stack (items that arrived together) is this card with
                      room under it for the layers and the handle; the
                      adornment is only there while the card is one. -->
@@ -303,7 +308,12 @@
         <!-- Grid: the content first (a card's job is showing it), then when
              and where from, and the buttons, along the bottom. -->
         <DataTemplate x:Key="GridCard" x:DataType="local:HistoryCard">
-            <ItemContainer CornerRadius="4" AutomationProperties.Name="{x:Bind AutomationName, Mode=OneWay}">
+            <!-- The ring, the hover fill and the focus ring keep to the card's
+                 own border, not its stack's tail (CardContainer.xaml). -->
+            <ItemContainer Style="{StaticResource CardContainer}" CornerRadius="{x:Bind StackItemCornerRadius, Mode=OneWay}"
+                           Padding="{x:Bind StackCardMargin, Mode=OneWay}"
+                           FocusVisualMargin="{x:Bind StackCardMargin, Mode=OneWay}"
+                           AutomationProperties.Name="{x:Bind AutomationName, Mode=OneWay}">
                 <Grid>
                     <Border x:Name="CardFace" Style="{StaticResource CardBorder}" Padding="12,12,6,6"
                             Margin="{x:Bind StackCardMargin, Mode=OneWay}" Tag="{x:Bind}"
