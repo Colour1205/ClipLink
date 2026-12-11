@@ -7,6 +7,7 @@
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
+                <ResourceDictionary Source="ms-appx:///CardContainer.xaml" />
             </ResourceDictionary.MergedDictionaries>
 
             <!-- Page content (36 px in from the sides): at most this wide,

@@ -166,7 +166,14 @@ public sealed class HistoryCard : Observable
     public bool IsStacked => StackHidden > 0;
     // Layers peeking out behind the card: one for a stack of two, else two.
     public int StackLayers => Math.Min(2, StackHidden);
+    // (Also the inset of the card's list item's ring, fills and focus ring,
+    // and what its bottom corners are rounder by: CardContainer.xaml.)
     public Thickness StackCardMargin => new(0, 0, 0, IsStacked ? StackTail : 0);
+    public CornerRadius StackItemCornerRadius => IsStacked
+        ? new(CardRadius, CardRadius, CardRadius + StackTail / 2, CardRadius + StackTail / 2)
+        : new(CardRadius);
+    // A card's corners: ControlCornerRadius, as CardBorder has them.
+    private const double CardRadius = 4;
     public double StackHandleHeight => IsStacked ? StackHandleRow : 0;
     public string StackBadge => StackText.Badge(StackHidden);
     public string StackHandleName => StackText.ExpandName(StackHidden);
@@ -176,7 +183,7 @@ public sealed class HistoryCard : Observable
         if (StackBatchId == batchId && StackHidden == hidden) return;
         StackBatchId = batchId;
         StackHidden = hidden;
-        Raise(nameof(StackBatchId), nameof(StackHidden), nameof(IsStacked), nameof(StackLayers), nameof(StackCardMargin),
+        Raise(nameof(StackBatchId), nameof(StackHidden), nameof(IsStacked), nameof(StackLayers), nameof(StackCardMargin), nameof(StackItemCornerRadius),
             nameof(StackHandleHeight), nameof(StackBadge), nameof(StackHandleName));
     }
 
