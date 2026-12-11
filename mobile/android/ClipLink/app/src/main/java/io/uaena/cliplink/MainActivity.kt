@@ -44,7 +44,6 @@ import io.uaena.cliplink.ui.theme.ClipLinkTheme
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -54,8 +53,6 @@ class MainActivity : ComponentActivity() {
 
     /** What the Pair screen's Connect is doing - in a ViewModel so a rotation neither cancels nor loses it. */
     private val pairModel: PairViewModel by viewModels()
-
-    private val uiPrefs by lazy { getSharedPreferences("cliplink_ui", MODE_PRIVATE) }
 
     /**
      * A pairing link ClipLink was opened with - a scanner read another
@@ -78,21 +75,9 @@ class MainActivity : ComponentActivity() {
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
-    ) { granted ->
-        // ACCESS_LOCAL_NETWORK being denied doesn't produce an error anywhere -
-        // UDP sends fail with EPERM and TCP dials just hang - so it has to be
-        // called out here or it presents as "no devices exist". Said once, not
-        // on every launch for as long as it stays denied (the Synced screen's
-        // status pill keeps saying it, and opens the settings).
-        when (granted[Manifest.permission.ACCESS_LOCAL_NETWORK]) {
-            false -> if (!uiPrefs.getBoolean(KEY_LOCAL_NETWORK_NOTICE, false)) {
-                uiPrefs.edit().putBoolean(KEY_LOCAL_NETWORK_NOTICE, true).apply()
-                engine.showToast("Allow Nearby devices in App info.")
-            }
-
-            true -> uiPrefs.edit().putBoolean(KEY_LOCAL_NETWORK_NOTICE, false).apply()
-            null -> Unit
-        }
+    ) {
+        // Nothing to say here: a denied ACCESS_LOCAL_NETWORK shows on the
+        // Synced screen's status pill, which also opens the settings.
     }
 
     private val pickFileLauncher = registerForActivityResult(
@@ -368,10 +353,6 @@ class MainActivity : ComponentActivity() {
         // Only what isn't granted yet: asking for a granted one is a pointless
         // round trip, and every launch asked.
         wanted.removeAll { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
-        // Granted since the notice was shown: say it again if it is taken away.
-        if (Manifest.permission.ACCESS_LOCAL_NETWORK !in wanted) {
-            uiPrefs.edit().putBoolean(KEY_LOCAL_NETWORK_NOTICE, false).apply()
-        }
         if (wanted.isNotEmpty()) {
             permissionLauncher.launch(wanted.toTypedArray())
         }
@@ -408,13 +389,7 @@ class MainActivity : ComponentActivity() {
     private fun shareItem(item: SyncedItem) {
         if (shareJob?.isActive == true) return // a double tap: one sheet is enough
         shareJob = lifecycleScope.launch {
-            // Only say so if it takes a while - a big file copy can.
-            val hint = launch {
-                delay(SHARE_HINT_DELAY_MS)
-                engine.showToast("Getting it ready to share…")
-            }
             val payload = withContext(Dispatchers.IO) { engine.clipboard.prepareShare(item.entry) }
-            hint.cancel()
 
             val send = Intent(Intent.ACTION_SEND).apply { addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             when (payload) {
@@ -507,12 +482,6 @@ class MainActivity : ComponentActivity() {
         }
 
     private companion object {
-        /** Set once the "local network access is off" toast has been shown; cleared when it is granted. */
-        const val KEY_LOCAL_NETWORK_NOTICE = "local_network_notice_shown"
-
-        /** How long preparing a share takes before the user is told it is. */
-        const val SHARE_HINT_DELAY_MS = 700L
-
         /** [pendingSave] over a recreation. */
         const val KEY_PENDING_SAVE = "pending_save"
     }

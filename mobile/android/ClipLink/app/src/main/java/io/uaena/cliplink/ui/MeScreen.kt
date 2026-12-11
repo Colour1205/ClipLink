@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -22,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.uaena.cliplink.engine.Discoverability
 import io.uaena.cliplink.engine.fingerprintOf
@@ -46,7 +48,7 @@ data class MeState(
 )
 
 data class MeActions(
-    val onSaveTailscaleIp: (String) -> Unit,
+    val onSaveTailscaleIp: (String) -> Boolean,
     val onSaveDeviceName: (String) -> Unit,
     val onKeepAliveChange: (Boolean) -> Unit,
     val onAutoApplyChange: (Boolean) -> Unit,
@@ -54,6 +56,9 @@ data class MeActions(
     val onDynamicColorChange: (Boolean) -> Unit,
     val onClearHistory: () -> Unit,
 )
+
+/** An address, not words: never corrected, learned or suggested. */
+private val TailscaleKeyboard = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false)
 
 @Composable
 fun MeScreen(
@@ -89,7 +94,10 @@ fun MeScreen(
                     onValueChange = { deviceName = it },
                     label = "Device name",
                     saveDescription = "Save device name",
-                    onSave = { actions.onSaveDeviceName(deviceName) },
+                    onSave = {
+                        actions.onSaveDeviceName(deviceName)
+                        true
+                    },
                     // Empty field = the phone's own name, so show which one that is.
                     placeholder = state.defaultDeviceName,
                 )
@@ -125,6 +133,7 @@ fun MeScreen(
                     label = "Tailscale IP",
                     saveDescription = "Save Tailscale IP",
                     onSave = { actions.onSaveTailscaleIp(tailscale) },
+                    keyboardOptions = TailscaleKeyboard,
                 )
             }
         }
