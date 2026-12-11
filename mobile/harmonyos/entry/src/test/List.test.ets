@@ -29,6 +29,7 @@ import rootTabsTest from './RootTabs.test';
 import beaconRepliesTest from './BeaconReplies.test';
 import entryBatchTest from './EntryBatch.test';
 import peerCapsTest from './PeerCaps.test';
+import discoverabilityTest from './Discoverability.test';
 
 export default function testsuite() {
   localUnitTest();
@@ -62,4 +63,5 @@ export default function testsuite() {
   beaconRepliesTest();
   entryBatchTest();
   peerCapsTest();
+  discoverabilityTest();
 }
