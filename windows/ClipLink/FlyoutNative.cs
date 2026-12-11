@@ -61,6 +61,15 @@ internal static partial class FlyoutNative
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int size);
     private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWCP_ROUND = 2;
+    private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+
+    // The thin border Windows draws round the window, in the theme's colour.
+    // Without this a dark flyout gets the light theme's near-white border.
+    public static void UseDarkFrame(nint hwnd, bool dark)
+    {
+        int value = dark ? 1 : 0;
+        DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref value, sizeof(int));
+    }
 
     // Windows 11's rounded corners (8 px), with its thin border.
     public static void RoundCorners(nint hwnd)

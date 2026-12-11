@@ -438,9 +438,7 @@
         <!-- Nothing yet. -->
         <StackPanel x:Name="EmptyState" Grid.Row="1" Visibility="{x:Bind host.HistoryIsEmpty, Mode=OneWay}"
                     HorizontalAlignment="Center" VerticalAlignment="Top" MaxWidth="380" Margin="0,56,0,0">
-            <Border Style="{StaticResource EmptyStateDisc}">
-                <FontIcon Glyph="&#xE77F;" FontSize="34" />
-            </Border>
+            <FontIcon Glyph="&#xE77F;" Style="{StaticResource EmptyStateGlyph}" />
             <TextBlock Text="Nothing synced yet" Style="{StaticResource EmptyStateTitle}" />
         </StackPanel>
 

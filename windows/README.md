@@ -148,7 +148,7 @@ Quit ClipLink first if it's running from `windows\dist`: its files are locked.
   `deleteddefault.json` (deleted items), `passphrasekeydefault.key`,
   `devicenamedefault.txt`, `filestoredefault\` (synced files by hash) and
   `ReceivedFiles\` (files and images put on the clipboard; received images
-  are named by their content, `ClipLink image <hash>.png`, only the newest 50
+  are named by their content, `ClipLink image <hash>.png`, only the newest 100
   are kept, and **Clear synced history** deletes them — all but the one on
   the clipboard right then, so it still pastes into a folder; a copy started with
   another `--label` keeps its received images in `receivedimages<label>\`

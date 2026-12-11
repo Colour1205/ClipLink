@@ -171,9 +171,7 @@
                     <!-- Nothing paired or blocked. -->
                     <StackPanel Visibility="{x:Bind host.HasNoDevices, Mode=OneWay}"
                                 HorizontalAlignment="Center" MaxWidth="380" Margin="0,56,0,0">
-                        <Border Style="{StaticResource EmptyStateDisc}">
-                            <FontIcon Glyph="&#xE975;" FontSize="34" />
-                        </Border>
+                        <FontIcon Glyph="&#xE975;" Style="{StaticResource EmptyStateGlyph}" />
                         <TextBlock Text="No devices yet" Style="{StaticResource EmptyStateTitle}" />
                     </StackPanel>
 
@@ -276,11 +274,9 @@
                     <StackPanel>
                         <ItemsControl x:Name="NearbyList" ItemsSource="{x:Bind host.NearbyDevices}" ItemTemplate="{StaticResource NearbyTemplate}" IsTabStop="False" />
                         <!-- None: just a quiet picture. -->
-                        <Border Style="{StaticResource EmptyStateDisc}" Margin="0,56,0,0"
-                                Visibility="{x:Bind NoNearby(host.HasNearbyDevices), Mode=OneWay}"
-                                AutomationProperties.Name="No devices nearby">
-                            <FontIcon Glyph="&#xE701;" FontSize="34" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-                        </Border>
+                        <FontIcon Glyph="&#xE701;" Style="{StaticResource EmptyStateGlyph}" Margin="0,56,0,0"
+                                  Visibility="{x:Bind NoNearby(host.HasNearbyDevices), Mode=OneWay}"
+                                  AutomationProperties.Name="No devices nearby" />
                     </StackPanel>
                 </Grid>
             </ScrollViewer>

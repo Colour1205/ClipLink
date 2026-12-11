@@ -194,9 +194,7 @@
 
             <!-- Nothing yet: as the Synced page says it. -->
             <StackPanel x:Name="EmptyState" Grid.Row="1" VerticalAlignment="Center" Margin="0,0,0,40">
-                <Border Style="{StaticResource EmptyStateDisc}">
-                    <FontIcon Glyph="&#xE77F;" FontSize="34" />
-                </Border>
+                <FontIcon Glyph="&#xE77F;" Style="{StaticResource EmptyStateGlyph}" />
                 <TextBlock Text="Nothing synced yet" Style="{StaticResource EmptyStateTitle}" />
             </StackPanel>
         </Grid>
