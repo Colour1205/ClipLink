@@ -66,14 +66,14 @@ fun SettingsDivider() {
     )
 }
 
-/** A label and a stock switch; the whole row flips it. */
+/** A label and a stock switch; the whole row flips it, unless [enabled] is false. */
 @Composable
-fun ToggleRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+fun ToggleRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit, enabled: Boolean = true) {
     RowFrame(
-        Modifier.toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange),
+        Modifier.toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange),
     ) {
         RowLabel(label, Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = null)
+        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }
 

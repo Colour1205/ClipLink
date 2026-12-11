@@ -80,6 +80,9 @@ fun AutoConnectScreen(
                         }
                     }
                 },
+                // Held while a passcode's key derives, as HarmonyOS does: a first Set turns Auto
+                // connect on when it lands, so an Off flipped meanwhile would be undone.
+                enabled = !state.passphraseBusy,
             )
         }
         if (AutoConnectSwitch.showsPasscode(shownOn)) {
