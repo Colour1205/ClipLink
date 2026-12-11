@@ -9,6 +9,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -16,7 +17,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -40,6 +43,11 @@ import io.uaena.cliplink.ui.SyncedActions
 import io.uaena.cliplink.ui.SyncedLayout
 import io.uaena.cliplink.ui.showPageUnderNavigationBar
 import io.uaena.cliplink.ui.rememberLocalAddresses
+import io.uaena.cliplink.ui.onboarding.OnboardingActions
+import io.uaena.cliplink.ui.onboarding.OnboardingFlow
+import io.uaena.cliplink.ui.onboarding.OnboardingSheet
+import io.uaena.cliplink.ui.onboarding.OnboardingStep
+import io.uaena.cliplink.ui.onboarding.PRIVACY_URL
 import io.uaena.cliplink.ui.theme.ClipLinkTheme
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -66,6 +74,20 @@ class MainActivity : ComponentActivity() {
      * and a switch seeded once went on saying "on".
      */
     private var keepAliveSetting by mutableStateOf(false)
+
+    /**
+     * The Me screen's Send clipboard on open switch. Here, not in the
+     * composition, because the first-launch sheet sets it as well (its
+     * clipboard Allow is that switch, and Agree may turn it off).
+     */
+    private var autoCaptureSetting by mutableStateOf(false)
+
+    /**
+     * The first-launch sheet (ui/onboarding) is up: from the first launch
+     * until Start. Kept over a recreation, since after Agree it can no longer
+     * be told from the stored consent alone.
+     */
+    private var onboardingOpen by mutableStateOf(false)
 
     /** Whether the UI has the pairing screen up - [onStart] and [onStop] tell the engine whether it is showing. */
     private var pairScreenOpen = false
@@ -124,7 +146,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         pendingSave = savedInstanceState?.getString(KEY_PENDING_SAVE)?.let(::File)
 
-        engine.start()
+        val agreed = engine.deviceSettings.privacyAgreed
+        onboardingOpen = savedInstanceState?.getBoolean(KEY_ONBOARDING_OPEN) ?: OnboardingFlow.shouldShow(agreed)
+        // Nothing reads the clipboard, asks for a permission or touches the
+        // network before the privacy policy is agreed to: a first launch
+        // starts from the sheet's Agree instead (see agreeToPrivacy).
+        if (agreed) startServices()
         // Only for a fresh launch. A recreation (rotation, dark mode, language)
         // has already asked; asking again re-fired the callback at once for a
         // permission that is permanently denied, and so its "off" notice, on
@@ -132,13 +159,15 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) {
             // Not for a recreation: the intent is still this one, and it was taken.
             pendingPairLink = pairLinkIn(intent)
-            requestPermissions()
+            // The first launch asks on the sheet's permissions step instead,
+            // one Allow at a time, not in a stack of prompts over the sheet.
+            if (agreed) requestPermissions()
             // The human-named copies made for sharing are never needed for
             // long, and each doubles a blob's storage: clear out the stale ones.
             lifecycleScope.launch(Dispatchers.IO) { engine.clipboard.pruneSharedCopies() }
         }
-        if (engine.deviceSettings.keepAlive) ClipLinkService.start(this)
         keepAliveSetting = engine.deviceSettings.keepAlive
+        autoCaptureSetting = engine.deviceSettings.autoCapture
 
         val ownCopy: (String) -> Unit = engine::copyOwnText
         setContent {
@@ -164,7 +193,6 @@ class MainActivity : ComponentActivity() {
                 val localAddresses = rememberLocalAddresses(engine::localAddresses)
 
                 var autoApply by remember { mutableStateOf(engine.deviceSettings.autoApply) }
-                var autoCapture by remember { mutableStateOf(engine.deviceSettings.autoCapture) }
                 val pairStatus by pairModel.status.collectAsState()
 
                 // What is copied out of an item or a device screen is ClipLink's own clip (see OwnSelectionContainer).
@@ -188,7 +216,7 @@ class MainActivity : ComponentActivity() {
                             tailscaleIp = tailscaleIp,
                             keepAlive = keepAliveSetting,
                             autoApply = autoApply,
-                            autoCapture = autoCapture,
+                            autoCapture = autoCaptureSetting,
                             dynamicColor = dynamicColor.value,
                             localAddresses = localAddresses,
                             autoConnect = autoConnect,
@@ -231,16 +259,13 @@ class MainActivity : ComponentActivity() {
                                 onKeepAliveChange = { enabled ->
                                     keepAliveSetting = enabled
                                     engine.deviceSettings.keepAlive = enabled
-                                    if (enabled) ClipLinkService.start(this) else ClipLinkService.stop(this)
+                                    if (enabled) ClipLinkService.start(this@MainActivity) else ClipLinkService.stop(this@MainActivity)
                                 },
                                 onAutoApplyChange = { enabled ->
                                     autoApply = enabled
                                     engine.deviceSettings.autoApply = enabled
                                 },
-                                onAutoCaptureChange = { enabled ->
-                                    autoCapture = enabled
-                                    engine.deviceSettings.autoCapture = enabled
-                                },
+                                onAutoCaptureChange = ::setAutoCapture,
                                 onDynamicColorChange = { enabled ->
                                     dynamicColor.value = enabled
                                     engine.deviceSettings.dynamicColor = enabled
@@ -270,6 +295,8 @@ class MainActivity : ComponentActivity() {
                             onToastShown = engine::consumeToast,
                         ),
                     )
+                    // Over the app: the composition's root stacks its children.
+                    Onboarding()
                 }
             }
         }
@@ -278,6 +305,65 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         pendingSave?.let { outState.putString(KEY_PENDING_SAVE, it.path) }
+        outState.putBoolean(KEY_ONBOARDING_OPEN, onboardingOpen)
+    }
+
+    /** The first-launch sheet, over the app. Its step is kept over a rotation. */
+    @Composable
+    private fun Onboarding() {
+        var step by rememberSaveable { mutableStateOf(OnboardingStep.Welcome) }
+        OnboardingSheet(
+            visible = onboardingOpen,
+            step = step,
+            onStepChange = { step = it },
+            clipboardAllowed = autoCaptureSetting,
+            actions = OnboardingActions(
+                onPolicy = { openInBrowser(PRIVACY_URL) },
+                onAgree = {
+                    agreeToPrivacy()
+                    step = OnboardingStep.Permissions
+                },
+                // ClipLink can't work without it, so it closes - as on HarmonyOS.
+                onDisagree = ::finishAndRemoveTask,
+                onAllowClipboard = {
+                    setAutoCapture(true)
+                    // The window has focus (the tap was on it), so the clipboard can be read now.
+                    engine.captureOnOpen()
+                },
+                onStart = { onboardingOpen = false },
+            ),
+        )
+    }
+
+    /**
+     * Agree: the answer is kept, and the app starts for real. Send clipboard
+     * on open starts off unless it was chosen before (see
+     * [OnboardingFlow.autoCaptureAfterAgree]); the permissions step can turn
+     * it on.
+     */
+    private fun agreeToPrivacy() {
+        val settings = engine.deviceSettings
+        settings.privacyAgreed = true
+        setAutoCapture(OnboardingFlow.autoCaptureAfterAgree(settings.autoCaptureChosen, settings.autoCapture))
+        startServices()
+        // onResume ran before Agree, when the engine wasn't started: this is its foregrounding.
+        engine.onForeground(capture = false)
+    }
+
+    /** The engine, and the keep-alive service when it is on. Only once the privacy policy is agreed to. */
+    private fun startServices() {
+        engine.start()
+        if (engine.deviceSettings.keepAlive) ClipLinkService.start(this)
+    }
+
+    private fun setAutoCapture(enabled: Boolean) {
+        autoCaptureSetting = enabled
+        engine.deviceSettings.autoCapture = enabled
+    }
+
+    /** A page in the browser; with no browser to open it, nothing happens. */
+    private fun openInBrowser(url: String) {
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
     }
 
     /** A pairing link that arrives while ClipLink is already running (launchMode singleTask). */
@@ -484,5 +570,8 @@ class MainActivity : ComponentActivity() {
     private companion object {
         /** [pendingSave] over a recreation. */
         const val KEY_PENDING_SAVE = "pending_save"
+
+        /** [onboardingOpen] over a recreation. */
+        const val KEY_ONBOARDING_OPEN = "onboarding_open"
     }
 }
