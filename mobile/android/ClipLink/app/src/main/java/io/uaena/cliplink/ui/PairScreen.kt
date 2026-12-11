@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import io.uaena.cliplink.engine.DeviceRow
+import io.uaena.cliplink.engine.Discoverability
 import io.uaena.cliplink.ui.icons.Icons
 import io.uaena.cliplink.ui.icons.outlined.Autorenew
 import io.uaena.cliplink.ui.icons.outlined.Keyboard
@@ -63,6 +64,8 @@ fun PairScreen(
     onPairDevice: (DeviceRow) -> Unit,
     onScan: () -> Unit,
     onOpenAutoConnect: () -> Unit,
+    discoverability: Discoverability,
+    onDiscoverabilityChange: (Discoverability) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var side by rememberSaveable { mutableStateOf(PairSide.Nearby) }
@@ -78,7 +81,8 @@ fun PairScreen(
             PageHeader("Pair a device", onBack)
             Spacer(Modifier.height(8.dp))
             SideSwitch(side, onChange = { side = it })
-            Spacer(Modifier.height(16.dp))
+            DiscoverabilityChip(discoverability, onDiscoverabilityChange, Modifier.padding(top = 4.dp))
+            Spacer(Modifier.height(8.dp))
             // Room at the bottom for the floating toolbar, so the last row clears it.
             val clearToolbar = PaddingValues(bottom = bottom + PAIR_TOOLBAR_CLEARANCE)
             when (side) {
