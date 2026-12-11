@@ -67,7 +67,11 @@ fun PasscodeField(
             }
         },
         keyboardOptions = PasscodeKeyboard,
-        keyboardActions = KeyboardActions(onDone = { onDone() }),
+        // Done still puts the keyboard away, as it did before it also set the passcode.
+        keyboardActions = KeyboardActions(onDone = {
+            onDone()
+            defaultKeyboardAction(ImeAction.Done)
+        }),
         modifier = modifier.fillMaxWidth(),
     )
 }
