@@ -100,9 +100,9 @@ import { PAIRING_ACTIONS_GAP, PAIRING_ACTIONS_HEIGHT, PairingActions } from '../
 import { PAIRING_NEARBY, PairingSwitchParams } from '../ui/pairing/PairingSwitch';
 import { DiscoverabilityChipParams, PAIRING_HEADER_SLOT_HEIGHT, PairingHeaderParams, makePairingHeaderSlot } from '../ui/pairing/PairingHeader';
 import { DiscoverabilitySelect } from '../ui/DiscoverabilitySelect';
-import { DEFAULT_DISCOVERABILITY, Discoverability, visibleToStrangers } from '../identity/Discoverability';
-import { BeaconGates } from '../networking/BeaconGates';
-import { trustedBeaconTargets } from '../networking/BeaconTargets';
+import { DEFAULT_DISCOVERABILITY, Discoverability } from '../identity/Discoverability';
+import { StrangerVisibility } from '../networking/StrangerVisibility';
+import { PairingRequestDialog } from '../ui/pairing/PairingRequestDialog';
 import { AutoConnectPage } from '../ui/AutoConnectPage';
 import socket from '@ohos.net.socket';
 
@@ -1016,6 +1016,8 @@ struct Index {
   // app does not put up a second one). A request that arrived while the app
   // was away only got a notification, and gets its alert on return.
   private pairingDialogShown: boolean = false;
+  // The dialog on screen for it, so whatever ends the request can close it.
+  private pairingDialog: CustomDialogController | null = null;
   private pairingExpiryTimerId: number = -1;
   // False while the app is out of view: a request then goes to a
   // notification instead of a dialog nobody can see.
@@ -1159,7 +1161,7 @@ struct Index {
     this.deviceFilter.attach(this.getUIContext(), (id: string) => { this.selectDeviceFilter(id); });
     this.pairingSwitch.onPick = (index: number) => { this.pickPairingView(index); };
     this.pairingSwitch.accent = this.accent();
-    this.discoverabilityChip.onPick = (mode: Discoverability) => { void this.setDiscoverability(mode); };
+    this.discoverabilityChip.onPick = (mode: Discoverability) => { void this.strangers.pickMode(mode); };
     this.discoverabilityChip.accent = this.accent();
     this.discoverabilityChip.tint = this.accentTint();
     this.pairingSlot = makePairingHeaderSlot(this.getUIContext(), new PairingHeaderParams(this.pairingSwitch, this.discoverabilityChip));
@@ -1175,13 +1177,18 @@ struct Index {
       this.deviceNameOverride = this.deviceSettings.getDeviceNameSync(ctx);
       this.autoConnectOn = this.deviceSettings.getAutoConnectSync(ctx, this.passphraseKeyStore.hasPassphraseSync(ctx));
       this.passphraseKeyStore.enabled = this.autoConnectOn;
-      // Before discovery starts (in the key lookup below): a hidden device
-      // must not leak its first beacons.
-      this.discoverability = this.deviceSettings.getDiscoverabilitySync(ctx);
-      this.discoverabilityChip.mode = this.discoverability;
     } catch (e) {
       // unreadable prefs - keep the defaults
     }
+    // Its own try, before discovery starts (in the key lookup below): a
+    // stored Off must hold even if another setting fails to read, or a hidden
+    // device would leak its first beacons.
+    try {
+      this.discoverability = this.deviceSettings.getDiscoverabilitySync(getContext(this) as common.UIAbilityContext);
+    } catch (e) {
+      // unreadable - stays On, as every build before the setting
+    }
+    this.discoverabilityChip.mode = this.discoverability;
     try {
       this.reduceMotion = accessibility.isAnimationReduceEnabledSync();
       AppStorage.setOrCreate<boolean>(REDUCE_MOTION_KEY, this.reduceMotion);
@@ -1494,7 +1501,7 @@ struct Index {
           // A stranger is let in only while this device is visible to it
           // (identity/Discoverability.ets); a hidden one drops it silently.
           PeerConnection.create(link, identity, this.trustStore, context, this.blockCheck(), this.passphraseKeyStore, this.ownDeviceName(),
-            undefined, () => this.visibleToStrangers())
+            undefined, () => this.strangers.isVisible())
             .then((peerConn: PeerConnection | null) => {
               if (peerConn === null) {
                 netLog(`accepted connection from ${remoteAddress ?? 'unknown'}: no usable handshake`);
@@ -1618,9 +1625,7 @@ struct Index {
   // clipboard sync with it. stop() now awaits the close, this awaits
   // stop(), and a failed bind is retried once rather than swallowed.
   onPageShow(): void {
-    const wasVisible: boolean = this.visibleToStrangers();
-    this.appVisible = true;
-    this.afterVisibilityChange(wasVisible);
+    this.strangers.change(() => { this.appVisible = true; });
     // Back in view with a request waiting that only got a notification: the
     // dialog takes over, and the notification goes.
     this.cancelPairingNotification();
@@ -1654,9 +1659,7 @@ struct Index {
   // Out of view: a request that is still waiting is now for nobody to see,
   // so say so with a notification.
   onPageHide(): void {
-    const wasVisible: boolean = this.visibleToStrangers();
-    this.appVisible = false;
-    this.afterVisibilityChange(wasVisible);
+    this.strangers.change(() => { this.appVisible = false; });
     if (this.pendingPairingConn !== null) void this.postPairingNotification();
   }
 
@@ -1703,7 +1706,7 @@ struct Index {
       () => this.cachedProof,
       () => this.tailscaleIp.length > 0 ? this.tailscaleIp : null,
       () => this.ownDeviceName(),
-      this.beaconGates(),
+      this.strangers.beaconGates(),
     );
     this.discoveryUpAtMs = Date.now();
   }
@@ -1805,57 +1808,38 @@ struct Index {
   // the user made, so hiding this device withdraws it.
   private pendingPairingInbound: boolean = false;
 
-  private visibleToStrangers(): boolean {
-    return visibleToStrangers(this.discoverability, this.pairingOpen, this.appVisible);
-  }
+  // Reads the page's own state fresh each time (networking/StrangerVisibility.ets).
+  private strangers: StrangerVisibility = new StrangerVisibility(
+    {
+      mode: (): Discoverability => this.discoverability,
+      pairingScreenOpen: (): boolean => this.pairingOpen,
+      inForeground: (): boolean => this.appVisible,
+    },
+    {
+      trusted: (): TrustedDevice[] => this.trustedDevices,
+      heard: (): PeerBeacon[] => this.receivedBeacons,
+      isBlocked: (deviceId: string): boolean => this.isBlockedNow(deviceId),
+    },
+    {
+      announce: (): void => { this.discovery.beaconNow(); },
+      withdrawStrangerRequest: (): void => { this.withdrawStrangerRequest(); },
+      applyMode: (mode: Discoverability): void => {
+        this.discoverability = mode;
+        this.discoverabilityChip.mode = mode;
+      },
+      storeMode: (mode: Discoverability): Promise<void> =>
+        this.deviceSettings.setDiscoverability(getContext(this) as common.UIAbilityContext, mode),
+    });
 
-  // What discovery asks before each beacon. Hidden, a trusted device still
-  // hears this one, by a reply or at its own address, so two hidden devices
-  // that trust each other keep finding each other.
-  private beaconGates(): BeaconGates {
-    return {
-      isAnnouncing: (): boolean => this.visibleToStrangers(),
-      shouldAnswer: (deviceId: string): boolean => this.visibleToStrangers()
-        || (this.isTrustedNow(deviceId) && !this.isBlockedNow(deviceId)),
-      hiddenTargets: (): string[] => trustedBeaconTargets(this.trustedDevices, this.receivedBeacons,
-        (deviceId: string) => this.isBlockedNow(deviceId)),
-    };
-  }
-
-  private isTrustedNow(deviceId: string): boolean {
-    return this.trustedDevices.some((d: TrustedDevice) => sameIdentityKey(d.publicKey, deviceId));
-  }
-
-  // After anything that can show or hide this device: the mode, the pairing
-  // screen, the app coming and going. Shown, it says so at once instead of at
-  // the next tick. Hidden, a stranger's waiting request goes without a word -
-  // "unpair" would wipe the trust the user's own new device has already given.
-  private afterVisibilityChange(wasVisible: boolean): void {
-    const visible: boolean = this.visibleToStrangers();
-    if (visible === wasVisible) return;
-    if (visible) {
-      this.discovery.beaconNow();
-      return;
-    }
+  // Closed through clearPendingPairing, the way an expired request goes, so
+  // its dialog and notification go with it. Only one that came in: a dial the
+  // user made stays theirs.
+  private withdrawStrangerRequest(): void {
     const pending: PeerConnection | null = this.pendingPairingConn;
-    if (pending !== null && this.pendingPairingInbound) {
-      netLog(`pairing request from ${deviceFingerprint(pending.peerDeviceId)} withdrawn: this device is hidden now`);
-      pending.close();
-      this.clearPendingPairing();
-    }
-  }
-
-  private async setDiscoverability(mode: Discoverability): Promise<void> {
-    if (mode === this.discoverability) return;
-    const wasVisible: boolean = this.visibleToStrangers();
-    this.discoverability = mode;
-    this.discoverabilityChip.mode = mode;
-    this.afterVisibilityChange(wasVisible);
-    try {
-      await this.deviceSettings.setDiscoverability(getContext(this) as common.UIAbilityContext, mode);
-    } catch (e) {
-      // not saved - this run still follows it
-    }
+    if (pending === null || !this.pendingPairingInbound) return;
+    netLog(`pairing request from ${deviceFingerprint(pending.peerDeviceId)} withdrawn: this device is hidden now`);
+    pending.close();
+    this.clearPendingPairing();
   }
 
   // ---- Pair a device: pushed on the Devices tab's own stack ----
@@ -1888,18 +1872,14 @@ struct Index {
     if (this.pairingOpen) return;
     if (this.deviceDetailShown()) this.dropDeviceDetail();
     this.pairingInSplit = this.isSplitLayout();
-    const wasVisible: boolean = this.visibleToStrangers();
-    this.pairingOpen = true;
-    this.afterVisibilityChange(wasVisible);
+    this.strangers.change(() => { this.pairingOpen = true; });
     this.pairingStack().pushPath({ name: 'pairing' }, true);
   }
 
   // Back to the device list, popping Auto connect too if it sits over pairing.
   private closePairing(animated: boolean = true): void {
     if (!this.pairingOpen) return;
-    const wasVisible: boolean = this.visibleToStrangers();
-    this.pairingOpen = false;
-    this.afterVisibilityChange(wasVisible);
+    this.strangers.change(() => { this.pairingOpen = false; });
     this.endPasscodeEdit();
     const stack: NavPathStack = this.pairingStack();
     const at: number = stack.getAllPathName().indexOf('pairing');
@@ -2178,7 +2158,7 @@ struct Index {
       }
       return;
     }
-    if (inbound && !this.visibleToStrangers()) {
+    if (inbound && !this.strangers.isVisible()) {
       // Hidden while its handshake ran: dropped without a word, as
       // PeerConnection.create drops one that arrives hidden.
       peerConn.close();
@@ -2213,7 +2193,7 @@ struct Index {
     this.pairingDialogShown = false;
     // Ignored if nobody answers: see PAIRING_REQUEST_TTL_MS.
     this.pairingExpiryTimerId = setTimeout(() => { this.expirePairingRequest(peerConn); }, PAIRING_REQUEST_TTL_MS);
-    // In view: a dialog over whatever page is open (the system's own alert,
+    // In view: a dialog over whatever page is open (ui/pairing/PairingRequestDialog.ets,
     // not a page of its own). Out of view: a notification with Trust and
     // Ignore - and the dialog follows when the app comes back (onPageShow).
     if (this.appVisible) {
@@ -2233,13 +2213,16 @@ struct Index {
     if (conn === null) return;
     const requester: string = conn.peerDeviceId;
     this.pairingDialogShown = true;
-    this.getUIContext().showAlertDialog({
-      title: this.pairingRequestTitle(requester, conn.peerName),
-      message: this.pairingRequestMessage(requester),
-      primaryButton: { value: $r('app.string.pairing_trust'), action: () => { void this.acceptPairing(requester); } },
-      secondaryButton: { value: $r('app.string.pairing_ignore'), action: () => { this.rejectPairing(requester); } },
+    this.pairingDialog = new CustomDialogController({
+      builder: PairingRequestDialog({
+        title: this.pairingRequestTitle(requester, conn.peerName),
+        message: this.pairingRequestMessage(requester),
+        onTrust: () => { void this.acceptPairing(requester); },
+        onIgnore: () => { this.rejectPairing(requester); },
+      }),
       cancel: () => { this.rejectPairing(requester); },
     });
+    this.pairingDialog.open();
   }
 
   // Ignores a request nobody answered in time - if it is still the one waiting.
@@ -2262,6 +2245,9 @@ struct Index {
     this.pendingPairingAddress = '';
     this.pendingPairingName = null;
     this.pairingDialogShown = false;
+    // Gone with its request, whatever ended it: answered, expired or withdrawn.
+    this.pairingDialog?.close();
+    this.pairingDialog = null;
     this.cancelPairingNotification();
   }
 
@@ -8743,7 +8729,7 @@ struct Index {
         mode: this.discoverability,
         accent: this.accent(),
         tint: this.accentTint(),
-        onPick: (mode: Discoverability) => { void this.setDiscoverability(mode); },
+        onPick: (mode: Discoverability) => { void this.strangers.pickMode(mode); },
       })
     }
     .width('100%')
