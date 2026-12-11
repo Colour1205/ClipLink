@@ -129,7 +129,7 @@ fun InfoRow(label: String, value: String) {
 
 /** A row's frame: one tap target, 52 dp tall at least, 16 dp sides, 12 dp between its parts. */
 @Composable
-private fun RowFrame(modifier: Modifier, content: @Composable RowScope.() -> Unit) {
+internal fun RowFrame(modifier: Modifier, content: @Composable RowScope.() -> Unit) {
     Row(
         modifier
             .fillMaxWidth()
@@ -142,6 +142,6 @@ private fun RowFrame(modifier: Modifier, content: @Composable RowScope.() -> Uni
 }
 
 @Composable
-private fun RowLabel(text: String, modifier: Modifier, color: Color = MaterialTheme.colorScheme.onSurface) {
+internal fun RowLabel(text: String, modifier: Modifier, color: Color = MaterialTheme.colorScheme.onSurface) {
     Text(text, fontSize = 15.sp, color = color, modifier = modifier)
 }

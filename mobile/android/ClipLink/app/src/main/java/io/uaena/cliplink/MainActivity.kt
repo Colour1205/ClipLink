@@ -35,6 +35,7 @@ import io.uaena.cliplink.ui.ClipLinkApp
 import io.uaena.cliplink.ui.LocalOwnCopy
 import io.uaena.cliplink.ui.MeActions
 import io.uaena.cliplink.ui.PairViewModel
+import io.uaena.cliplink.ui.PairingScreenChange
 import io.uaena.cliplink.ui.SyncedActions
 import io.uaena.cliplink.ui.SyncedLayout
 import io.uaena.cliplink.ui.rememberLocalAddresses
@@ -67,6 +68,9 @@ class MainActivity : ComponentActivity() {
      * and a switch seeded once went on saying "on".
      */
     private var keepAliveSetting by mutableStateOf(false)
+
+    /** Whether the UI has the pairing screen up - [onStart] and [onStop] tell the engine whether it is showing. */
+    private var pairScreenOpen = false
 
     /** Set by onResume: the on-open capture runs once the window has focus (see [ClipLinkEngine.captureOnOpen]). */
     private var captureOnFocus = false
@@ -167,6 +171,7 @@ class MainActivity : ComponentActivity() {
                 val defaultDeviceName by engine.defaultDeviceName.collectAsState()
                 val toast by engine.toast.collectAsState()
                 val autoConnect by engine.autoConnect.collectAsState()
+                val discoverability by engine.discoverability.collectAsState()
                 // Follows the network (see rememberLocalAddresses): read once
                 // per device id, it showed the last network's addresses for good.
                 val localAddresses = rememberLocalAddresses(engine::localAddresses)
@@ -200,6 +205,7 @@ class MainActivity : ComponentActivity() {
                             dynamicColor = dynamicColor.value,
                             localAddresses = localAddresses,
                             autoConnect = autoConnect,
+                            discoverability = discoverability,
                             toast = toast,
                         ),
                         pairStatus = pairStatus,
@@ -254,14 +260,22 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onClearHistory = engine::clearHistory,
                             ),
+                            onDiscoverabilityChange = engine::setDiscoverability,
                             onTrust = { engine.trustDevice(it.deviceId) },
                             onUntrust = { engine.untrustDevice(it.deviceId) },
                             onBlock = { engine.blockDevice(it.deviceId) },
                             onUnblock = { engine.unblockDevice(it.deviceId) },
-                            onPairingScreenChange = { open ->
+                            onPairingScreenChange = { change ->
+                                pairScreenOpen = change.showing
+                                engine.setPairingScreenShowing(change.showing)
                                 // Opening it ends any quiet time; leaving it forgets what the last
-                                // attempt answered.
-                                if (open) engine.clearRequestQuiet() else pairModel.clear()
+                                // attempt answered. A restored screen (a rotation) does neither:
+                                // it is the same visit, and the quiet times it kept still stand.
+                                when (change) {
+                                    PairingScreenChange.Opened -> engine.clearRequestQuiet()
+                                    PairingScreenChange.Closed -> pairModel.clear()
+                                    PairingScreenChange.Restored -> Unit
+                                }
                             },
                             onPair = { raw -> pairModel.pair(raw, engine::pairWith) },
                             onAcceptPairing = { engine.acceptPairing() },
@@ -289,6 +303,23 @@ class MainActivity : ComponentActivity() {
     /** The pairing link an intent carries, if it is one of ClipLink's. */
     private fun pairLinkIn(intent: Intent?): String? =
         intent?.takeIf { it.action == Intent.ACTION_VIEW }?.dataString?.takeIf { PairingLink.isLink(it) }
+
+    override fun onStart() {
+        super.onStart()
+        // Back from the background with the pairing screen still up: When
+        // pairing makes this device visible again (see onStop).
+        if (pairScreenOpen) engine.setPairingScreenShowing(true)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // The pairing screen's open and closed follow in-app navigation only.
+        // Left showing here, a phone with keep-alive on went on taking
+        // strangers' requests after the user went Home from that screen. Not
+        // for a recreation (a rotation, a theme switch): it is the same screen
+        // a moment later, and hiding would drop a request somebody is looking at.
+        if (!isChangingConfigurations) engine.setPairingScreenShowing(false)
+    }
 
     override fun onResume() {
         super.onResume()

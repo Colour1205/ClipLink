@@ -54,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.uaena.cliplink.engine.DeviceRow
 import io.uaena.cliplink.engine.DeviceSources
+import io.uaena.cliplink.engine.Discoverability
 import io.uaena.cliplink.engine.listedDevices
 import io.uaena.cliplink.engine.nearbyDevices
 import io.uaena.cliplink.engine.PairingRequest
@@ -94,6 +95,7 @@ data class AppState(
     val localAddresses: List<String>,
     /** The Auto connect switch as stored (see io.uaena.cliplink.engine.AutoConnect). */
     val autoConnect: Boolean,
+    val discoverability: Discoverability,
     val toast: String?,
 )
 
@@ -101,11 +103,12 @@ data class AppActions(
     val synced: SyncedActions,
     val me: MeActions,
     val autoConnect: AutoConnectActions,
+    val onDiscoverabilityChange: (Discoverability) -> Unit,
     val onTrust: (DeviceRow) -> Unit,
     val onUntrust: (DeviceRow) -> Unit,
     val onBlock: (DeviceRow) -> Unit,
     val onUnblock: (DeviceRow) -> Unit,
-    val onPairingScreenChange: (Boolean) -> Unit,
+    val onPairingScreenChange: (PairingScreenChange) -> Unit,
     val onPair: (String) -> Unit,
     val onAcceptPairing: () -> Unit,
     val onRejectPairing: () -> Unit,
@@ -245,15 +248,22 @@ fun ClipLinkApp(
     // Tells the caller when the pairing screen opens and when it closes, whichever
     // way that happens (the back arrow, the system back, a pairing link).
     //
-    // Only real transitions are reported. The first composition of a fresh
-    // Activity (after a rotation, say) is the same screen restored, not one
-    // opening or closing - reporting it "closed" whenever the screen wasn't open
-    // was a change nobody made.
+    // Only real transitions are reported, plus an open screen on the first
+    // composition: a fresh Activity (after a rotation, or the process being
+    // recreated) restoring the pairing screen has to tell the caller it is up,
+    // or When pairing would stay hidden on it. That one is reported as Restored,
+    // not Opened: nobody opened anything. Reporting it "closed" whenever the
+    // screen wasn't open was a change nobody made.
     var reportedPairing by remember { mutableStateOf<Boolean?>(null) }
     LaunchedEffect(pairing) {
         val before = reportedPairing
         reportedPairing = pairing
-        if (before != null) actions.onPairingScreenChange(pairing)
+        val change = when {
+            !pairing -> PairingScreenChange.Closed.takeIf { before != null }
+            before == null -> PairingScreenChange.Restored
+            else -> PairingScreenChange.Opened
+        }
+        change?.let(actions.onPairingScreenChange)
     }
 
     // Opened by a scanner reading another device's pairing code: show the pairing
@@ -389,6 +399,8 @@ fun ClipLinkApp(
                                     onPairDevice = actions.onTrust,
                                     onScan = { scanning = true },
                                     onOpenAutoConnect = { autoConnectOpen = true },
+                                    discoverability = state.discoverability,
+                                    onDiscoverabilityChange = actions.onDiscoverabilityChange,
                                 )
 
                                 Screen.AutoConnect -> AutoConnectScreen(
@@ -457,6 +469,7 @@ fun ClipLinkApp(
                                         deviceNameOverride = state.deviceNameOverride,
                                         defaultDeviceName = state.defaultDeviceName,
                                         autoConnectOn = state.autoConnect && state.hasPassphrase,
+                                        discoverability = state.discoverability,
                                         tailscaleIp = state.tailscaleIp,
                                         keepAlive = state.keepAlive,
                                         autoApply = state.autoApply,
@@ -465,6 +478,7 @@ fun ClipLinkApp(
                                         localAddresses = state.localAddresses,
                                     ),
                                     actions = actions.me,
+                                    onDiscoverabilityChange = actions.onDiscoverabilityChange,
                                     contentPadding = padding,
                                     onOpenAutoConnect = { autoConnectOpen = true },
                                 )

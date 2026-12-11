@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import io.uaena.cliplink.engine.Discoverability
 import io.uaena.cliplink.engine.fingerprintOf
 import io.uaena.cliplink.ui.icons.Icons
 import io.uaena.cliplink.ui.icons.filled.ChevronRight
@@ -35,6 +36,7 @@ data class MeState(
     val defaultDeviceName: String,
     /** Auto connect is on and has a passcode to connect with. */
     val autoConnectOn: Boolean,
+    val discoverability: Discoverability,
     val tailscaleIp: String,
     val keepAlive: Boolean,
     val autoApply: Boolean,
@@ -57,6 +59,7 @@ data class MeActions(
 fun MeScreen(
     state: MeState,
     actions: MeActions,
+    onDiscoverabilityChange: (Discoverability) -> Unit,
     contentPadding: PaddingValues,
     onOpenAutoConnect: () -> Unit,
     modifier: Modifier = Modifier,
@@ -107,6 +110,8 @@ fun MeScreen(
         item { SectionHeader("Network") }
         item {
             SettingsGroup {
+                DiscoverabilityRow(state.discoverability, onDiscoverabilityChange)
+                SettingsDivider()
                 LinkRow(
                     label = "Auto connect",
                     trailingIcon = Icons.Filled.ChevronRight,

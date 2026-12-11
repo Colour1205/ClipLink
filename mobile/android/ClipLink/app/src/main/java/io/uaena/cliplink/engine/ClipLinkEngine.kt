@@ -207,6 +207,9 @@ class ClipLinkEngine(context: Context) {
     private var pendingPairingSince = 0L
     private val pairingLock = Any()
 
+    /** Whether strangers can find this device and ask to pair - see [Discoverability]. */
+    private val visibility = StrangerVisibility(Discoverability.fromStored(deviceSettings.discoverability))
+
     /** Told when a pairing request arrives and when it is settled - set by the Application. See [PairingAlerts]. */
     @Volatile
     var pairingAlerts: PairingAlerts? = null
@@ -244,6 +247,9 @@ class ClipLinkEngine(context: Context) {
     /** The Auto connect switch (see [AutoConnect]): off, a stored passcode is kept but not used. */
     private val _autoConnect = MutableStateFlow(false)
     val autoConnect: StateFlow<Boolean> = _autoConnect.asStateFlow()
+
+    /** The Discoverability setting, loaded before discovery first starts. */
+    val discoverability: StateFlow<Discoverability> = visibility.mode
 
     private val _tailscaleIp = MutableStateFlow("")
     val tailscaleIp: StateFlow<String> = _tailscaleIp.asStateFlow()
@@ -380,6 +386,8 @@ class ClipLinkEngine(context: Context) {
      * the app listening for nobody, or never listening at all.
      */
     private suspend fun boot() {
+        // Its own step, first: another setting failing to read can't skip it.
+        step("storing discoverability") { storeDiscoverability() }
         if (!openIdentity()) return
         // After the id - a capture waits for that (see readyOwnId), so
         // this mustn't hold it up - but before the TCP server starts and
@@ -633,6 +641,17 @@ class ClipLinkEngine(context: Context) {
             proof = { cachedProof },
             ownAddress = { _tailscaleIp.value.takeIf { it.isNotEmpty() } },
             ownName = ::ownName,
+            broadcasting = visibility::visibleToStrangers,
+            // Hidden, a beacon is answered only for a paired device: that is
+            // how it still finds this one. Its id is unauthenticated, so a
+            // forged one gets our beacon back, which is all - no pairing.
+            answers = { beacon ->
+                visibility.visibleToStrangers() ||
+                    (trustStore.isTrusted(beacon.deviceId) && !blockStore.isBlocked(beacon.deviceId))
+            },
+            hiddenTargets = {
+                hiddenBeaconTargets(trustStore.all(), id, blockStore::isBlocked) { beaconBook.get(it)?.senderIp }
+            },
         )
         _discoveryRunning.value = true
         true
@@ -891,8 +910,9 @@ class ClipLinkEngine(context: Context) {
             useProof = _autoConnect.value,
             ownName = ownName(),
             isBlocked = blockStore,
+            acceptsStrangers = visibility::visibleToStrangers,
         ) ?: return
-        handleNewConnection(conn, remoteAddress)
+        handleNewConnection(conn, remoteAddress, inbound = true)
     }
 
     /**
@@ -929,7 +949,7 @@ class ClipLinkEngine(context: Context) {
                 closeQuietly(socket)
                 null
             } ?: return@withContext false
-            handleNewConnection(conn, address)
+            handleNewConnection(conn, address, inbound = false)
             true
         }
 
@@ -937,10 +957,11 @@ class ClipLinkEngine(context: Context) {
      * The single funnel for every freshly created connection, whichever of
      * the three paths made it (incoming TCP, beacon dial, manual address).
      * Whatever goes wrong inside ends that connection - closed, not leaked.
+     * [inbound] is whether the peer dialled us, rather than this device.
      */
-    private fun handleNewConnection(conn: PeerConnection, address: String?) {
+    private fun handleNewConnection(conn: PeerConnection, address: String?, inbound: Boolean) {
         try {
-            setUpConnection(conn, address)
+            setUpConnection(conn, address, inbound)
         } catch (e: Throwable) {
             conn.close("couldn't be set up")
             forgetUnprovenName(conn)
@@ -948,7 +969,7 @@ class ClipLinkEngine(context: Context) {
         }
     }
 
-    private fun setUpConnection(conn: PeerConnection, address: String?) {
+    private fun setUpConnection(conn: PeerConnection, address: String?, inbound: Boolean) {
         // Blocked after the handshake began and before it got here: refused,
         // however it got this far.
         if (blockStore.isBlocked(conn.peerDeviceId)) {
@@ -958,6 +979,15 @@ class ClipLinkEngine(context: Context) {
         // Shown right away, but stored only once proven - see rememberProvenName.
         peerNames.heardInHandshake(conn.peerDeviceId, conn.peerName)
         if (!conn.wasAlreadyTrusted) {
+            // Hidden since the handshake let it in: closed without a word. Not
+            // told "unpair" - it may be the user's own new device, already
+            // trusting this one, whose request should come through the moment
+            // the pairing screen opens.
+            if (inbound && !visibility.visibleToStrangers()) {
+                conn.close("not discoverable")
+                forgetUnprovenName(conn)
+                return
+            }
             // Ignored, or removed, a little while ago: no new prompt for it (see
             // RequestQuiet). One that was removed is told so again - it may not have
             // heard the first time.
@@ -985,25 +1015,38 @@ class ClipLinkEngine(context: Context) {
                 // prompt shows the id and address beside it either way.
                 peerNames.display(conn.peerDeviceId, null),
             )
-            val awaitingDecision = synchronized(pairingLock) {
-                if (_pairingRequest.value != null) {
-                    false
-                } else {
-                    pendingPairingConnection = conn
-                    pendingPairingSince = System.currentTimeMillis()
-                    _pairingRequest.value = request
-                    true
+            val parked = synchronized(pairingLock) {
+                when {
+                    // Asked again under the lock: the check above is outside it, and
+                    // a device turning hidden in between runs abandonPairingRequest
+                    // before anything is parked, so it would miss this one and leave
+                    // its prompt up. Hiding writes the visibility before it takes
+                    // this lock, so one side or the other always sees the other.
+                    inbound && !visibility.visibleToStrangers() -> PairingPark.Hidden
+                    _pairingRequest.value != null -> PairingPark.Busy
+                    else -> {
+                        pendingPairingConnection = conn
+                        pendingPairingSince = System.currentTimeMillis()
+                        _pairingRequest.value = request
+                        PairingPark.Parked
+                    }
                 }
             }
-            if (awaitingDecision) {
+            when (parked) {
                 // The app's own dialog shows from the state above; this is for
                 // when nobody is looking at the app (a notification).
-                alert { requested(request) }
-            } else {
+                PairingPark.Parked -> alert { requested(request) }
+                // Closed as the early check does, and for the same reason: no unpair.
+                PairingPark.Hidden -> {
+                    conn.close("not discoverable")
+                    forgetUnprovenName(conn)
+                }
                 // Already prompting for a different candidate. Don't juggle
                 // two - whoever came second just doesn't pair this round.
-                conn.close("another pairing request is open")
-                forgetUnprovenName(conn)
+                PairingPark.Busy -> {
+                    conn.close("another pairing request is open")
+                    forgetUnprovenName(conn)
+                }
             }
             return
         }
@@ -1195,6 +1238,48 @@ class ClipLinkEngine(context: Context) {
      */
     fun clearRequestQuiet() {
         requestQuiet.clear()
+    }
+
+    /**
+     * Writes the mode [visibility] was built with when nothing (or something
+     * unknown) was stored, so the value read later is the one shown. The mode
+     * itself is already live from construction.
+     */
+    private fun storeDiscoverability() {
+        val mode = visibility.mode.value
+        if (deviceSettings.discoverability != mode.stored) deviceSettings.discoverability = mode.stored
+    }
+
+    fun setDiscoverability(mode: Discoverability) {
+        deviceSettings.discoverability = mode.stored
+        if (visibility.setMode(mode)) abandonPairingRequest()
+    }
+
+    /**
+     * Whether the pairing screen is showing, with the app in front: When
+     * pairing is visible only then. MainActivity reports it, closing it when
+     * the app leaves the screen.
+     */
+    fun setPairingScreenShowing(showing: Boolean) {
+        if (visibility.setPairingScreenShowing(showing)) abandonPairingRequest()
+    }
+
+    /**
+     * Just hidden from strangers: a request still waiting is dropped as if it
+     * had expired - closed quietly, its dialog and notification gone. Hidden
+     * means not taking requests, and an answer given later would be to a
+     * device that may well be gone.
+     *
+     * A request on a connection this device dialled goes too, though hiding
+     * is about strangers dialling in and outbound dials are never gated: the
+     * spec says any pending request is closed on turning hidden, the Windows
+     * side does the same, and the prompt looks no different either way.
+     * Dialling again brings it back.
+     */
+    private fun abandonPairingRequest() {
+        if (synchronized(pairingLock) { pendingPairingConnection == null }) return
+        log("a pairing request was dropped - this device is no longer discoverable")
+        rejectPairing(expired = true)
     }
 
     fun pairingPayload(): String =
