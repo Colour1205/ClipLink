@@ -665,6 +665,10 @@
       "value": "配对时"
     },
     {
+      "name": "discoverability_with_mode",
+      "value": "可被发现：%1$s"
+    },
+    {
       "name": "pairing_this_device",
       "value": "本机"
     },

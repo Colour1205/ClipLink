@@ -1,4 +1,6 @@
 import { Discoverability } from '../identity/Discoverability';
+import { common } from '@kit.AbilityKit';
+import { resText } from '../i18n/Strings';
 import { tapHaptic } from './Haptics';
 
 class Choice {
@@ -25,8 +27,9 @@ function indexOf(mode: Discoverability): number {
 // ChoiceSelect draws its pick-one rows. With UIMaterial on in module.json5 the
 // system gives it the glass capsule and the glass menu, so nothing is styled
 // but the picked option's tint and text, which would otherwise be the system
-// blue rather than the app's accent. compact is the small capsule the pairing
-// page shows under its switch.
+// blue rather than the app's accent. labelled shows the setting's name before
+// the mode, for the pairing title bar, where no row names it; capsuleHeight
+// (when set) matches the bar's buttons. Labelled, it shrinks to fit.
 //
 // The parent owns the value: a pick calls onPick, and the parent passes the
 // new mode back in `mode`.
@@ -35,7 +38,8 @@ export struct DiscoverabilitySelect {
   @Prop @Watch('showMode') mode: Discoverability = 'on';
   @Prop accent: ResourceColor = $r('sys.color.brand');
   @Prop tint: ResourceColor = $r('sys.color.comp_background_tertiary');
-  compact: boolean = false;
+  labelled: boolean = false;
+  capsuleHeight: number = 0;
   // What the Select shows: the parent's value, or for a moment the pick it
   // has not passed back yet.
   @State private shown: Discoverability = 'on';
@@ -50,6 +54,13 @@ export struct DiscoverabilitySelect {
     this.shown = this.mode;
   }
 
+  private shownText(): ResourceStr {
+    const label: Resource = CHOICES[indexOf(this.shown)].label;
+    if (!this.labelled) return label;
+    const context: common.Context = this.getUIContext().getHostContext()!;
+    return resText(context, $r('app.string.discoverability_with_mode'), resText(context, label));
+  }
+
   private options(): SelectOption[] {
     return CHOICES.map((c: Choice): SelectOption => {
       const option: SelectOption = { value: c.label };
@@ -60,8 +71,9 @@ export struct DiscoverabilitySelect {
   build() {
     Select(this.options())
       .selected(indexOf(this.shown))
-      .value(CHOICES[indexOf(this.shown)].label)
-      .controlSize(this.compact ? ControlSize.SMALL : ControlSize.NORMAL)
+      .value(this.shownText())
+      .height(this.capsuleHeight > 0 ? this.capsuleHeight : undefined)
+      .flexShrink(this.labelled ? 1 : 0)
       .selectedOptionBgColor(this.tint)
       .selectedOptionFontColor(this.accent)
       .accessibilityText($r('app.string.me_discoverability'))
