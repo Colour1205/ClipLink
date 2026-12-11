@@ -34,11 +34,11 @@ struct WelcomeStep: View {
                 .onboardingEnter(2, shown: shown)
             deviceRow
                 .padding(.top, 22)
-            OnboardingFillButton(title: "Next", systemImage: "arrow.right", trailing: true, action: onNext)
-                .padding(.top, 22)
-                .onboardingEnter(4, shown: shown)
             websiteLink
-                .padding(.top, 10)
+                .padding(.top, 14)
+                .onboardingEnter(4, shown: shown)
+            OnboardingFillButton(title: "Next", systemImage: "arrow.right", trailing: true, action: onNext)
+                .padding(.top, 14)
                 .onboardingEnter(5, shown: shown)
         }
         .frame(maxWidth: .infinity)
@@ -63,7 +63,8 @@ struct WelcomeStep: View {
         .accessibilityHidden(true)
     }
 
-    /// Quiet under the button, so Next stays the obvious way on.
+    /// Quiet, between the device icons and Next: where to get ClipLink for
+    /// the other devices, just before moving on.
     private var websiteLink: some View {
         Link(destination: ClipLinkWebsite.url) {
             HStack(spacing: 6) {

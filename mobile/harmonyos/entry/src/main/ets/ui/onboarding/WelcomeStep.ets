@@ -25,7 +25,8 @@ export struct WelcomeStep {
     return { curve: SPRING_POP, delay: 240 + index * 80 };
   }
 
-  // Quiet under the button, so Next stays the obvious way on.
+  // Quiet, between the device icons and Next: where to get ClipLink for the
+  // other devices, just before moving on.
   @Builder
   websiteLink() {
     Row({ space: 6 }) {
@@ -33,12 +34,12 @@ export struct WelcomeStep {
       Text(WEBSITE_HOST).fontSize(14).fontWeight(FontWeight.Medium).fontColor(this.accent)
     }
     .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-    .margin({ top: 10 })
+    .margin({ top: 14 })
     .borderRadius(16)
     .clickEffect({ level: ClickEffectLevel.LIGHT })
     .onClick(() => { tapHaptic(); this.onWebsite(); })
     .opacity(this.shown ? 1 : 0).translate(enterOffset(this.shown))
-    .animation(enterAnimation(5, this.reduceMotion))
+    .animation(enterAnimation(4, this.reduceMotion))
   }
 
   build() {
@@ -67,13 +68,13 @@ export struct WelcomeStep {
         }, (icon: Resource, index: number) => `${index}`)
       }
       .margin({ top: 22 })
+      this.websiteLink()
       Row() {
         onbFillButton($r('app.string.onb_next'), this.accent, $r('sys.symbol.arrow_right'), true, () => { this.onNext(); })
       }
-      .width('100%').margin({ top: 22 })
+      .width('100%').margin({ top: 14 })
       .opacity(this.shown ? 1 : 0).translate(enterOffset(this.shown))
-      .animation(enterAnimation(4, this.reduceMotion))
-      this.websiteLink()
+      .animation(enterAnimation(5, this.reduceMotion))
     }
     .width('100%')
     .padding({ top: 6, bottom: 4 })

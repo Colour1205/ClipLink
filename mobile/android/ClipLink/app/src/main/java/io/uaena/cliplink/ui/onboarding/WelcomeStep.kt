@@ -74,11 +74,12 @@ internal fun WelcomeStep(onNext: () -> Unit) {
         Row(Modifier.padding(top = 22.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
             DeviceIcons.forEachIndexed { index, icon -> PoppingIcon(icon, index) }
         }
-        Row(Modifier.fillMaxWidth().padding(top = 22.dp).fadeUp(shown, 3)) {
+        // Quiet, between the device icons and Next: where to get ClipLink for
+        // the other devices, just before moving on.
+        WebsiteButton(Modifier.padding(top = 10.dp).fadeUp(shown, 3))
+        Row(Modifier.fillMaxWidth().padding(top = 10.dp).fadeUp(shown, 4)) {
             OnbFillButton("Next", OnbIcons.Next, onNext, trailing = true)
         }
-        // Quiet under the button, so Next stays the obvious way on (as on HarmonyOS).
-        WebsiteButton(Modifier.padding(top = 6.dp).fadeUp(shown, 4))
     }
 }
 
