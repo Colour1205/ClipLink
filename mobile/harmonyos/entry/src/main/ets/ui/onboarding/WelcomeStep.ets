@@ -1,3 +1,4 @@
+import { tapHaptic } from '../Haptics';
 import { REDUCE_MOTION_KEY } from '../Motion';
 import { enterAnimation, enterOffset, onbFillButton, SPRING_POP } from './OnboardingParts';
 
@@ -6,17 +7,38 @@ const DEVICE_ICONS: Resource[] = [
   $r('app.media.ic_onb_laptop'), $r('app.media.ic_onb_desktop'),
 ];
 
-// Step 1: the icon, the name, what it does, and the kinds of device it links.
+// The website's address on the welcome step; Index opens it (onWebsite).
+const WEBSITE_HOST: string = 'cliplink.uaena.io';
+
+// Step 1: the icon, the name, what it does, the kinds of device it links, and
+// the website, where the other devices get ClipLink.
 @Component
 export struct WelcomeStep {
   @StorageProp(REDUCE_MOTION_KEY) reduceMotion: boolean = false;
   @Prop accent: ResourceColor = Color.Blue;
-  onStart: () => void = () => {};
+  onNext: () => void = () => {};
+  onWebsite: () => void = () => {};
   @State private shown: boolean = false;
 
   private popIn(index: number): AnimateParam {
     if (this.reduceMotion) return { duration: 0 };
     return { curve: SPRING_POP, delay: 240 + index * 80 };
+  }
+
+  // Quiet under the button, so Next stays the obvious way on.
+  @Builder
+  websiteLink() {
+    Row({ space: 6 }) {
+      SymbolGlyph($r('sys.symbol.link')).fontSize(16).fontColor([this.accent])
+      Text(WEBSITE_HOST).fontSize(14).fontWeight(FontWeight.Medium).fontColor(this.accent)
+    }
+    .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+    .margin({ top: 10 })
+    .borderRadius(16)
+    .clickEffect({ level: ClickEffectLevel.LIGHT })
+    .onClick(() => { tapHaptic(); this.onWebsite(); })
+    .opacity(this.shown ? 1 : 0).translate(enterOffset(this.shown))
+    .animation(enterAnimation(5, this.reduceMotion))
   }
 
   build() {
@@ -46,11 +68,12 @@ export struct WelcomeStep {
       }
       .margin({ top: 22 })
       Row() {
-        onbFillButton($r('app.string.onb_start'), this.accent, $r('sys.symbol.arrow_right'), true, () => { this.onStart(); })
+        onbFillButton($r('app.string.onb_next'), this.accent, $r('sys.symbol.arrow_right'), true, () => { this.onNext(); })
       }
       .width('100%').margin({ top: 22 })
       .opacity(this.shown ? 1 : 0).translate(enterOffset(this.shown))
       .animation(enterAnimation(4, this.reduceMotion))
+      this.websiteLink()
     }
     .width('100%')
     .padding({ top: 6, bottom: 4 })
