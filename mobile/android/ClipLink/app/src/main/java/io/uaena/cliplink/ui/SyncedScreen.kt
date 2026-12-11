@@ -10,22 +10,17 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -44,7 +39,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -57,7 +51,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -67,7 +60,6 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionOnScreen
@@ -80,14 +72,12 @@ import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.zIndex
 import io.uaena.cliplink.core.ClipboardEntry
 import io.uaena.cliplink.engine.SyncedItem
-import io.uaena.cliplink.engine.displayNameOf
 import io.uaena.cliplink.ui.icons.Icons
 import io.uaena.cliplink.ui.icons.automirrored.outlined.OpenInNew
 import io.uaena.cliplink.ui.icons.outlined.ContentCopy
@@ -636,84 +626,16 @@ internal fun SyncedCard(
             },
     ) {
         Box {
-            Column(Modifier.padding(16.dp)) {
-                when {
-                    item.type == ClipboardEntry.TYPE_IMAGE -> ImagePreview(keyed.key, item, compact, zoomSource)
-                    // The picture alone: its name is no part of the card, as an
-                    // inline image has none (talkback still reads it).
-                    thumbnail != null -> PreviewImage(thumbnail, item.filePayload?.fileName ?: "Synced image", zoomSource)
-                    item.type == ClipboardEntry.TYPE_FILE -> if (compact) FileTile(item, style) else FileRow(item, style)
-                    else -> Text(
-                        // Only what the card can show: Text measures all it is
-                        // given, and a multi-megabyte copy is one entry.
-                        previewTextOf(item.preview, CARD_TEXT_LIMIT),
-                        style = if (compact) {
-                            MaterialTheme.typography.bodyMedium
-                        } else {
-                            MaterialTheme.typography.bodyLarge
-                        },
-                        color = MaterialTheme.colorScheme.onSurface,
-                        // Generous in grid view because a text card's whole
-                        // job is showing the text - clipping it to two lines
-                        // to make room for a big type icon wastes the card.
-                        maxLines = if (compact) 12 else 4,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+            if (compact) {
+                Column(Modifier.padding(16.dp)) {
+                    GridCardBody(keyed, style, thumbnail, senderName, footerTrailing, zoomSource)
                 }
-
-                Spacer(Modifier.height(14.dp))
-                Row(
-                    // As tall as the chip makes it, with the chip or without.
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = FOOTER_MIN_HEIGHT),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    // In grid view the chip drops its label and sits beside the
-                    // timestamp instead of taking a line of its own. A grid
-                    // file card has none: its tile on top already says what it
-                    // is, and the two together looked cluttered.
-                    if (!(compact && item.type == ClipboardEntry.TYPE_FILE && thumbnail == null)) {
-                        TypeChip(style, showLabel = !compact)
-                    }
-                    // The time, then the sender's name (its short id while none
-                    // is known) for an item from another device - the same
-                    // line on every phone app. Grid cards are narrow: the name
-                    // is the one part that gives way, never the time.
-                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            item.timeLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                        )
-                        if (!item.isOwn) {
-                            Text(
-                                " · ${displayNameOf(item.entry.deviceId, senderName)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false),
-                            )
-                        }
-                    }
-                    // A file's kind at the far end, picture files included.
-                    fileExtensionLabel(item.filePayload?.fileName)?.let { extension ->
-                        Text(
-                            extension,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                        )
-                    }
-                    // Unweighted like the chip and the kind, so it is measured
-                    // first and the name above is what gives way to it.
-                    footerTrailing?.invoke()
+            } else {
+                // HarmonyOS' list card padding: its rows are tighter than grid cards.
+                Box(Modifier.padding(12.dp)) {
+                    ListCardBody(keyed, style, thumbnail, senderName, footerTrailing)
                 }
             }
-
         }
     }
 
@@ -760,52 +682,7 @@ private data class OpenMenu(val snapshot: ImageBitmap, val bounds: Rect, val ope
 /** How long a drag out of the app waits for what it carries to be ready (a file being copied); after that it carries nothing. */
 private const val DRAG_CLIP_WAIT_MS = 300L
 
-@Composable
-private fun ImagePreview(key: String, item: SyncedItem, compact: Boolean, zoomSource: ZoomSource?) {
-    // Decoded off the main thread, and a failure remembered (see ImageCache).
-    when (val image = rememberInlineImage(key, item.entry.content, if (compact) GRID_PICTURE_EDGE else LIST_PICTURE_EDGE)) {
-        ImageState.Loading -> Box(
-            Modifier
-                .fillMaxWidth()
-                .height(if (compact) 120.dp else 180.dp)
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(16.dp)),
-        )
-
-        ImageState.Failed -> Text(
-            "Can't open image",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-
-        is ImageState.Ready -> PreviewImage(image.bitmap, "Synced image", zoomSource)
-    }
-}
-
-/**
- * A card's picture: as wide as the card and as tall as the picture is, whole,
- * never cropped. One taller than [MAX_PICTURE_HEIGHT_RATIO] times its width
- * (a very long screenshot) gets a box of that height and is fitted into it.
- * Told to [zoomSource], so the picture can fly from here into the full view.
- */
-@Composable
-private fun PreviewImage(bitmap: ImageBitmap, contentDescription: String, zoomSource: ZoomSource?) {
-    val ratio = (bitmap.width.toFloat() / bitmap.height.coerceAtLeast(1)).coerceAtLeast(1f / MAX_PICTURE_HEIGHT_RATIO)
-    SideEffect { zoomSource?.picture = bitmap }
-    DisposableEffect(zoomSource, bitmap) {
-        onDispose { if (zoomSource?.picture === bitmap) zoomSource.picture = null }
-    }
-    Image(
-        bitmap = bitmap,
-        contentDescription = contentDescription,
-        contentScale = ContentScale.Fit,
-        modifier = Modifier
-            .fillMaxWidth()
-            .aspectRatio(ratio)
-            .clip(RoundedCornerShape(CARD_PICTURE_RADIUS))
-            .onPlaced { zoomSource?.pictureCoordinates = it },
-    )
-}
-
+/** A grid card's picture is at most this many times as tall as it is wide (see GridCardBody). */
 internal const val MAX_PICTURE_HEIGHT_RATIO = 3f
 
 /** A card picture's corners. */
@@ -814,84 +691,6 @@ internal val CARD_PICTURE_RADIUS = 16.dp
 /** The longest side a card's picture is decoded to, in the grid and in the list. */
 internal const val GRID_PICTURE_EDGE = 480
 internal const val LIST_PICTURE_EDGE = 900
-
-/** A card footer's height: what its type chip makes it, so a footer without one is no shorter. */
-private val FOOTER_MIN_HEIGHT = 24.dp
-
-/**
- * A file with no picture to show, as its card in the grid: a tile saying it
- * is a file on top, then its whole name, extension and all, then its size.
- * The list's card ([FileRow]) puts the tile beside the name; a grid card is
- * too narrow for that to leave the name room.
- */
-@Composable
-private fun FileTile(item: SyncedItem, style: TypeStyle) {
-    val payload = item.filePayload
-    Column {
-        Box(
-            Modifier
-                .size(36.dp)
-                .background(style.container, RoundedCornerShape(11.dp)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(style.icon, contentDescription = null, tint = style.onContainer, modifier = Modifier.size(20.dp))
-        }
-        Spacer(Modifier.height(10.dp))
-        Text(
-            payload?.fileName ?: "File",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 3,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            text = when {
-                !item.fileAvailable -> "Transferring…"
-                payload != null -> formatSize(payload.fileSize)
-                else -> ""
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-/** A file with no picture to show - any file but an image one whose bytes are here and decoded - as its card. */
-@Composable
-private fun FileRow(item: SyncedItem, style: TypeStyle) {
-    val payload = item.filePayload
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            Modifier
-                .size(44.dp)
-                .background(style.container, RoundedCornerShape(14.dp)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(style.icon, contentDescription = null, tint = style.onContainer)
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                payload?.fileName ?: "File",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = when {
-                    !item.fileAvailable -> "Transferring…"
-                    payload != null -> formatSize(payload.fileSize)
-                    else -> ""
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
 
 /**
  * What a file card's footer shows of [fileName]: its extension, upper-case
