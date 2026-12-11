@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.width
@@ -104,7 +105,12 @@ fun OnboardingSheet(
         }
         AnimatedVisibility(
             shown,
-            modifier = Modifier.align(if (wide) Alignment.Center else Alignment.BottomCenter),
+            // Outside the sheet: a tall sheet stops short of the system bars (the
+            // centred one of both, so landscape's buttons aren't under the gesture
+            // bar), and a short one doesn't carry the bars' height as empty space.
+            modifier = Modifier
+                .align(if (wide) Alignment.Center else Alignment.BottomCenter)
+                .windowInsetsPadding(if (wide) WindowInsets.systemBars else WindowInsets.statusBars.only(WindowInsetsSides.Top)),
             enter = slideInVertically(spring(dampingRatio = 0.85f, stiffness = 300f)) { it } + fadeIn(),
             exit = slideOutVertically(tween(300, easing = OnbEase)) { it } + fadeOut(tween(300)),
         ) {
@@ -131,7 +137,6 @@ private fun SheetContent(
     Column(
         Modifier
             .then(if (wide) Modifier else Modifier.windowInsetsPadding(WindowInsets.navigationBars))
-            .windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top))
             .verticalScroll(rememberScrollState())
             .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 22.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
