@@ -590,5 +590,7 @@
                            HorizontalAlignment="Center" />
             </StackPanel>
         </Grid>
+        <!-- Wide: the divider at the pane's left edge, dragged to size it. -->
+        <local:PaneSplitter x:Name="PaneDivider" Grid.Column="1" Grid.RowSpan="2" Visibility="Collapsed" />
     </Grid>
 </Page>

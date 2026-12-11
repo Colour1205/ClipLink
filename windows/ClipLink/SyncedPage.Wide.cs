@@ -29,8 +29,33 @@ public sealed partial class SyncedPage
             else LeaveWide();
         }
         if (!wide) return;
-        PaneColumn.Width = new GridLength(WideLayout.PaneWidth(ActualWidth));
         if (detail == null) FollowNewest();
+        SizePane();
+    }
+
+    // Wide, the pane takes its column only while it shows a card: with nothing
+    // synced, the list (and its empty state) has the whole page.
+    private void SizePane()
+    {
+        bool shown = wide && DetailZoom.Visibility == Visibility.Visible;
+        PaneColumn.Width = new GridLength(shown ? WideLayout.PaneWidth(ActualWidth, App.Settings.SyncedPaneWidth) : 0);
+        PaneDivider.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void SetUpPaneDivider()
+    {
+        PaneDivider.Resized += (_, grow) =>
+        {
+            App.Settings.SyncedPaneWidth = WideLayout.PaneWidth(ActualWidth, PaneColumn.Width.Value + grow);
+            SizePane();
+        };
+        PaneDivider.ResizeFinished += (_, _) => App.Settings.Save();
+        PaneDivider.ResetRequested += (_, _) =>
+        {
+            App.Settings.SyncedPaneWidth = null;
+            SizePane();
+            App.Settings.Save();
+        };
     }
 
     private void EnterWide()
@@ -55,7 +80,7 @@ public sealed partial class SyncedPage
     {
         ClearPane();
         wide = false;
-        PaneColumn.Width = new GridLength(0);
+        SizePane();
         Grid.SetColumn(DetailZoom, 0);
         Grid.SetRow(DetailZoom, 1);
         Grid.SetRowSpan(DetailZoom, 1);
@@ -86,6 +111,7 @@ public sealed partial class SyncedPage
             DetailView.ChangeView(null, 0, null, disableAnimation: true);
         }
         DetailZoom.Visibility = Visibility.Visible;
+        SizePane();
         SelectInList(card);
     }
 
@@ -96,6 +122,7 @@ public sealed partial class SyncedPage
         detail = null;
         PutDetailAway();
         if (wide) Cards.DeselectAll();
+        SizePane();
     }
 
     private void FollowNewest()

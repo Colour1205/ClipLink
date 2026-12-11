@@ -13,4 +13,14 @@ internal static class WideLayout
     // How wide the pane beside the list is: about two fifths of the page,
     // never narrower than a phone's screen nor wider than reads well.
     public static double PaneWidth(double pageWidth) => Math.Clamp(Math.Round(pageWidth * 0.4), 360, 560);
+
+    // Dragged wider or narrower (PaneSplitter), the pane still leaves the list
+    // room for its cards, and stays wide enough to read.
+    public const double MinPaneWidth = 320, MinListWidth = 440;
+
+    // preferred: the width the user dragged it to, or null for its own width.
+    public static double PaneWidth(double pageWidth, double? preferred) =>
+        preferred is double want
+            ? Math.Clamp(Math.Round(want), MinPaneWidth, Math.Max(MinPaneWidth, pageWidth - MinListWidth))
+            : PaneWidth(pageWidth);
 }

@@ -31,6 +31,7 @@ public sealed partial class DevicesPage : Page, IGoesBack
     public DevicesPage()
     {
         InitializeComponent();
+        SetUpPaneDivider();
         qrBusy = new DelayedIndicator(QrProgress);
         pasteBusy = new DelayedIndicator(PasteBusy);
         zoom = new CardZoom(DetailZoom, DetailView, DeviceList, ListBackdrop, DetailCover, null)
