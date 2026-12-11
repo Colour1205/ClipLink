@@ -3,15 +3,18 @@ package io.uaena.cliplink.ui
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -73,24 +76,23 @@ fun DiscoverabilityRow(value: Discoverability, onChange: (Discoverability) -> Un
 }
 
 /**
- * The pairing page's chip, under the Nearby / This device switch: the value
- * in effect, there to see while pairing - Off is why nobody finds this
- * device - and to change on the spot.
+ * The pairing page's header control: the value in effect, there to see while
+ * pairing - Off is why nobody finds this device - and to change on the spot.
+ * As tall as the header's back button.
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun DiscoverabilityChip(value: Discoverability, onChange: (Discoverability) -> Unit, modifier: Modifier = Modifier) {
+fun DiscoverabilityDropdown(value: Discoverability, onChange: (Discoverability) -> Unit, modifier: Modifier = Modifier) {
     var open by remember { mutableStateOf(false) }
     Box(modifier) {
-        AssistChip(
+        TextButton(
             onClick = { open = true },
-            label = { Text(value.label) },
-            leadingIcon = {
-                Icon(value.eye, contentDescription = TITLE, modifier = Modifier.size(AssistChipDefaults.IconSize))
-            },
-            trailingIcon = {
-                Icon(Icons.Filled.ArrowDropDown, contentDescription = null, modifier = Modifier.size(AssistChipDefaults.IconSize))
-            },
-        )
+            modifier = Modifier.height(IconButtonDefaults.smallContainerSize().height),
+            contentPadding = PaddingValues(start = 8.dp),
+        ) {
+            HeaderLabel(TITLE, value.label, Modifier.weight(1f, fill = false))
+            Icon(Icons.Filled.ArrowDropDown, contentDescription = null)
+        }
         DiscoverabilityMenu(open, value, onChange, onDismiss = { open = false })
     }
 }
