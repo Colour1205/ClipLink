@@ -37,6 +37,7 @@ public sealed partial class SyncedPage : Page, IGoesBack
     public SyncedPage()
     {
         InitializeComponent();
+        SetUpPaneDivider();
         // The strip and the cards zoom away and back as one: they scroll as one.
         zoom = new CardZoom(DetailZoom, DetailView, ListScroller, ListBackdrop, DetailCover, FlyingPicture)
         {
