@@ -208,7 +208,7 @@ class ClipLinkEngine(context: Context) {
     private val pairingLock = Any()
 
     /** Whether strangers can find this device and ask to pair - see [Discoverability]. */
-    private val visibility = StrangerVisibility()
+    private val visibility = StrangerVisibility(Discoverability.fromStored(deviceSettings.discoverability))
 
     /** Told when a pairing request arrives and when it is settled - set by the Application. See [PairingAlerts]. */
     @Volatile
@@ -386,6 +386,8 @@ class ClipLinkEngine(context: Context) {
      * the app listening for nobody, or never listening at all.
      */
     private suspend fun boot() {
+        // Its own step, first: another setting failing to read can't skip it.
+        step("storing discoverability") { storeDiscoverability() }
         if (!openIdentity()) return
         // After the id - a capture waits for that (see readyOwnId), so
         // this mustn't hold it up - but before the TCP server starts and
@@ -397,9 +399,6 @@ class ClipLinkEngine(context: Context) {
             loadTailscaleIp()
             _deviceNameOverride.value = deviceSettings.deviceNameOverride
             _defaultDeviceName.value = deviceSettings.systemDeviceName()
-            // Before discovery and the TCP server start: a hidden device must
-            // not send even its first beacons, or take a stranger's handshake.
-            loadDiscoverability()
         }
         step("reading the passcode") { refreshPassphraseState() }
         step("loading the history") {
@@ -1228,12 +1227,14 @@ class ClipLinkEngine(context: Context) {
         requestQuiet.clear()
     }
 
-    /** Stored at once - also the first time, so the value read later is the one shown. */
-    private fun loadDiscoverability() {
-        val stored = deviceSettings.discoverability
-        val mode = Discoverability.fromStored(stored)
-        if (stored != mode.stored) deviceSettings.discoverability = mode.stored
-        visibility.setMode(mode)
+    /**
+     * Writes the mode [visibility] was built with when nothing (or something
+     * unknown) was stored, so the value read later is the one shown. The mode
+     * itself is already live from construction.
+     */
+    private fun storeDiscoverability() {
+        val mode = visibility.mode.value
+        if (deviceSettings.discoverability != mode.stored) deviceSettings.discoverability = mode.stored
     }
 
     fun setDiscoverability(mode: Discoverability) {

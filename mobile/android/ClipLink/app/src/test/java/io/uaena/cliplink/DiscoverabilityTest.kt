@@ -38,13 +38,20 @@ class DiscoverabilityTest {
     }
 
     @Test
-    fun theDefaultIsVisible() {
-        assertTrue(StrangerVisibility().visibleToStrangers())
+    fun nothingStoredStartsVisible() {
+        assertTrue(StrangerVisibility(Discoverability.fromStored(null)).visibleToStrangers())
+    }
+
+    @Test
+    fun aStoredOffIsHiddenFromTheStart() {
+        // No setMode call: the first beacon tick must already see it hidden.
+        assertFalse(StrangerVisibility(Discoverability.fromStored("off")).visibleToStrangers())
+        assertFalse(StrangerVisibility(Discoverability.fromStored("when_pairing")).visibleToStrangers())
     }
 
     @Test
     fun switchingToOffTurnsHidden() {
-        val visibility = StrangerVisibility()
+        val visibility = StrangerVisibility(Discoverability.On)
         assertTrue(visibility.setMode(Discoverability.Off))
         assertFalse(visibility.visibleToStrangers())
         // Already hidden: nothing more turns hidden.
@@ -53,7 +60,7 @@ class DiscoverabilityTest {
 
     @Test
     fun whenPairingFollowsThePairingScreen() {
-        val visibility = StrangerVisibility()
+        val visibility = StrangerVisibility(Discoverability.On)
         assertTrue(visibility.setMode(Discoverability.WhenPairing))
         assertFalse(visibility.setPairingScreenShowing(true))
         assertTrue(visibility.visibleToStrangers())
@@ -63,7 +70,7 @@ class DiscoverabilityTest {
 
     @Test
     fun thePairingScreenDoesNothingWhenOn() {
-        val visibility = StrangerVisibility()
+        val visibility = StrangerVisibility(Discoverability.On)
         assertFalse(visibility.setPairingScreenShowing(true))
         assertFalse(visibility.setPairingScreenShowing(false))
         assertTrue(visibility.visibleToStrangers())

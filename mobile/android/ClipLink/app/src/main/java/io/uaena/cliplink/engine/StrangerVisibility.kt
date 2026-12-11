@@ -10,10 +10,14 @@ import kotlinx.coroutines.flow.asStateFlow
  * the broadcast, the beacon replies, the handshake, the pairing prompt - asks
  * [visibleToStrangers] at the moment it decides, so a change takes effect on
  * the next beacon or connection with no restart.
+ *
+ * Built with the stored mode, never a default: boot and onResume race to
+ * start discovery, and a hidden device must not send even its first beacon
+ * or answer a stranger's while a visible placeholder is still in place.
  */
-internal class StrangerVisibility {
+internal class StrangerVisibility(initial: Discoverability) {
 
-    private val _mode = MutableStateFlow(Discoverability.On)
+    private val _mode = MutableStateFlow(initial)
     val mode: StateFlow<Discoverability> = _mode.asStateFlow()
 
     /** The pairing screen is open and the app is in front - see MainActivity's onStart and onStop. */
