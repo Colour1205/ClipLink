@@ -1444,7 +1444,6 @@ class ClipLinkEngine(context: Context) {
         if (trimmed.isEmpty()) {
             deviceSettings.tailscaleIp = ""
             _tailscaleIp.value = ""
-            showToast("Tailscale IP cleared.")
             return
         }
         val valid = Ipv4.normalize(trimmed)
@@ -1455,7 +1454,6 @@ class ClipLinkEngine(context: Context) {
         }
         deviceSettings.tailscaleIp = valid
         _tailscaleIp.value = valid
-        showToast("Tailscale IP saved.")
     }
 
     /** Blank clears the override, and the phone's own name is used again. */

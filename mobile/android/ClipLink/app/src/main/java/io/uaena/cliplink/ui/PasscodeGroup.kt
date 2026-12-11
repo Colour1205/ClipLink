@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -44,7 +45,12 @@ private val PasscodeKeyboard = KeyboardOptions(
  * reproduce on the other device, so the eye lets it be read back before it is set.
  */
 @Composable
-fun PasscodeField(value: String, onValueChange: (String) -> Unit, modifier: Modifier = Modifier) {
+fun PasscodeField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    onDone: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     var shown by remember { mutableStateOf(false) }
     OutlinedTextField(
         value = value,
@@ -61,6 +67,7 @@ fun PasscodeField(value: String, onValueChange: (String) -> Unit, modifier: Modi
             }
         },
         keyboardOptions = PasscodeKeyboard,
+        keyboardActions = KeyboardActions(onDone = { onDone() }),
         modifier = modifier.fillMaxWidth(),
     )
 }
@@ -81,10 +88,16 @@ fun PasscodeGroup(
     // Bundle (which can be written to disk when the process is killed), so a
     // recreation clears this field and hides it again.
     var passphrase by remember { mutableStateOf("") }
+    val set = {
+        if (canSetPasscode(passphrase, busy)) {
+            onSet(passphrase)
+            passphrase = ""
+        }
+    }
 
     SettingsGroup {
         Column(Modifier.padding(16.dp)) {
-            PasscodeField(passphrase, { passphrase = it })
+            PasscodeField(passphrase, { passphrase = it }, onDone = set)
             // Wraps: both labels side by side don't fit a narrow phone.
             FlowRow(
                 Modifier.padding(top = 12.dp),
@@ -94,10 +107,7 @@ fun PasscodeGroup(
                 // No minimum length - blank is the only thing refused, and the
                 // engine trims before deriving the key.
                 Button(
-                    onClick = {
-                        onSet(passphrase)
-                        passphrase = ""
-                    },
+                    onClick = set,
                     enabled = canSetPasscode(passphrase, busy),
                 ) {
                     IconLabel(Icons.Outlined.Key, if (hasPassphrase) "Change passcode" else "Set passcode")
