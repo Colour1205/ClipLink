@@ -78,10 +78,11 @@ fun PairScreen(
                 .fillMaxSize()
                 .padding(start = 16.dp, end = 16.dp, top = contentPadding.calculateTopPadding()),
         ) {
-            PageHeader("Pair a device", onBack)
+            PageHeader("Pair a device", onBack) {
+                DiscoverabilityDropdown(discoverability, onDiscoverabilityChange)
+            }
             Spacer(Modifier.height(8.dp))
             SideSwitch(side, onChange = { side = it })
-            DiscoverabilityChip(discoverability, onDiscoverabilityChange, Modifier.padding(top = 4.dp))
             Spacer(Modifier.height(8.dp))
             // Room at the bottom for the floating toolbar, so the last row clears it.
             val clearToolbar = PaddingValues(bottom = bottom + PAIR_TOOLBAR_CLEARANCE)
