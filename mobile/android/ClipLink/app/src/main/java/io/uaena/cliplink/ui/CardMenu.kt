@@ -192,6 +192,7 @@ internal fun CardMenu(
         (LocalView.current.parent as? DialogWindowProvider)?.window?.let { window ->
             window.setDimAmount(0f)
             window.setWindowAnimations(0)
+            window.showPageUnderNavigationBar()
         }
         var origin by remember { mutableStateOf<Offset?>(null) }
         val shape = RoundedCornerShape(CARD_RADIUS)
