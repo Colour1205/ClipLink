@@ -7,11 +7,13 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -24,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.uaena.cliplink.engine.Discoverability
 import io.uaena.cliplink.ui.icons.Icons
@@ -78,7 +81,9 @@ fun DiscoverabilityRow(value: Discoverability, onChange: (Discoverability) -> Un
 /**
  * The pairing page's header control: the value in effect, there to see while
  * pairing - Off is why nobody finds this device - and to change on the spot.
- * As tall as the header's back button.
+ * As tall as the header's back button. Always one line: on a narrow phone the
+ * text steps down to the smallest label size, then the value ends in an
+ * ellipsis, as HarmonyOS's title-bar Select does.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -90,7 +95,17 @@ fun DiscoverabilityDropdown(value: Discoverability, onChange: (Discoverability) 
             modifier = Modifier.height(IconButtonDefaults.smallContainerSize().height),
             contentPadding = PaddingValues(start = 8.dp),
         ) {
-            HeaderLabel(TITLE, value.label, Modifier.weight(1f, fill = false))
+            Text(
+                "$TITLE: ${value.label}",
+                modifier = Modifier.weight(1f, fill = false),
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                autoSize = TextAutoSize.StepBased(
+                    minFontSize = MaterialTheme.typography.labelSmall.fontSize,
+                    maxFontSize = LocalTextStyle.current.fontSize,
+                ),
+            )
             Icon(Icons.Filled.ArrowDropDown, contentDescription = null)
         }
         DiscoverabilityMenu(open, value, onChange, onDismiss = { open = false })

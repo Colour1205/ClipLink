@@ -38,6 +38,7 @@ import io.uaena.cliplink.ui.PairViewModel
 import io.uaena.cliplink.ui.PairingScreenChange
 import io.uaena.cliplink.ui.SyncedActions
 import io.uaena.cliplink.ui.SyncedLayout
+import io.uaena.cliplink.ui.showPageUnderNavigationBar
 import io.uaena.cliplink.ui.rememberLocalAddresses
 import io.uaena.cliplink.ui.theme.ClipLinkTheme
 import java.io.File
@@ -134,6 +135,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
+        window.showPageUnderNavigationBar()
         super.onCreate(savedInstanceState)
         pendingSave = savedInstanceState?.getString(KEY_PENDING_SAVE)?.let(::File)
 
