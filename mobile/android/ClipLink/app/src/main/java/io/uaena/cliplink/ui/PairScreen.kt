@@ -2,7 +2,10 @@ package io.uaena.cliplink.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -10,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -147,9 +151,15 @@ private fun PairToolbar(
     modifier: Modifier = Modifier,
 ) {
     HorizontalFloatingToolbar(expanded = true, modifier = modifier) {
-        ToolbarAction(Icons.Outlined.QrCodeScanner, "Scan", onScan)
-        ToolbarAction(Icons.Outlined.Keyboard, "Address", onEnterAddress)
-        ToolbarAction(Icons.Outlined.Autorenew, "Auto connect", onOpenAutoConnect)
+        // Labels of about the same length, as on HarmonyOS: "Scan" beside
+        // "Auto connect" left one slot mostly air and the other full, which
+        // read as lopsided even with equal slots. Each slot is as wide as the
+        // widest label needs (never under PAIR_ACTION_WIDTH), so none is cut.
+        Row(Modifier.width(IntrinsicSize.Max)) {
+            ToolbarAction(Icons.Outlined.QrCodeScanner, "Scan QR code", onScan)
+            ToolbarAction(Icons.Outlined.Keyboard, "Enter address", onEnterAddress)
+            ToolbarAction(Icons.Outlined.Autorenew, "Auto connect", onOpenAutoConnect)
+        }
     }
 }
 
@@ -159,11 +169,11 @@ private fun PairToolbar(
  * row reads as three equal buttons whatever their labels' lengths.
  */
 @Composable
-private fun ToolbarAction(icon: ImageVector, label: String, onClick: () -> Unit) {
+private fun RowScope.ToolbarAction(icon: ImageVector, label: String, onClick: () -> Unit) {
     TextButton(
         onClick = onClick,
-        modifier = Modifier.width(PAIR_ACTION_WIDTH),
-        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+        modifier = Modifier.weight(1f).widthIn(min = PAIR_ACTION_WIDTH),
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(icon, contentDescription = null, modifier = Modifier.size(22.dp))
