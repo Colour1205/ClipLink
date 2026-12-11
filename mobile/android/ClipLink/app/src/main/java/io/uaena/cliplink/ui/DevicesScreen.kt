@@ -94,7 +94,11 @@ fun DevicesScreen(
     Box(modifier.fillMaxSize()) {
         if (devices.isEmpty()) {
             Column(Modifier.fillMaxSize()) {
-                ScreenTitle("Devices", contentPadding.calculateTopPadding())
+                // The list's 16dp side padding, so the title lines up with the
+                // other tabs' (and with this tab's once a device is listed).
+                Box(Modifier.padding(horizontal = 16.dp)) {
+                    ScreenTitle("Devices", contentPadding.calculateTopPadding())
+                }
                 EmptyState(
                     icon = Icons.Outlined.DevicesOther,
                     title = "No devices yet",
