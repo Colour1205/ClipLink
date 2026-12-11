@@ -55,7 +55,7 @@ export function onbLead(text: ResourceStr) {
 }
 
 // The filled accent button. `symbol` sits before the label, or after it when
-// `trailing` (the Start arrow); none for Done.
+// `trailing` (the Next arrow points on to the next step).
 @Builder
 export function onbFillButton(label: ResourceStr, accent: ResourceColor, symbol: Resource | undefined,
   trailing: boolean, onTap: () => void) {

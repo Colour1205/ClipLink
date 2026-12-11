@@ -677,6 +677,10 @@
       "value": "Copy on one device, paste on another"
     },
     {
+      "name": "onb_next",
+      "value": "Next"
+    },
+    {
       "name": "onb_start",
       "value": "Start"
     },
@@ -735,10 +739,6 @@
     {
       "name": "onb_allowed",
       "value": "Allowed"
-    },
-    {
-      "name": "onb_done",
-      "value": "Done"
     },
     {
       "name": "privacy_url",

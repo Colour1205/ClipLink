@@ -41,7 +41,8 @@ export function onboardingSheetOptions(material: boolean, wide: boolean,
 
 // Welcome, then the privacy consent, then the permissions: one sheet whose
 // steps slide across, with the dots at the top following along. All the work
-// (saving the consent, asking for permissions, closing) is the caller's.
+// (opening the website, saving the consent, asking for permissions, closing)
+// is the caller's.
 @Component
 export struct OnboardingSheet {
   @StorageProp(REDUCE_MOTION_KEY) reduceMotion: boolean = false;
@@ -50,6 +51,7 @@ export struct OnboardingSheet {
   @Prop accentTint: ResourceColor = Color.Gray;
   @Prop clipboardAllowed: boolean = false;
   @Prop notifyAllowed: boolean = false;
+  onWebsite: () => void = () => {};
   onPolicy: () => void = () => {};
   onAgree: () => void = () => {};
   onDisagree: () => void = () => {};
@@ -88,7 +90,11 @@ export struct OnboardingSheet {
       this.dots()
       Stack({ alignContent: Alignment.Top }) {
         if (this.step === ONB_WELCOME) {
-          WelcomeStep({ accent: this.accent, onStart: () => { this.step = ONB_CONSENT; } })
+          WelcomeStep({
+            accent: this.accent,
+            onNext: () => { this.step = ONB_CONSENT; },
+            onWebsite: () => { this.onWebsite(); },
+          })
             .transition(this.stepEffect())
         } else if (this.step === ONB_CONSENT) {
           ConsentStep({

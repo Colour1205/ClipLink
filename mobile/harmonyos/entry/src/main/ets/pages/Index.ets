@@ -2408,7 +2408,7 @@ struct Index {
     }
   }
 
-  // The sheet goes only by Done or Disagree: a swipe down, a tap outside or
+  // The sheet goes only by Start or Disagree: a swipe down, a tap outside or
   // back never close it. Back on the consent step goes back to the welcome.
   private onOnboardingWillDismiss = (action: DismissSheetAction): void => {
     if (action.reason === DismissReason.PRESS_BACK && this.onboardingStep === ONB_CONSENT) {
@@ -2424,6 +2424,7 @@ struct Index {
       accentTint: this.accentTint(),
       clipboardAllowed: this.onbClipboardAllowed,
       notifyAllowed: this.onbNotifyAllowed,
+      onWebsite: () => { this.openWebsite(); },
       onPolicy: () => { this.openPrivacyPolicy(); },
       onAgree: () => { void this.agreeToPrivacy(); },
       onDisagree: () => { this.declinePrivacy(); },

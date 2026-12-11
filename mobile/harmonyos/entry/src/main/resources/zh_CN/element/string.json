@@ -677,6 +677,10 @@
       "value": "跨设备剪贴板"
     },
     {
+      "name": "onb_next",
+      "value": "下一步"
+    },
+    {
       "name": "onb_start",
       "value": "开始"
     },
@@ -735,10 +739,6 @@
     {
       "name": "onb_allowed",
       "value": "已允许"
-    },
-    {
-      "name": "onb_done",
-      "value": "完成"
     },
     {
       "name": "privacy_url",
