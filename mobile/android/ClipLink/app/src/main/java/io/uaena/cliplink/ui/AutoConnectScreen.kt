@@ -114,15 +114,15 @@ fun AutoConnectScreen(
 private fun SetPasscodeDialog(busy: Boolean, onSet: (String) -> Unit, onDismiss: () -> Unit) {
     // Not saved, like PasscodeGroup's field: a passcode never goes into the saved state.
     var passphrase by remember { mutableStateOf("") }
-    val set = fieldSubmit {
-        canSetPasscode(passphrase, busy).also { ok -> if (ok) onSet(passphrase) }
-    }
+    val set = { canSetPasscode(passphrase, busy).also { ok -> if (ok) onSet(passphrase) } }
+    // fieldSubmit is taken inside each slot: the dialog is its own window, with
+    // its own focus and keyboard.
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Set passcode") },
-        text = { PasscodeField(passphrase, { passphrase = it }, onDone = set) },
+        text = { PasscodeField(passphrase, { passphrase = it }, onDone = fieldSubmit(set)) },
         confirmButton = {
-            TextButton(onClick = set, enabled = canSetPasscode(passphrase, busy)) {
+            TextButton(onClick = fieldSubmit(set), enabled = canSetPasscode(passphrase, busy)) {
                 IconLabel(Icons.Outlined.Key, "Set")
             }
         },

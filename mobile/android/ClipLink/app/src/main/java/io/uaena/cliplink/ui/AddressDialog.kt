@@ -37,7 +37,7 @@ fun AddressDialog(
         if (dialled && !connecting) onDismiss()
     }
     val canConnect = typed.isNotBlank() && !connecting
-    val submit = fieldSubmit {
+    val connect = {
         canConnect.also { ok ->
             if (ok) {
                 dialled = true
@@ -45,10 +45,13 @@ fun AddressDialog(
             }
         }
     }
+    // fieldSubmit is taken inside each slot: the dialog is its own window, with
+    // its own focus and keyboard, so the page's would not let go of this field.
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Enter address") },
         text = {
+            val submit = fieldSubmit(connect)
             OutlinedTextField(
                 value = typed,
                 onValueChange = { typed = it },
@@ -66,7 +69,7 @@ fun AddressDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = submit,
+                onClick = fieldSubmit(connect),
                 enabled = canConnect,
             ) {
                 IconLabel(Icons.Outlined.Link, if (connecting) "Connecting…" else "Connect")
