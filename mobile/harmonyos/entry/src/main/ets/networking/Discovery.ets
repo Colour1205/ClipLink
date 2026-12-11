@@ -16,6 +16,7 @@ import { util } from '@kit.ArkTS';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { normalizeDeviceName } from '../identity/DeviceName';
 import { BeaconReplies } from './BeaconReplies';
+import { BeaconGates, OPEN_GATES } from './BeaconGates';
 
 const PORT = 49000;
 const BROADCAST_ADDRESS = '255.255.255.255';
@@ -142,9 +143,11 @@ export class Discovery {
   // beacon, not just once at start - each can change live (a passphrase set
   // later, a manually-entered Tailscale IP, or the device renamed on the Me
   // screen) and must take effect without a restart, same reasoning as
-  // Discovery.cs's own getProof callback.
-  start(deviceId: string, tcpPort: number, getProof: () => string | null, getOwnAddress: () => string | null, getOwnName: () => string | null): Promise<void> {
-    const run: Promise<void> = this.turn.then(() => this.begin(deviceId, tcpPort, getProof, getOwnAddress, getOwnName));
+  // Discovery.cs's own getProof callback. gates says who may hear each
+  // beacon (see BeaconGates); the socket listens whatever it says.
+  start(deviceId: string, tcpPort: number, getProof: () => string | null, getOwnAddress: () => string | null, getOwnName: () => string | null,
+    gates: BeaconGates = OPEN_GATES): Promise<void> {
+    const run: Promise<void> = this.turn.then(() => this.begin(deviceId, tcpPort, getProof, getOwnAddress, getOwnName, gates));
     // The caller gets the failure; the next turn starts either way.
     this.turn = run.catch((): void => { /* reported to the caller */ });
     return run;
@@ -167,7 +170,8 @@ export class Discovery {
     this.sendNow?.();
   }
 
-  private async begin(deviceId: string, tcpPort: number, getProof: () => string | null, getOwnAddress: () => string | null, getOwnName: () => string | null): Promise<void> {
+  private async begin(deviceId: string, tcpPort: number, getProof: () => string | null, getOwnAddress: () => string | null, getOwnName: () => string | null,
+    gates: BeaconGates): Promise<void> {
     if (this.udp !== null) {
       // Already up (a second start asked for just after the first): say so
       // again at once, rather than binding the port a second time.
@@ -185,6 +189,7 @@ export class Discovery {
       if (beacon === null) return;
       this.peerCallback?.(beacon);
       if (beacon.deviceId === deviceId || this.udp !== udp) return;
+      if (!gates.shouldAnswer(beacon.deviceId)) return;
       if (!this.replies.shouldReply(beacon.senderIp, Date.now())) return;
       udp.send({ data: beaconText(), address: { address: beacon.senderIp, port: PORT } })
         .catch((e: BusinessError) => {
@@ -207,13 +212,21 @@ export class Discovery {
       throw e as Error;
     }
 
-    const send = (): void => {
-      // A beacon after a stop (a late follow-up below) is not sent.
-      if (this.udp !== udp) return;
-      udp.send({ data: beaconText(), address: { address: BROADCAST_ADDRESS, port: PORT } })
+    const sendTo = (address: string): void => {
+      udp.send({ data: beaconText(), address: { address: address, port: PORT } })
         .catch((e: BusinessError) => {
           this.errorCallback?.('send', e);
         });
+    };
+    const send = (): void => {
+      // A beacon after a stop (a late follow-up below) is not sent.
+      if (this.udp !== udp) return;
+      if (gates.isAnnouncing()) {
+        sendTo(BROADCAST_ADDRESS);
+        return;
+      }
+      // Hidden: only trusted devices hear it, each at its own address.
+      for (const address of gates.hiddenTargets()) sendTo(address);
     };
     this.sendNow = send;
     // At once - the other devices dial a device they hear, so waiting for

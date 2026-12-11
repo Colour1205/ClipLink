@@ -789,7 +789,8 @@ export class PeerConnection {
   // it: the caller who gets back wasAlreadyTrusted=false is responsible for
   // that Trust/Ignore prompt before writing trust, and nothing is trusted by
   // the connection merely existing. (This used to need the Pairing screen
-  // open; a request now reaches this device whenever the app is running.) A
+  // open; a request now reaches this device whenever the app is running and
+  // Discoverability lets it - see acceptsStrangers.) A
   // handshake whose passcode proof verifies against passphraseKeyStore
   // (see newlyTrustedViaPassphrase) is trusted without a question, the same
   // as the LAN beacon's passive auto-trust.
@@ -804,10 +805,19 @@ export class PeerConnection {
   // ownName: this device's display name to send as DeviceName, or null to
   // leave it out.
   //
+  // acceptsStrangers: given only for a connection this device accepted (see
+  // identity/Discoverability.ets). When it says no, a peer that is neither
+  // trusted nor proves the passcode is dropped before any signature work and
+  // without a word: telling it "unpair" would wipe the trust the user's own
+  // new device has already given, and the pairing could never finish once
+  // the user opens the pairing screen. A dial this device makes never passes
+  // it - the user asked for that one.
+  //
   // Returns null (never throws for a bad/malformed peer) on any handshake
   // failure, or for a blocked one - same contract as PeerConnection.cs's
   // CreateAsync.
-  static async create(client: TcpLike, myIdentity: DeviceIdentity, trustStore: TrustStore, context: common.UIAbilityContext, isBlocked: (deviceId: string) => Promise<boolean>, passphraseKeyStore: PassphraseKeyStore, ownName: string | null, report?: HandshakeReport): Promise<PeerConnection | null> {
+  static async create(client: TcpLike, myIdentity: DeviceIdentity, trustStore: TrustStore, context: common.UIAbilityContext, isBlocked: (deviceId: string) => Promise<boolean>, passphraseKeyStore: PassphraseKeyStore, ownName: string | null, report?: HandshakeReport,
+    acceptsStrangers?: () => boolean): Promise<PeerConnection | null> {
     const channel = new TcpLineChannel(client);
 
     try {
@@ -871,6 +881,7 @@ export class PeerConnection {
       // becomes a pairing request (wasAlreadyTrusted = false) that the user
       // answers. Its signature still has to verify below.
       const effectivelyTrusted = alreadyTrusted || passphraseVerified;
+      if (!effectivelyTrusted && acceptsStrangers !== undefined && !acceptsStrangers()) return null;
 
       let theirEphemeralPubBytes: Uint8Array;
       let theirSignature: Uint8Array;

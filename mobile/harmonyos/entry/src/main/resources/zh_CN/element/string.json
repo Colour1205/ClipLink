@@ -657,6 +657,14 @@
       "value": "自动连接"
     },
     {
+      "name": "me_discoverability",
+      "value": "可被发现"
+    },
+    {
+      "name": "discoverability_pairing",
+      "value": "配对时"
+    },
+    {
       "name": "pairing_this_device",
       "value": "本机"
     },

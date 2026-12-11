@@ -97,7 +97,12 @@ import { NearbyPeer, NearbyPeersMemo, PAIRING_MAX_WIDTH_VP, PAIRING_QR_MAX_WIDTH
 import { PairingQrCard } from '../ui/pairing/PairingQrCard';
 import { NearbyList } from '../ui/pairing/NearbyList';
 import { PAIRING_ACTIONS_GAP, PAIRING_ACTIONS_HEIGHT, PairingActions } from '../ui/pairing/PairingActions';
-import { PAIRING_NEARBY, PAIRING_SWITCH_SLOT_HEIGHT, PairingSwitchParams, makePairingSwitchSlot } from '../ui/pairing/PairingSwitch';
+import { PAIRING_NEARBY, PairingSwitchParams } from '../ui/pairing/PairingSwitch';
+import { DiscoverabilityChipParams, PAIRING_HEADER_SLOT_HEIGHT, PairingHeaderParams, makePairingHeaderSlot } from '../ui/pairing/PairingHeader';
+import { DiscoverabilitySelect } from '../ui/DiscoverabilitySelect';
+import { DEFAULT_DISCOVERABILITY, Discoverability, visibleToStrangers } from '../identity/Discoverability';
+import { BeaconGates } from '../networking/BeaconGates';
+import { trustedBeaconTargets } from '../networking/BeaconTargets';
 import { AutoConnectPage } from '../ui/AutoConnectPage';
 import socket from '@ohos.net.socket';
 
@@ -1154,7 +1159,10 @@ struct Index {
     this.deviceFilter.attach(this.getUIContext(), (id: string) => { this.selectDeviceFilter(id); });
     this.pairingSwitch.onPick = (index: number) => { this.pickPairingView(index); };
     this.pairingSwitch.accent = this.accent();
-    this.pairingSlot = makePairingSwitchSlot(this.getUIContext(), this.pairingSwitch);
+    this.discoverabilityChip.onPick = (mode: Discoverability) => { void this.setDiscoverability(mode); };
+    this.discoverabilityChip.accent = this.accent();
+    this.discoverabilityChip.tint = this.accentTint();
+    this.pairingSlot = makePairingHeaderSlot(this.getUIContext(), new PairingHeaderParams(this.pairingSwitch, this.discoverabilityChip));
     try {
       const ctx = getContext(this) as common.UIAbilityContext;
       // First, before this run stores anything: it tells an upgrade from a fresh install.
@@ -1167,6 +1175,10 @@ struct Index {
       this.deviceNameOverride = this.deviceSettings.getDeviceNameSync(ctx);
       this.autoConnectOn = this.deviceSettings.getAutoConnectSync(ctx, this.passphraseKeyStore.hasPassphraseSync(ctx));
       this.passphraseKeyStore.enabled = this.autoConnectOn;
+      // Before discovery starts (in the key lookup below): a hidden device
+      // must not leak its first beacons.
+      this.discoverability = this.deviceSettings.getDiscoverabilitySync(ctx);
+      this.discoverabilityChip.mode = this.discoverability;
     } catch (e) {
       // unreadable prefs - keep the defaults
     }
@@ -1479,14 +1491,17 @@ struct Index {
         .then((addr: socket.NetAddress) => addr.address)
         .catch(() => null)
         .then((remoteAddress: string | null) => {
-          PeerConnection.create(link, identity, this.trustStore, context, this.blockCheck(), this.passphraseKeyStore, this.ownDeviceName())
+          // A stranger is let in only while this device is visible to it
+          // (identity/Discoverability.ets); a hidden one drops it silently.
+          PeerConnection.create(link, identity, this.trustStore, context, this.blockCheck(), this.passphraseKeyStore, this.ownDeviceName(),
+            undefined, () => this.visibleToStrangers())
             .then((peerConn: PeerConnection | null) => {
               if (peerConn === null) {
                 netLog(`accepted connection from ${remoteAddress ?? 'unknown'}: no usable handshake`);
                 conn.close().catch(() => { /* already closed - fine */ });
                 return;
               }
-              this.handleNewConnection(peerConn, remoteAddress);
+              this.handleNewConnection(peerConn, remoteAddress, true);
             });
         });
     });
@@ -1603,7 +1618,9 @@ struct Index {
   // clipboard sync with it. stop() now awaits the close, this awaits
   // stop(), and a failed bind is retried once rather than swallowed.
   onPageShow(): void {
+    const wasVisible: boolean = this.visibleToStrangers();
     this.appVisible = true;
+    this.afterVisibilityChange(wasVisible);
     // Back in view with a request waiting that only got a notification: the
     // dialog takes over, and the notification goes.
     this.cancelPairingNotification();
@@ -1637,7 +1654,9 @@ struct Index {
   // Out of view: a request that is still waiting is now for nobody to see,
   // so say so with a notification.
   onPageHide(): void {
+    const wasVisible: boolean = this.visibleToStrangers();
     this.appVisible = false;
+    this.afterVisibilityChange(wasVisible);
     if (this.pendingPairingConn !== null) void this.postPairingNotification();
   }
 
@@ -1684,6 +1703,7 @@ struct Index {
       () => this.cachedProof,
       () => this.tailscaleIp.length > 0 ? this.tailscaleIp : null,
       () => this.ownDeviceName(),
+      this.beaconGates(),
     );
     this.discoveryUpAtMs = Date.now();
   }
@@ -1778,6 +1798,66 @@ struct Index {
     }
   }
 
+  // ---- Discoverability (identity/Discoverability.ets) ----
+
+  @State discoverability: Discoverability = DEFAULT_DISCOVERABILITY;
+  // The waiting request came in through the TCP server rather than a dial
+  // the user made, so hiding this device withdraws it.
+  private pendingPairingInbound: boolean = false;
+
+  private visibleToStrangers(): boolean {
+    return visibleToStrangers(this.discoverability, this.pairingOpen, this.appVisible);
+  }
+
+  // What discovery asks before each beacon. Hidden, a trusted device still
+  // hears this one, by a reply or at its own address, so two hidden devices
+  // that trust each other keep finding each other.
+  private beaconGates(): BeaconGates {
+    return {
+      isAnnouncing: (): boolean => this.visibleToStrangers(),
+      shouldAnswer: (deviceId: string): boolean => this.visibleToStrangers()
+        || (this.isTrustedNow(deviceId) && !this.isBlockedNow(deviceId)),
+      hiddenTargets: (): string[] => trustedBeaconTargets(this.trustedDevices, this.receivedBeacons,
+        (deviceId: string) => this.isBlockedNow(deviceId)),
+    };
+  }
+
+  private isTrustedNow(deviceId: string): boolean {
+    return this.trustedDevices.some((d: TrustedDevice) => sameIdentityKey(d.publicKey, deviceId));
+  }
+
+  // After anything that can show or hide this device: the mode, the pairing
+  // screen, the app coming and going. Shown, it says so at once instead of at
+  // the next tick. Hidden, a stranger's waiting request goes without a word -
+  // "unpair" would wipe the trust the user's own new device has already given.
+  private afterVisibilityChange(wasVisible: boolean): void {
+    const visible: boolean = this.visibleToStrangers();
+    if (visible === wasVisible) return;
+    if (visible) {
+      this.discovery.beaconNow();
+      return;
+    }
+    const pending: PeerConnection | null = this.pendingPairingConn;
+    if (pending !== null && this.pendingPairingInbound) {
+      netLog(`pairing request from ${deviceFingerprint(pending.peerDeviceId)} withdrawn: this device is hidden now`);
+      pending.close();
+      this.clearPendingPairing();
+    }
+  }
+
+  private async setDiscoverability(mode: Discoverability): Promise<void> {
+    if (mode === this.discoverability) return;
+    const wasVisible: boolean = this.visibleToStrangers();
+    this.discoverability = mode;
+    this.discoverabilityChip.mode = mode;
+    this.afterVisibilityChange(wasVisible);
+    try {
+      await this.deviceSettings.setDiscoverability(getContext(this) as common.UIAbilityContext, mode);
+    } catch (e) {
+      // not saved - this run still follows it
+    }
+  }
+
   // ---- Pair a device: pushed on the Devices tab's own stack ----
 
   // Pair a device is open (on whichever Devices stack holds it). The + button
@@ -1788,7 +1868,9 @@ struct Index {
   // What the switch in the pairing title bar follows; see TitleBarSlot for why
   // the slot is a plain field.
   private pairingSwitch: PairingSwitchParams = new PairingSwitchParams();
-  private pairingSlot: TitleBarSlot<PairingSwitchParams> | null = null;
+  private pairingSlot: TitleBarSlot<PairingHeaderParams> | null = null;
+  // What the Discoverability chip under the switch follows (ui/pairing/PairingHeader.ets).
+  private discoverabilityChip: DiscoverabilityChipParams = new DiscoverabilityChipParams();
   // The layout pairing was pushed in: one column on devicesNavStack, the split
   // on devicesSplitStack (its right pane).
   private pairingInSplit: boolean = false;
@@ -1806,14 +1888,18 @@ struct Index {
     if (this.pairingOpen) return;
     if (this.deviceDetailShown()) this.dropDeviceDetail();
     this.pairingInSplit = this.isSplitLayout();
+    const wasVisible: boolean = this.visibleToStrangers();
     this.pairingOpen = true;
+    this.afterVisibilityChange(wasVisible);
     this.pairingStack().pushPath({ name: 'pairing' }, true);
   }
 
   // Back to the device list, popping Auto connect too if it sits over pairing.
   private closePairing(animated: boolean = true): void {
     if (!this.pairingOpen) return;
+    const wasVisible: boolean = this.visibleToStrangers();
     this.pairingOpen = false;
+    this.afterVisibilityChange(wasVisible);
     this.endPasscodeEdit();
     const stack: NavPathStack = this.pairingStack();
     const at: number = stack.getAllPathName().indexOf('pairing');
@@ -1851,6 +1937,8 @@ struct Index {
   // The pairing switch lives in a title-bar slot and cannot read accent().
   onAccentThemeChanged(): void {
     this.pairingSwitch.accent = this.accent();
+    this.discoverabilityChip.accent = this.accent();
+    this.discoverabilityChip.tint = this.accentTint();
   }
 
   private pickPairingView(index: number): void {
@@ -2034,7 +2122,8 @@ struct Index {
   // Pair by Address) - an already-trusted peer is registered immediately
   // like today; a stranger's request (see PeerConnection.create) gets an
   // explicit local accept/reject prompt instead, never auto-registered.
-  private handleNewConnection(peerConn: PeerConnection, address: string | null): void {
+  // inbound: it came in through the TCP server, not from a dial made here.
+  private handleNewConnection(peerConn: PeerConnection, address: string | null, inbound: boolean = false): void {
     netLog(`handleNewConnection: peer=${deviceFingerprint(peerConn.peerDeviceId)} address=${address ?? 'null'} wasAlreadyTrusted=${peerConn.wasAlreadyTrusted} newlyTrustedViaPassphrase=${peerConn.newlyTrustedViaPassphrase}`);
     if (this.isBlockedNow(peerConn.peerDeviceId)) {
       // Blocked after the handshake began and before it got here: refused,
@@ -2089,6 +2178,12 @@ struct Index {
       }
       return;
     }
+    if (inbound && !this.visibleToStrangers()) {
+      // Hidden while its handshake ran: dropped without a word, as
+      // PeerConnection.create drops one that arrives hidden.
+      peerConn.close();
+      return;
+    }
     const quiet: QuietState = this.requestQuiet.state(peerConn.peerDeviceId);
     if (quiet !== 'none') {
       // Ignored, or removed, a little while ago: no new prompt for it (see
@@ -2111,6 +2206,7 @@ struct Index {
       return;
     }
     this.pendingPairingConn = peerConn;
+    this.pendingPairingInbound = inbound;
     this.pendingPairingPeerId = peerConn.peerDeviceId;
     this.pendingPairingAddress = address ?? '';
     this.pendingPairingName = peerConn.peerName;
@@ -2161,6 +2257,7 @@ struct Index {
       this.pairingExpiryTimerId = -1;
     }
     this.pendingPairingConn = null;
+    this.pendingPairingInbound = false;
     this.pendingPairingPeerId = '';
     this.pendingPairingAddress = '';
     this.pendingPairingName = null;
@@ -8630,6 +8727,31 @@ struct Index {
     .alignItems(HorizontalAlign.Start)
   }
 
+  // Discoverability, picked in place (ui/DiscoverabilitySelect.ets): a row
+  // with the eye Windows shows for the same setting.
+  @Builder
+  discoverabilityRow() {
+    Row({ space: 12 }) {
+      Image($r('app.media.ic_settings_eye'))
+        .width(SETTINGS_ICON_VP)
+        .height(SETTINGS_ICON_VP)
+      Text($r('app.string.me_discoverability'))
+        .fontSize(15)
+        .fontColor($r('sys.color.font_primary'))
+        .layoutWeight(1)
+      DiscoverabilitySelect({
+        mode: this.discoverability,
+        accent: this.accent(),
+        tint: this.accentTint(),
+        onPick: (mode: Discoverability) => { void this.setDiscoverability(mode); },
+      })
+    }
+    .width('100%')
+    .constraintSize({ minHeight: SETTINGS_ROW_MIN_VP })
+    .padding({ left: 16, right: 12, top: 8, bottom: 8 })
+    .alignItems(VerticalAlign.Center)
+  }
+
   // One section of the Me page (its header and its card), shared by the
   // one-column and the multi-column layouts.
   @Builder
@@ -8637,6 +8759,8 @@ struct Index {
     Column({ space: 8 }) {
       this.sectionHeader($r('app.string.me_section_network'))
       Column() {
+        this.discoverabilityRow()
+        Divider().color($r('sys.color.comp_divider'))
         // The passcode's auto-trust, with its switch (identity/AutoConnect.ets).
         this.settingsRow({ title: $r('app.string.me_auto_connect'), value: autoConnectActive(this.autoConnectOn, this.hasPassphrase) ? $r('app.string.common_on') : $r('app.string.common_off'), navigates: true, icon: $r('app.media.ic_settings_passcode'), symbol: $r('sys.symbol.link'), onTap: () => { this.setMeScreen('autoconnect'); } })
         Divider().color($r('sys.color.comp_divider'))
@@ -8759,7 +8883,7 @@ struct Index {
 
   // Under the floating title bar and its switch.
   private pairingTopClearance(): number {
-    return this.topInsetVp + this.TITLE_BAR_HEIGHT + PAIRING_SWITCH_SLOT_HEIGHT + 8;
+    return this.topInsetVp + this.TITLE_BAR_HEIGHT + PAIRING_HEADER_SLOT_HEIGHT + 8;
   }
 
   // Over the floating buttons, which sit over the tab pill.
