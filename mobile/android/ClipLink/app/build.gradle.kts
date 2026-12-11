@@ -43,9 +43,15 @@ android {
                 abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
             }
         }
+        // Its own app id: the debug key can't install over a store or release
+        // ClipLink ("same package, different signature"), so a debug build
+        // installs beside it instead. Name in src/debug/res.
+        debug {
+            applicationIdSuffix = ".debug"
+        }
         // The build to run day to day on a test phone: release code (R8, not
-        // debuggable) signed with the debug key, so it installs over a debug
-        // build. A debuggable build runs Compose several times slower - the
+        // debuggable) signed with the debug key, so it installs over an earlier
+        // profile build. A debuggable build runs Compose several times slower - the
         // Synced list scrolled at a fraction of the screen's 120 Hz - so it is
         // only for the debugger, never for judging how smooth the app is.
         create("profile") {
