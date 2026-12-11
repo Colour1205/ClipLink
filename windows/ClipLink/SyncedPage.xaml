@@ -12,6 +12,10 @@
     </Page.KeyboardAccelerators>
 
     <Page.Resources>
+        <!-- A picked card (wide) is ringed on its own border: the list's
+             second, inner ring would draw a smaller box inside it, with the
+             card's stroke showing between the two. -->
+        <Thickness x:Key="ItemContainerSelectedInnerThickness">0</Thickness>
         <!-- ==== What's inside a card, by kind: list view ==== -->
         <DataTemplate x:Key="TextContent" x:DataType="local:HistoryCard">
             <TextBlock Text="{x:Bind PreviewText, Mode=OneWay}"
