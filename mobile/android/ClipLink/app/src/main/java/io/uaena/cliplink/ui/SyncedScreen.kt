@@ -30,7 +30,8 @@ import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -80,12 +81,12 @@ import io.uaena.cliplink.core.ClipboardEntry
 import io.uaena.cliplink.engine.SyncedItem
 import io.uaena.cliplink.ui.icons.Icons
 import io.uaena.cliplink.ui.icons.automirrored.outlined.OpenInNew
+import io.uaena.cliplink.ui.icons.fluent.Folder
 import io.uaena.cliplink.ui.icons.outlined.ContentCopy
 import io.uaena.cliplink.ui.icons.outlined.ContentPaste
 import io.uaena.cliplink.ui.icons.outlined.DeleteOutline
 import io.uaena.cliplink.ui.icons.outlined.GridView
 import io.uaena.cliplink.ui.icons.outlined.Inbox
-import io.uaena.cliplink.ui.icons.outlined.OpenInNew
 import io.uaena.cliplink.ui.icons.outlined.SaveAlt
 import io.uaena.cliplink.ui.icons.outlined.Share
 import io.uaena.cliplink.ui.icons.outlined.ViewAgenda
@@ -359,11 +360,22 @@ fun SyncedScreen(
                 .align(Alignment.BottomCenter)
                 .padding(bottom = contentPadding.calculateBottomPadding() + 12.dp),
         ) {
-            FilledIconButton(onClick = actions.onSyncClipboard) {
-                Icon(Icons.Outlined.ContentPaste, contentDescription = "Sync this device's clipboard")
+            // Icon and label, as Paste is on HarmonyOS and iOS.
+            Button(
+                onClick = actions.onSyncClipboard,
+                contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+            ) {
+                Icon(
+                    Icons.Outlined.ContentPaste,
+                    contentDescription = null,
+                    modifier = Modifier.size(ButtonDefaults.IconSize),
+                )
+                Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+                Text("Paste")
             }
+            // The folder the other platforms use for the file picker.
             IconButton(onClick = actions.onPickFile) {
-                Icon(Icons.Outlined.OpenInNew, contentDescription = "Send a file")
+                Icon(Icons.Fluent.Folder, contentDescription = "Send a file")
             }
         }
     }

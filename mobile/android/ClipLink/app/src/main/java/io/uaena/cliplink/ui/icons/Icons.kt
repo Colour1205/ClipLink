@@ -47,7 +47,8 @@ object Icons {
     /**
      * Fluent UI System Icons (microsoft/fluentui-system-icons, MIT), for the
      * few places that must look like the Windows app's Segoe Fluent glyph:
-     * the Discoverability eye is the same eye on every platform.
+     * the Discoverability eye is the same eye on every platform, and the
+     * file picker's folder matches the other apps' folder glyph.
      */
     object Fluent
 
