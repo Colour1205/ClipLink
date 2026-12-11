@@ -14,7 +14,4 @@ internal static class DiscoverabilityChoices
         Discoverability.WhenPairing => "When pairing",
         _ => "On",
     };
-
-    // Segoe Fluent "View" (the eye), or "Hide" (the eye struck out) for Off.
-    public static string Glyph(Discoverability mode) => mode == Discoverability.Off ? "" : "";
 }

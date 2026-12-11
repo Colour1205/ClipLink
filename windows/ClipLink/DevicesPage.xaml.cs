@@ -46,6 +46,8 @@ public sealed partial class DevicesPage : Page, IGoesBack
         PairTitle.ItemsSource = new[] { "Devices", "Add a device" };
         PairSwitch.SelectedIndex = 0;
         _ = new DiscoverabilityButton(DiscoverabilityPicker, host);
+        // As tall as the breadcrumb beside it, whose "Devices" goes back.
+        PairTitle.SizeChanged += (_, e) => DiscoverabilityPicker.Height = e.NewSize.Height;
         SizeChanged += (_, _) => ApplyLayout();
         Loaded += (_, _) =>
         {
@@ -108,7 +110,7 @@ public sealed partial class DevicesPage : Page, IGoesBack
             if (open) zoom.Finish();
             pairViewOpen = open;
             DeviceList.Visibility = ListTitle.Visibility = AddDeviceButton.Visibility = open ? Visibility.Collapsed : Visibility.Visible;
-            PairView.Visibility = PairTitle.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            PairView.Visibility = PairTitle.Visibility = DiscoverabilityPicker.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
             // Wide, the detail pane steps aside for the pairing view and comes back after it.
             if (wide)
             {
