@@ -119,10 +119,13 @@ private fun ListLeadingTile(keyed: KeyedItem, style: TypeStyle, fileThumbnail: I
         else -> fileThumbnail
     }
     val shape = RoundedCornerShape(LIST_TILE_RADIUS)
+    // What the tile says to talkback: the item's kind. Not for an inline
+    // picture, whose line beside the tile already reads "Image".
+    val description = if (item.type == ClipboardEntry.TYPE_IMAGE) null else style.label
     if (picture != null) {
         Image(
             bitmap = picture,
-            contentDescription = item.filePayload?.fileName ?: "Synced image",
+            contentDescription = description,
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .size(LIST_TILE_SIZE)
@@ -135,7 +138,7 @@ private fun ListLeadingTile(keyed: KeyedItem, style: TypeStyle, fileThumbnail: I
                 .background(style.container, shape),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(style.icon, contentDescription = style.label, tint = style.onContainer)
+            Icon(style.icon, contentDescription = description, tint = style.onContainer)
         }
     }
 }
