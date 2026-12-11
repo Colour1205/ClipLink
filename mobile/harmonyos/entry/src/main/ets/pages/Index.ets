@@ -18,7 +18,7 @@ import { bundleManager, common, Want, WantAgent, wantConstant, wantAgent } from 
 import { BusinessError } from '@kit.BasicServicesKit';
 import { notificationManager } from '@kit.NotificationKit';
 import { isPasteboardReadGranted, requestPasteboardRead } from '../clipboard/PasteboardPermission';
-import { window, promptAction, curves, LengthMetrics, dragController, SymbolGlyphModifier } from '@kit.ArkUI';
+import { window, promptAction, curves, LengthMetrics, dragController, SymbolGlyphModifier, AnimatorResult } from '@kit.ArkUI';
 import { HdsNavigation, HdsNavDestination, HdsNavDestinationTitleMode, HdsNavigationTitleMode, HdsNavigationTitleBarOptions, NavBarWidthRangeOptions,
   HdsNavigationMenuItemOptions, ScrollEffectType, TitleSize, hdsMaterial } from '@kit.UIDesignKit';
 import { scanBarcode } from '@kit.ScanKit';
@@ -34,7 +34,6 @@ import fileUri from '@ohos.file.fileuri';
 import picker from '@ohos.file.picker';
 import uiMaterial from '@ohos.arkui.uiMaterial';
 import unifiedDataChannel from '@ohos.data.unifiedDataChannel';
-import { vibrator } from '@kit.SensorServiceKit';
 import { accessibility } from '@kit.AccessibilityKit';
 import { ClipboardWatcher } from '../clipboard/ClipboardWatcher';
 import { DeviceIdentity } from '../identity/DeviceIdentity';
@@ -84,6 +83,10 @@ import { DeviceFilterHost } from '../ui/DeviceFilterHost';
 import { DEVICE_CHIPS_SLOT_HEIGHT, DeviceChipsParams } from '../ui/DeviceChipsSlot';
 import { TitleBarSlot, withBottomSlot } from '../ui/TitleBarSlot';
 import { MATERIAL_KEY, REDUCE_MOTION_KEY } from '../ui/Motion';
+import { GlassPill } from '../ui/GlassPill';
+import { tapHaptic } from '../ui/Haptics';
+import { PictureZoom, SPRING_MS, ZoomView, lerpZoom, restingZoom, sameZoom, springAt } from '../ui/PictureZoom';
+import { ONB_CONSENT, ONB_PERMISSIONS, ONB_WELCOME, OnboardingSheet, onboardingSheetOptions } from '../ui/onboarding/OnboardingSheet';
 import { rootTabBarStyle, tabBarMaterial } from '../ui/TabBars';
 import { ShellSidebar } from '../ui/ShellSidebar';
 import { FilesSplit, FilesSplitMemo, stripGroupIds, flowSectionPlan, stripTileRadiusVp, stripTileVp } from '../synced/FilesMedia';
@@ -136,26 +139,6 @@ function netLog(msg: string): void {
   hilog.info(NET_LOG_DOMAIN, NET_LOG_TAG, '%{public}s', msg);
 }
 
-// System haptic feedback for every tap/long-press, matching what
-// bindContextMenu's own hapticFeedbackMode already gives the long-press
-// menu. clickEffect (used throughout this file) is a visual bounce only -
-// confirmed against Huawei's own ArkUI reference, it has no haptic
-// component at all - so getting an actual system vibration on an ordinary
-// Button/onClick requires calling the imperative @ohos.vibrator module
-// directly, there's no declarative "add haptic to this click" attribute.
-// 'haptic.effect.sharp' (not 'soft') per @ohos.vibrator's HapticFeedback
-// enum docs: soft is described as a looser, lower-frequency vibration -
-// which is what read as "a very short duration vibration" rather than a
-// tick - while sharp is the higher-frequency, crisp preset, matching the
-// short "tick" feel bindContextMenu's hapticFeedbackMode:ENABLED gives on
-// long-press. Fire-and-forget: a missing/unsupported vibrator on some
-// device should never block or throw out of a click handler over
-// something this cosmetic.
-function tapHaptic(): void {
-  vibrator.startVibration({ type: 'preset', effectId: 'haptic.effect.sharp', count: 1 }, { usage: 'touch' })
-    .catch(() => { /* no haptic hardware, or effect unsupported - fine to just skip it */ });
-}
-
 // How long a pairing request waits for an answer before it is ignored. A
 // request can come from any device on the network at any time and only one is
 // held at once (a second is turned away while it waits), so without this one
@@ -163,6 +146,17 @@ function tapHaptic(): void {
 // at the same moment.
 const PAIRING_REQUEST_TTL_MS: number = 3 * 60 * 1000;
 const PAIRING_NOTIFICATION_ID: number = 2001;
+// How quickly a picture's byline fades as it is zoomed in or out.
+const BYLINE_FADE_MS: number = 150;
+// The zoom above which it is hidden.
+const BYLINE_HIDE_ZOOM: number = 1.02;
+// How long after the last finger lifts the picture waits to spring back (see
+// pictureTouch): about three frames.
+const SETTLE_GRACE_MS: number = 50;
+// The first-launch sheet: how long after the page it rises, and the window
+// width from which it sits in the middle rather than at the bottom.
+const ONBOARDING_OPEN_DELAY_MS: number = 350;
+const ONBOARDING_CENTER_MIN_VP: number = 600;
 // How long a card or device row is held before its menu opens: under half the
 // system's own long-press delay (bindContextMenu with ResponseType.LongPress
 // has no setting for it, so the long press is read here and the menu is shown
@@ -382,8 +376,7 @@ interface SettingsRowOptions {
 }
 
 // One accent colour theme. Each colour resource has its own dark-mode shade
-// in resources/dark/element/color.json (except navy, which is the original
-// single-value brand_blue).
+// in resources/dark/element/color.json.
 interface ThemeOption {
   key: string;
   name: Resource;
@@ -391,15 +384,16 @@ interface ThemeOption {
 }
 
 const THEMES: ThemeOption[] = [
+  { key: 'orange', name: $r('app.string.theme_orange'), color: $r('app.color.theme_orange') },
   { key: 'navy', name: $r('app.string.theme_navy'), color: $r('app.color.brand_blue') },
   { key: 'teal', name: $r('app.string.theme_teal'), color: $r('app.color.theme_teal') },
   { key: 'green', name: $r('app.string.theme_green'), color: $r('app.color.theme_green') },
-  { key: 'orange', name: $r('app.string.theme_orange'), color: $r('app.color.theme_orange') },
   { key: 'rose', name: $r('app.string.theme_rose'), color: $r('app.color.theme_rose') },
   { key: 'violet', name: $r('app.string.theme_violet'), color: $r('app.color.theme_violet') },
 ];
 
-// Falls back to navy for an unset or no-longer-known stored key.
+// The first theme, orange, is the default: what an unset or no-longer-known
+// stored key falls back to.
 function themeFor(key: string): ThemeOption {
   const found: ThemeOption | undefined = THEMES.find((t: ThemeOption) => t.key === key);
   return found !== undefined ? found : THEMES[0];
@@ -920,7 +914,8 @@ struct Index {
   // since the app was last in view - what the notification counts.
   @State notifyReceived: boolean = false;
   private unseenReceived: number = 0;
-  // "Send my clipboard when I open ClipLink". autoCaptureWanted is the stored
+  // "Auto-send clipboard in foreground": on open and on each copy while ClipLink
+  // is in front (see captureOnOpen). autoCaptureWanted is the stored
   // choice; autoCapture is what is true now - wanted AND the system has
   // granted READ_PASTEBOARD (which the user can take away in Settings).
   @State autoCapture: boolean = false;
@@ -929,6 +924,8 @@ struct Index {
   // The on-open capture's read failed (the window not in front yet, say) and
   // was tried again once since the app last came forward.
   private captureRetried: boolean = false;
+  // A copy that came while captureBusy: captureOnOpen runs again after.
+  private captureQueued: boolean = false;
   // DeviceSettings.getNoticeNewCopies - see onPageShow.
   @State noticeOnOpen: boolean = true;
   // DeviceSettings.getAccentThemeSync - a key from THEMES, see accent().
@@ -979,18 +976,23 @@ struct Index {
   // title bar's menu icon (see syncedTitleBar). The choice is kept across
   // launches (read in aboutToAppear, written by the toggle).
   @State syncedViewMode: string = 'waterfall';
-  // Two-finger pinch zoom on the item detail image - imageZoomScale is what
-  // Image.scale() actually reads; imageZoomBase is the scale it was at when
-  // the current pinch gesture started, since GestureEvent.scale is relative
-  // to THAT gesture's start, not cumulative across separate pinches. Reset
-  // on every open/close so zoom never carries over onto the next item.
+  // The preview picture's zoom and pan (see PictureZoom, which works them
+  // out from the gestures). Reset on every open and close, so a zoom never
+  // carries over onto the next item.
   @State imageZoomScale: number = 1;
-  private imageZoomBase: number = 1;
-  // Pan offset, only meaningful once imageZoomScale > 1 - see zoomableImage.
   @State imageOffsetX: number = 0;
   @State imageOffsetY: number = 0;
-  private imageOffsetBaseX: number = 0;
-  private imageOffsetBaseY: number = 0;
+  private pictureZoom: PictureZoom = new PictureZoom();
+  // Fingers on the preview now: the spring back waits for the last to lift.
+  private pictureFingers: number = 0;
+  // The Paste pill's measured size, for the glass under it (see pasteDock).
+  @State pasteDockWidth: number = 0;
+  @State pasteDockHeight: number = 0;
+  // The short wait between the last finger lifting and the spring back (see
+  // pictureTouch), while it runs.
+  private settleTimer: number = -1;
+  // The spring back, while it runs (see settleZoom).
+  private zoomSpring: AnimatorResult | null = null;
   // Which Me screen is showing - a real separate screen per section rather
   // than one combined page, per request.
   @State meScreen: MeScreen = 'main';
@@ -1134,6 +1136,16 @@ struct Index {
   // seconds) drops its key instead of storing it afterwards, which would
   // quietly undo the Clear - see setPassphrase.
   private passphraseClearGen: number = 0;
+  // The privacy policy was agreed to (see startServices). False until the
+  // stored answer says otherwise: an unreadable answer means asking again.
+  @State privacyAgreed: boolean = false;
+  private servicesStarted: boolean = false;
+  // The first-launch sheet (ui/onboarding): on screen, its step, and what the
+  // permissions step shows as already allowed.
+  @State onboardingShown: boolean = false;
+  @State onboardingStep: number = ONB_WELCOME;
+  @State onbClipboardAllowed: boolean = false;
+  @State onbNotifyAllowed: boolean = false;
 
   aboutToAppear(): void {
     this.immersiveSupported = uiMaterial.isImmersiveMaterialSupported();
@@ -1146,13 +1158,12 @@ struct Index {
     try {
       const ctx = getContext(this) as common.UIAbilityContext;
       // First, before this run stores anything: it tells an upgrade from a fresh install.
+      this.privacyAgreed = this.deviceSettings.getPrivacyAgreedSync(ctx);
       this.deviceSettings.settleNotifyReceivedSync(ctx);
       this.accentTheme = this.deviceSettings.getAccentThemeSync(ctx);
       this.bottomGlowOn = this.deviceSettings.getBottomGlowSync(ctx);
       this.cardTransparency = this.deviceSettings.getCardTransparencySync(ctx);
       this.syncedViewMode = this.deviceSettings.getSyncedViewModeSync(ctx);
-      this.watcher.restoreSeen(this.deviceSettings.getLastSeenClipCountSync(ctx));
-      this.watcher.restoreLastWrite(parseLastWrite(this.deviceSettings.getLastWriteSync(ctx)));
       this.deviceNameOverride = this.deviceSettings.getDeviceNameSync(ctx);
       this.autoConnectOn = this.deviceSettings.getAutoConnectSync(ctx, this.passphraseKeyStore.hasPassphraseSync(ctx));
       this.passphraseKeyStore.enabled = this.autoConnectOn;
@@ -1166,8 +1177,6 @@ struct Index {
     } catch (e) {
       // no such setting here - animations stay on
     }
-    // Here rather than later so the very first beacon already carries it.
-    this.refreshSystemDeviceName();
     this.readAppVersion();
 
     // Initial (home) route on each stack, pushed with animation off (the
@@ -1197,8 +1206,50 @@ struct Index {
       win.on('windowSizeChange', this.onWindowSizeChange);
     }).catch(() => { /* fall back to zero insets if the query fails */ });
 
+    void this.refreshTrustedDevices();
+    void this.refreshBlockedDevices();
+    void this.loadTailscaleIp();
+    void this.loadSyncSettings();
+    if (this.privacyAgreed) {
+      this.startServices(false);
+    } else {
+      void this.openOnboarding();
+    }
+  }
+
+  // Everything that reads the clipboard, asks for a permission or talks to
+  // the network. Not before the privacy policy is agreed to (AppGallery
+  // review rule 7.5): a first launch runs it from the consent step's Agree,
+  // every later launch from aboutToAppear. `firstRun`: the consent step has
+  // just been agreed to and the permissions step asks for notifications
+  // itself, so they are not asked for here as well.
+  private startServices(firstRun: boolean): void {
+    if (this.servicesStarted) return;
+    this.servicesStarted = true;
+    const context = getContext(this) as common.UIAbilityContext;
+    // Not before the privacy policy is agreed to: the clipboard's change
+    // count, the device's name and its addresses. The name first, so the
+    // very first beacon already carries it.
+    try {
+      this.watcher.restoreSeen(this.deviceSettings.getLastSeenClipCountSync(context));
+      this.watcher.restoreLastWrite(parseLastWrite(this.deviceSettings.getLastWriteSync(context)));
+    } catch (e) {
+      // unreadable prefs - every copy counts as new
+    }
+    this.refreshSystemDeviceName();
+    this.refreshLocalAddresses();
+    // A copy while ClipLink is in front - in another app beside it, or a
+    // floating window - goes out at once when auto-send is on; otherwise it
+    // only lights up Paste. The watcher has already left out ClipLink's own
+    // writes (a received item, a card's Copy).
+    // The Paste hint lights either way: a copy that cannot be read (the app
+    // beside ClipLink has focus) still has it, and a send clears it.
     this.watcher.onPasteboardChanged(() => {
       if (this.noticeOnOpen) this.pendingChange = true;
+      if (this.appVisible && this.autoCapture) {
+        this.captureRetried = false;
+        void this.captureOnOpen();
+      }
     });
     this.watcher.startListening();
 
@@ -1209,6 +1260,8 @@ struct Index {
     // the one a received file put on the clipboard is still pointing at.
     fileStore.clearNamedCopies(this.watcher.ownFileOnClipboard());
     const syncManager = new SyncManager(fileStore, this.trustStore, context);
+    // loadSyncSettings may have run before this manager existed (a first launch).
+    syncManager.setAutoApply(this.autoApply);
     // Every write of a received item to the clipboard goes through these, one
     // at a time with a capture (see SyncManager.withClipboard).
     syncManager.setClipboardHooks({
@@ -1512,12 +1565,7 @@ struct Index {
       void this.reconnectOffLanPeers();
     });
 
-    void this.refreshTrustedDevices();
-    void this.refreshBlockedDevices();
-    void this.ensureNotificationPermission();
-    void this.loadTailscaleIp();
-    void this.loadSyncSettings();
-    this.refreshLocalAddresses();
+    if (!firstRun) void this.ensureNotificationPermission();
     // setInterval doesn't fire immediately - the explicit call above (now
     // correctly sequenced after ownDeviceId is set) is what actually makes
     // a just-reopened app try reconnecting right away instead of sitting
@@ -1561,6 +1609,8 @@ struct Index {
     this.cancelPairingNotification();
     this.clearReceivedNotification();
     if (this.pendingPairingConn !== null && !this.pairingDialogShown) this.presentPairingDialog();
+    // Nothing below before the privacy policy is agreed to (see startServices).
+    if (!this.privacyAgreed) return;
     void this.restartDiscovery();
     void this.reconnectOffLanPeers();
     this.refreshLocalAddresses();
@@ -2198,6 +2248,102 @@ struct Index {
 
   // ---- the notification, for a request while the app is out of view ----
 
+  // ---- First launch (ui/onboarding) ----
+
+  // Up a moment after the page, so the sheet rises over it rather than
+  // appearing with it.
+  private openOnboarding(): void {
+    this.onboardingStep = ONB_WELCOME;
+    setTimeout(() => { this.onboardingShown = true; }, ONBOARDING_OPEN_DELAY_MS);
+  }
+
+  // Agree: the answer is kept, the app starts for real, and the permissions
+  // step shows what is already allowed (an upgrade may have both).
+  private async agreeToPrivacy(): Promise<void> {
+    const context = getContext(this) as common.UIAbilityContext;
+    this.privacyAgreed = true;
+    this.autoCapture = this.autoCaptureWanted && isPasteboardReadGranted();
+    this.onbClipboardAllowed = this.autoCapture;
+    this.onboardingStep = ONB_PERMISSIONS;
+    try {
+      await this.deviceSettings.setPrivacyAgreed(context, true);
+    } catch (e) {
+      // not kept: the sheet comes back next launch, but this run goes on
+    }
+    this.startServices(true);
+    this.onbNotifyAllowed = this.notifyReceived && (await this.notificationsEnabled());
+  }
+
+  // Disagree: ClipLink cannot work without it, so it closes.
+  private declinePrivacy(): void {
+    (getContext(this) as common.UIAbilityContext).terminateSelf().catch(() => { /* closing anyway */ });
+  }
+
+  // The policy in the browser, in the app's language (privacy_url).
+  private openPrivacyPolicy(): void {
+    const context = getContext(this) as common.UIAbilityContext;
+    const url: string = context.resourceManager.getStringSync($r('app.string.privacy_url').id);
+    context.openLink(url).catch((err: BusinessError) => {
+      this.log(`Could not open the privacy policy: ${err.code} ${err.message}`);
+    });
+  }
+
+  // The permissions step's clipboard Allow: the same as turning on the Me
+  // switch, so the sheet and Me never disagree.
+  private async allowClipboardFromOnboarding(): Promise<void> {
+    const context = getContext(this) as common.UIAbilityContext;
+    this.autoCaptureWanted = true;
+    await this.deviceSettings.setAutoCapture(context, true);
+    await this.deviceSettings.setPasteboardAsked(context, true);
+    const granted: boolean = isPasteboardReadGranted() || (await requestPasteboardRead(context));
+    this.autoCapture = granted;
+    this.onbClipboardAllowed = granted;
+    if (granted) void this.captureOnOpen();
+  }
+
+  // The notifications Allow: the system's own prompt, and the Me switch on
+  // only if the system said yes.
+  private async allowNotifyFromOnboarding(): Promise<void> {
+    await this.ensureNotificationPermission();
+    if (!(await this.notificationsEnabled())) return;
+    this.notifyReceived = true;
+    this.onbNotifyAllowed = true;
+    await this.deviceSettings.setNotifyReceived(getContext(this) as common.UIAbilityContext, true);
+  }
+
+  private async notificationsEnabled(): Promise<boolean> {
+    try {
+      return await notificationManager.isNotificationEnabled();
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // The sheet goes only by Done or Disagree: a swipe down, a tap outside or
+  // back never close it. Back on the consent step goes back to the welcome.
+  private onOnboardingWillDismiss = (action: DismissSheetAction): void => {
+    if (action.reason === DismissReason.PRESS_BACK && this.onboardingStep === ONB_CONSENT) {
+      this.onboardingStep = ONB_WELCOME;
+    }
+  };
+
+  @Builder
+  onboardingContent() {
+    OnboardingSheet({
+      step: $onboardingStep,
+      accent: this.accent(),
+      accentTint: this.accentTint(),
+      clipboardAllowed: this.onbClipboardAllowed,
+      notifyAllowed: this.onbNotifyAllowed,
+      onPolicy: () => { this.openPrivacyPolicy(); },
+      onAgree: () => { void this.agreeToPrivacy(); },
+      onDisagree: () => { this.declinePrivacy(); },
+      onAllowClipboard: () => { void this.allowClipboardFromOnboarding(); },
+      onAllowNotify: () => { void this.allowNotifyFromOnboarding(); },
+      onDone: () => { this.onboardingShown = false; },
+    })
+  }
+
   // Local notifications need the user's say-so, asked for once at start so
   // the system's own dialog doesn't pop up in the middle of a pairing.
   private async ensureNotificationPermission(): Promise<void> {
@@ -2628,14 +2774,11 @@ struct Index {
     this.noticeOnOpen = await this.deviceSettings.getNoticeNewCopies(context);
     this.notifyReceived = await this.deviceSettings.getNotifyReceived(context);
     this.autoCaptureWanted = await this.deviceSettings.getAutoCapture(context);
+    // Clipboard access is asked for by the first-launch sheet's permissions
+    // step, and after that only by the switch in Me. Before the policy is
+    // agreed to, not even checked.
+    if (!this.privacyAgreed) return;
     this.autoCapture = this.autoCaptureWanted && isPasteboardReadGranted();
-    // First run: ask for clipboard access once, with the reason from
-    // module.json5. A refusal is not asked again at every start; the switch
-    // in Me asks when it is turned on.
-    if (this.autoCaptureWanted && !this.autoCapture && !(await this.deviceSettings.getPasteboardAsked(context))) {
-      await this.deviceSettings.setPasteboardAsked(context, true);
-      this.autoCapture = await requestPasteboardRead(context);
-    }
     void this.captureOnOpen();
     // onPageShow has usually already run by now using the default (on), so
     // settle the hint against the real setting.
@@ -2666,14 +2809,20 @@ struct Index {
   }
 
   // Sends what was copied in another app, by itself, when ClipLink comes
-  // forward - the one moment HarmonyOS lets it (READ_PASTEBOARD, in use only;
-  // nothing is read in the background). Only if the user wants it and the
+  // forward or while it is in front (a copy beside it: the watcher's callback
+  // in startServices) - the moments HarmonyOS lets it (READ_PASTEBOARD, in use
+  // only; nothing is read in the background). Only if the user wants it and the
   // system has granted it; only if the clipboard has changed since the last
   // look (getChangeCount needs no permission, and the last look is saved, so a
   // restart does not send the same copy again); and not before the key and the
   // sync engine exist - startup calls this again when they do.
   private async captureOnOpen(): Promise<void> {
-    if (!this.appVisible || !this.autoCaptureWanted || this.captureBusy) return;
+    if (this.captureBusy) {
+      // Copied again while the last copy was still going out: sent after it.
+      this.captureQueued = true;
+      return;
+    }
+    if (!this.appVisible || !this.autoCaptureWanted) return;
     if (this.syncManager === null || this.ownDeviceId.length === 0) return;
     if (!isPasteboardReadGranted() || !this.watcher.hasUnseenChange()) return;
     this.captureBusy = true;
@@ -2683,6 +2832,11 @@ struct Index {
       read = await this.syncClipboard('auto');
     } finally {
       this.captureBusy = false;
+    }
+    if (this.captureQueued) {
+      this.captureQueued = false;
+      void this.captureOnOpen();
+      return;
     }
     // A read that failed left the change unseen (and its hint up): tried once
     // more a moment later, rather than the copy being lost until a Paste tap.
@@ -2707,8 +2861,8 @@ struct Index {
 
   private async setNotifyReceived(value: boolean): Promise<void> {
     this.notifyReceived = value;
-    // Asked for at start already; this is the second chance for someone who
-    // said no then and has turned the option on now.
+    // Asked for at start (or in the first-launch sheet) already; this is the
+    // second chance for someone who said no then and has turned it on now.
     if (value) void this.ensureNotificationPermission();
     const context = getContext(this) as common.UIAbilityContext;
     await this.deviceSettings.setNotifyReceived(context, value);
@@ -3287,6 +3441,7 @@ struct Index {
   // skipped) - without touching this device's clipboard. A cancelled picker says
   // nothing.
   private async pickAndSyncFiles(): Promise<void> {
+    if (!this.privacyAgreed) return;
     const context = getContext(this) as common.UIAbilityContext;
     let uris: string[] = [];
     try {
@@ -3303,6 +3458,8 @@ struct Index {
   }
 
   async onPasteButtonClick(result: PasteButtonOnClickResult) {
+    // Paste is on screen a moment before the first-launch sheet rises over it.
+    if (!this.privacyAgreed) return;
     if (result !== PasteButtonOnClickResult.SUCCESS) {
       return; // the system did not grant the read: nothing was read, so nothing to say
     }
@@ -4316,12 +4473,7 @@ struct Index {
   }
 
   openItemDetail(item: SyncedItem): void {
-    this.imageZoomScale = 1;
-    this.imageZoomBase = 1;
-    this.imageOffsetX = 0;
-    this.imageOffsetY = 0;
-    this.imageOffsetBaseX = 0;
-    this.imageOffsetBaseY = 0;
+    this.resetZoom();
     // Set BEFORE the push, not inside animateTo like the old selectedItemId
     // assignment was - the 'itemDetail' NavDestination's builder (see
     // syncedPageMap) reads this synchronously the moment the push mounts
@@ -4356,16 +4508,18 @@ struct Index {
     // A second back while it closes: it is already on its way.
     if (this.itemZoom.closing) return;
     const item: SyncedItem | undefined = this.syncedItems.find(i => i.id === this.selectedItemId);
-    this.imageZoomScale = 1;
-    this.imageOffsetX = 0;
-    this.imageOffsetY = 0;
     // Back onto the card that shows it: its own, or - when the same content
     // came in again while it was open - the newer twin's, which is the one
     // the list draws (see foldTwins).
     const cardId: string = item !== undefined ? this.drawnTwinOf(item.id) : '';
+    // The picture flies from where it is on screen, zoomed or not, so a zoomed
+    // picture doesn't snap back to its fitted size first. Measured before the
+    // zoom resets (the placed picture is hidden while it flies).
+    const flight: PictureFlight | null = item !== undefined && this.isPictureItem(item) ? this.pictureFlight(item, cardId, true) : null;
+    this.resetZoom();
     this.closeZoom(this.itemZoom, 'item', cardId.length > 0 ? this.cardDomId(cardId) : '', SYNCED_PANE_DOM_ID,
       this.syncedPaneWidthVp, this.syncedPaneHeightVp,
-      item !== undefined && this.isPictureItem(item) ? this.pictureFlight(item, cardId) : null,
+      flight,
       (shown: number) => { this.detailBackdrop = shown; },
       () => {
         if (this.syncedNavStack.size() > 1) this.syncedNavStack.pop(false);
@@ -4416,9 +4570,19 @@ struct Index {
   // preview's own place for it (detailPicturePlace). A picture's card is its tile in the "Files & media" strip, which crops it
   // to a square (ImageFit.Cover) as the flying picture does while its box is
   // square. The tile has no footer, so nothing is pictured but the picture.
-  private pictureFlight(item: SyncedItem, cardItemId: string = item.id): PictureFlight {
+  // zoomed: the preview end is the picture as zoomed now, not its fitted place.
+  private pictureFlight(item: SyncedItem, cardItemId: string = item.id, zoomed: boolean = false): PictureFlight {
+    const place: ZoomRect = this.detailPicturePlace(item);
     return new PictureFlight(this.cardPicDomId(cardItemId), this.cardPartDomId(cardItemId), this.pictureRatio(item),
-      stripTileRadiusVp(this.sidebarShown()), this.detailPicturePlace(item));
+      stripTileRadiusVp(this.sidebarShown()), zoomed ? this.zoomedPlace(place) : place);
+  }
+
+  // Where a placed picture is drawn with its zoom: scaled about its centre,
+  // then moved by its offset.
+  private zoomedPlace(place: ZoomRect): ZoomRect {
+    const w: number = place.w * this.imageZoomScale;
+    const h: number = place.h * this.imageZoomScale;
+    return zoomRect(place.x + place.w / 2 + this.imageOffsetX - w / 2, place.y + place.h / 2 + this.imageOffsetY - h / 2, w, h);
   }
 
   // Where the one-column preview draws a picture (see picturePlace): between
@@ -6186,13 +6350,9 @@ struct Index {
   // black screen (the caller already has the item in hand from the same
   // find() it used to decide whether to show this view at all, so this
   // also avoids a redundant second lookup).
-  // Two-finger pinch zoom, clamped to [1x, 4x] - imageZoomScale/imageZoomBase
-  // are reset in openItemDetail so a previous item's zoom never carries over.
-  // GestureEvent.scale is relative to THIS gesture's start, not cumulative,
-  // which is why onActionStart snapshots the current scale into
-  // imageZoomBase rather than multiplying onto imageZoomScale directly.
+  // Pinch and pan sit on the preview area, not here - see itemDetailView.
   @Builder
-  zoomableImage(src: string) {
+  zoomableImage(src: string, ratio: number) {
     Image(src)
       .width('100%')
       .constraintSize({ maxHeight: '65%' })
@@ -6200,27 +6360,15 @@ struct Index {
       .borderRadius(20)
       .scale({ x: this.imageZoomScale, y: this.imageZoomScale })
       .translate({ x: this.imageOffsetX, y: this.imageOffsetY })
-      // Parallel, not Sequence - pinch and pan need to both be live at once
-      // (pinching with two fingers while drifting them sideways is one
-      // continuous gesture to the user, not two separate ones).
-      .gesture(
-        GestureGroup(GestureMode.Parallel,
-          PinchGesture()
-            .onActionStart(() => { this.pinchStart(); })
-            .onActionUpdate((event: GestureEvent) => { this.pinchUpdate(event); }),
-          PanGesture()
-            .onActionStart(() => { this.panStart(); })
-            .onActionUpdate((event: GestureEvent) => { this.panUpdate(event); })
-            .onActionEnd(() => { this.panEnd(); })
-        )
-      )
+      .zIndex(1)
+      .onAreaChange((_old: Area, area: Area) => { this.notePictureFrame(area, ratio); })
   }
 
   // The one-column preview's picture: at the place the zoom's flying picture
   // lands on (detailPicturePlace), so the two are the same picture in the same
   // place when one hands over to the other. Hidden while the picture flies.
   @Builder
-  placedImage(src: string, place: ZoomRect) {
+  placedImage(src: string, place: ZoomRect, ratio: number) {
     Image(src)
       .position({ x: place.x, y: place.y })
       .width(place.w)
@@ -6230,58 +6378,130 @@ struct Index {
       .opacity(this.itemZoom.flying ? 0 : 1)
       .scale({ x: this.imageZoomScale, y: this.imageZoomScale })
       .translate({ x: this.imageOffsetX, y: this.imageOffsetY })
-      .gesture(
-        GestureGroup(GestureMode.Parallel,
-          PinchGesture()
-            .onActionStart(() => { this.pinchStart(); })
-            .onActionUpdate((event: GestureEvent) => { this.pinchUpdate(event); }),
-          PanGesture()
-            .onActionStart(() => { this.panStart(); })
-            .onActionUpdate((event: GestureEvent) => { this.panUpdate(event); })
-            .onActionEnd(() => { this.panEnd(); })
-        )
-      )
+      .zIndex(1)
+      .onAreaChange((_old: Area, area: Area) => { this.notePictureFrame(area, ratio); })
   }
 
-  private pinchStart(): void {
-    this.imageZoomBase = this.imageZoomScale;
+  // A picture's time-and-device line goes while the picture is zoomed in:
+  // it sat under the picture and, once the picture grew over it, read as
+  // text printed across the middle of the image.
+  // A little above 1x, so the spring's overshoot on its way back from under
+  // 1x doesn't flicker it.
+  private pictureBylineOpacity(): number {
+    return this.imageZoomScale > BYLINE_HIDE_ZOOM ? 0 : 1;
   }
 
+  private zoomView(): ZoomView {
+    return { scale: this.imageZoomScale, x: this.imageOffsetX, y: this.imageOffsetY };
+  }
+
+  private showZoom(view: ZoomView): void {
+    this.imageZoomScale = view.scale;
+    this.imageOffsetX = view.x;
+    this.imageOffsetY = view.y;
+  }
+
+  private resetZoom(): void {
+    this.cancelSettle();
+    this.stopZoomSpring();
+    this.pictureFingers = 0;
+    this.showZoom(restingZoom());
+  }
+
+  // The picture's box in the gesture area (its parent), from layout only, so
+  // its own scale and translate don't move it.
+  private notePictureFrame(area: Area, ratio: number): void {
+    this.pictureZoom.setFrame(Number(area.position.x), Number(area.position.y), Number(area.width), Number(area.height), ratio);
+  }
+
+  // Counts the fingers, so the picture springs back only once the last one
+  // lifts (the gestures' own ends can come with a finger still down). A finger
+  // that lands mid-spring stops it where the picture is.
+  //
+  // The spring waits SETTLE_GRACE_MS: when two fingers pinch close together
+  // the screen can merge them, reporting both lifted and one landing again
+  // in quick succession, and the picture shouldn't spring back in that gap.
+  private pictureTouch(event: TouchEvent): void {
+    if (event.type === TouchType.Down) {
+      this.cancelSettle();
+      if (this.pictureFingers === 0) {
+        this.stopZoomSpring();
+        this.pictureZoom.begin();
+      }
+      this.pictureFingers++;
+    } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+      this.pictureFingers = Math.max(0, this.pictureFingers - 1);
+      if (this.pictureFingers === 0 && !this.itemZoom.closing) {
+        this.cancelSettle();
+        this.settleTimer = setTimeout(() => {
+          this.settleTimer = -1;
+          this.settleZoom();
+        }, SETTLE_GRACE_MS);
+      }
+    }
+  }
+
+  private cancelSettle(): void {
+    if (this.settleTimer === -1) return;
+    clearTimeout(this.settleTimer);
+    this.settleTimer = -1;
+  }
+
+  private pinchStart(event: GestureEvent): void {
+    this.pictureZoom.pinchStart(this.zoomView(), event.scale, event.pinchCenterX, event.pinchCenterY);
+  }
+
+  // Once the preview closes, a pinch or pan still going would zoom the picture
+  // flying back to its card, which already starts from where it is on screen.
   private pinchUpdate(event: GestureEvent): void {
-    this.imageZoomScale = Math.max(1, Math.min(4, this.imageZoomBase * event.scale));
+    if (this.itemZoom.closing) return;
+    const view: ZoomView | null = this.pictureZoom.pinchUpdate(event.scale, event.pinchCenterX, event.pinchCenterY);
+    if (view !== null) this.showZoom(view);
   }
 
-  // offsetX/offsetY are relative to THIS gesture's start, same reasoning as
-  // the pinch scale handling above - panStart snapshots the running offset so
-  // each new drag adds on top of where the last one left off instead of
-  // resetting to it.
+  private pinchEnd(): void {
+    this.pictureZoom.pinchEnd(this.zoomView());
+  }
+
   private panStart(): void {
-    this.imageOffsetBaseX = this.imageOffsetX;
-    this.imageOffsetBaseY = this.imageOffsetY;
+    this.pictureZoom.panStart(this.zoomView());
   }
 
   private panUpdate(event: GestureEvent): void {
-    // Only meaningful once zoomed in - at 1x the image already fills the
-    // frame, and panning it here would just be a confusing swipe that goes
-    // nowhere (this is also what makes it safe to have Tabs.scrollable(false)
-    // above: panning an unzoomed image is a no-op, not a competing gesture).
-    if (this.imageZoomScale <= 1) return;
-    // offsetX/offsetY come back in real screen vp, but translate() is applied
-    // to THIS node's own (pre-scale) coordinate space - once .scale() is also
-    // active, the same requested translate paints as visibly less screen
-    // movement the higher the scale goes (exactly the "faster at low zoom,
-    // slower at high zoom" reported). Multiplying the raw offset by the
-    // current scale is what cancels that out and keeps the point under the
-    // finger actually under the finger at any zoom level.
-    this.imageOffsetX = this.imageOffsetBaseX + event.offsetX * this.imageZoomScale;
-    this.imageOffsetY = this.imageOffsetBaseY + event.offsetY * this.imageZoomScale;
+    if (this.itemZoom.closing) return;
+    const view: ZoomView | null = this.pictureZoom.panUpdate(this.zoomView(), event.offsetX, event.offsetY);
+    if (view !== null) this.showZoom(view);
   }
 
-  private panEnd(): void {
-    if (this.imageZoomScale <= 1) {
-      this.imageOffsetX = 0;
-      this.imageOffsetY = 0;
+  // The last finger is up: the picture springs back within limits, frame by
+  // frame, so what is stored is always what is on screen.
+  private settleZoom(): void {
+    const from: ZoomView = this.zoomView();
+    const to: ZoomView = this.pictureZoom.settle(from);
+    if (sameZoom(from, to)) return;
+    this.stopZoomSpring();
+    if (this.reduceMotion) {
+      this.showZoom(to);
+      return;
     }
+    const spring: AnimatorResult = this.getUIContext().createAnimator({
+      duration: SPRING_MS, easing: 'linear', delay: 0, fill: 'forwards', direction: 'normal', iterations: 1, begin: 0, end: 1
+    });
+    spring.onFrame = (p: number) => { this.showZoom(lerpZoom(from, to, springAt(p * SPRING_MS / 1000))); };
+    spring.onFinish = () => {
+      this.showZoom(to);
+      this.zoomSpring = null;
+    };
+    this.zoomSpring = spring;
+    spring.play();
+  }
+
+  private stopZoomSpring(): void {
+    if (this.zoomSpring === null) return;
+    const spring: AnimatorResult = this.zoomSpring;
+    this.zoomSpring = null;
+    spring.onFinish = () => {};
+    spring.cancel();
   }
 
   // The back button and Copy/Share live in the HDS title bar (see
@@ -6298,20 +6518,44 @@ struct Index {
         // Placed, not centred by a Column: where the picture is must be known
         // before it is laid out, for the zoom's picture to fly to it.
         Stack({ alignContent: Alignment.TopStart }) {
-          this.placedImage(this.pictureSrc(item), this.detailPicturePlace(item))
+          this.placedImage(this.pictureSrc(item), this.detailPicturePlace(item), this.pictureRatio(item))
           Text(this.bylineText(item))
             .fontSize(12)
             .fontColor($r('sys.color.font_secondary'))
             .textAlign(TextAlign.Center)
+            // Only the fade animates: set before width and position, so a
+            // resize moves the line with the picture instead of sliding it.
+            .opacity(this.pictureBylineOpacity())
+            .animation({ duration: BYLINE_FADE_MS })
             .width(Math.max(0, this.syncedPaneWidthVp - 2 * PICTURE_SIDE_VP))
             .position({ x: PICTURE_SIDE_VP, y: this.detailPicturePlace(item).y + this.detailPicturePlace(item).h + 16 })
         }
         .width('100%')
         .height('100%')
+        .onTouch((event: TouchEvent) => { this.pictureTouch(event); })
+        // A different picture, or another layout: never with this one's zoom.
+        .onDisAppear(() => { this.resetZoom(); })
+        // On the whole preview, not the picture: a small picture left no room
+        // for two fingers on it. Parallel - pinching while drifting sideways
+        // is one gesture to the user, not two.
+        .gesture(
+          GestureGroup(GestureMode.Parallel,
+            PinchGesture()
+              .onActionStart((event: GestureEvent) => { this.pinchStart(event); })
+              .onActionUpdate((event: GestureEvent) => { this.pinchUpdate(event); })
+              .onActionEnd(() => { this.pinchEnd(); })
+              .onActionCancel(() => { this.pinchEnd(); }),
+            PanGesture()
+              .onActionStart(() => { this.panStart(); })
+              .onActionUpdate((event: GestureEvent) => { this.panUpdate(event); })
+          )
+        )
       } else if (this.isPictureItem(item)) {
         Column({ space: 16 }) {
-          this.zoomableImage(this.pictureSrc(item))
+          this.zoomableImage(this.pictureSrc(item), this.pictureRatio(item))
           Text(this.bylineText(item)).fontSize(12).fontColor($r('sys.color.font_secondary'))
+            .opacity(this.pictureBylineOpacity())
+            .animation({ duration: BYLINE_FADE_MS })
         }
         .width('100%')
         .height('100%')
@@ -6319,6 +6563,24 @@ struct Index {
         // Padding is fine here: an image preview doesn't scroll.
         .padding({ left: 20, right: 20, top: this.topInsetVp + this.TITLE_BAR_HEIGHT + 8, bottom: this.bottomInsetVp + this.tabPillClearance() })
         .justifyContent(FlexAlign.Center)
+        .onTouch((event: TouchEvent) => { this.pictureTouch(event); })
+        // A different picture, or another layout: never with this one's zoom.
+        .onDisAppear(() => { this.resetZoom(); })
+        // On the whole preview, not the picture: a small picture left no room
+        // for two fingers on it. Parallel - pinching while drifting sideways
+        // is one gesture to the user, not two.
+        .gesture(
+          GestureGroup(GestureMode.Parallel,
+            PinchGesture()
+              .onActionStart((event: GestureEvent) => { this.pinchStart(event); })
+              .onActionUpdate((event: GestureEvent) => { this.pinchUpdate(event); })
+              .onActionEnd(() => { this.pinchEnd(); })
+              .onActionCancel(() => { this.pinchEnd(); }),
+            PanGesture()
+              .onActionStart(() => { this.panStart(); })
+              .onActionUpdate((event: GestureEvent) => { this.panUpdate(event); })
+          )
+        )
       } else if (item.type === 'file') {
         this.fileDetailView(item)
       } else {
@@ -6470,6 +6732,12 @@ struct Index {
         .height(lerp(this.zoomOf(key).picFrom.h, this.zoomOf(key).picTo.h, this.zoomOf(key).p))
         .borderRadius(lerp(this.zoomOf(key).picRadiusFrom, 20, this.zoomOf(key).p))
         .clip(true)
+        // A pinch or pan while it flies in zooms the hidden preview picture;
+        // shown here too, so the zoom answers at once rather than after the
+        // landing. The offset is in vp of the landed picture, so it is only
+        // exact once this copy lands, where the two match and hand over.
+        .scale({ x: this.imageZoomScale, y: this.imageZoomScale })
+        .translate({ x: this.imageOffsetX, y: this.imageOffsetY })
         .opacity(this.zoomOf(key).flying ? 1 : 0)
         .hitTestBehavior(HitTestMode.Transparent)
       }
@@ -6665,14 +6933,15 @@ struct Index {
     // Fades to the accent at zero alpha rather than plain transparent
     // (black at zero alpha), which would grey the mid-tones in light mode.
     const colors: Array<[ResourceColor, number]> = [[this.colorWithAlpha(accent, 0), 0]];
-    // Smoothstep rather than a straight fade: it holds near full strength
-    // at the bottom and eases into nothing at the top, so there's no
-    // visible edge where the glow ends. t is 1 at the glow's top, 0 at the
-    // screen's bottom edge.
+    // Strongest right at the screen's bottom edge and still growing as it
+    // gets there (smoothstep held flat over the last stretch, so the glow
+    // seemed to start above the edge), easing into nothing at the top so
+    // there's no visible line where it ends: (1 - t)^2 (1 + t). t is 1 at
+    // the glow's top, 0 at the screen's bottom edge.
     for (let i = GLOW_STOPS; i >= 0; i--) {
       const t: number = i / GLOW_STOPS;
-      const eased: number = t * t * (3 - 2 * t);
-      colors.push([this.colorWithAlpha(accent, GLOW_OPACITY * (1 - eased)), 1 - fraction * t]);
+      const strength: number = (1 - t) * (1 - t) * (1 + t);
+      colors.push([this.colorWithAlpha(accent, GLOW_OPACITY * strength), 1 - fraction * t]);
     }
     return { direction: GradientDirection.Bottom, colors: colors };
   }
@@ -7094,11 +7363,22 @@ struct Index {
         .shadow(ShadowStyle.OUTER_DEFAULT_SM)
       }
       Row() {
-      // Paste and the file picker in one pill: a solid capsule of their own, since the
-      // dock Row's material does not render here (see above) and a bare pair of buttons
-      // let the cards behind show through.
+      // Paste and the file picker in one pill of liquid glass: the dock Row's
+      // material does not render here (see above), so the glass is a GlassPill
+      // under them, sized to them. Solid where the device has no material, or
+      // a bare pair of buttons would let the cards behind show through.
+      Stack() {
+      if (this.immersiveSupported && this.pasteDockWidth > 0) {
+        GlassPill({ pillWidth: this.pasteDockWidth, pillHeight: this.pasteDockHeight })
+      }
       Row({ space: 6 }) {
+        // In the theme colour rather than the system blue. Its text is white
+        // in light mode and black in dark mode, where the theme colours are
+        // light (white on them is under 3:1).
         PasteButton({ icon: PasteIconStyle.LINES, text: PasteDescription.PASTE, buttonType: ButtonType.Capsule })
+          .backgroundColor(this.accent())
+          .fontColor($r('app.color.on_accent'))
+          .iconColor($r('app.color.on_accent'))
           .onClick((event: ClickEvent, result: PasteButtonOnClickResult) => { tapHaptic(); void this.onPasteButtonClick(result); })
         // A file or a photo from the system file picker, beside Paste as on Android
         // and iOS: synced like a share (see pickAndSyncFiles). An ordinary button -
@@ -7119,8 +7399,13 @@ struct Index {
       .padding(6)
       .borderRadius(24)
       .alignItems(VerticalAlign.Center)
-      .backgroundColor($r('sys.color.comp_background_primary'))
-      .shadow(ShadowStyle.OUTER_DEFAULT_SM)
+      .backgroundColor(this.immersiveSupported ? Color.Transparent : $r('sys.color.comp_background_primary'))
+      .shadow(this.immersiveSupported ? undefined : ShadowStyle.OUTER_DEFAULT_SM)
+      .onAreaChange((_old: Area, area: Area) => {
+        this.pasteDockWidth = Number(area.width);
+        this.pasteDockHeight = Number(area.height);
+      })
+      }
       }
       .padding(14)
       .borderRadius(34)
@@ -8675,6 +8960,10 @@ struct Index {
       // Off: on a wide window it slid the pill toward the hand last used,
       // so beside the Synced or Devices split it sat off centre.
       adaptToHandedness: false,
+      // No mask: its default fade in the page colour behind the bar covered
+      // the bottom glow, so the glow seemed to start above the screen's edge.
+      maskColor: Color.Transparent,
+      maskHeight: 0,
       // Ultra-thin glass, no shadow, white finger light (see tabBarMaterial);
       // built only where the device renders it.
       systemMaterial: this.immersiveSupported ? tabBarMaterial() : undefined,
@@ -8736,6 +9025,8 @@ struct Index {
     }
     .width('100%')
     .height('100%')
+    .bindSheet(this.onboardingShown, this.onboardingContent(),
+      onboardingSheetOptions(this.immersiveSupported, this.windowWidthVp >= ONBOARDING_CENTER_MIN_VP, this.onOnboardingWillDismiss))
     // Status bar treatment: removed the old decorative strip entirely
     // instead of trying to fake a blur over it. Per Huawei's own "如何实现
     // 沉浸式页面" FAQ, the correct pattern for a fullscreen window

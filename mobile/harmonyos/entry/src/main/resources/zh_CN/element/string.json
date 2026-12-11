@@ -558,7 +558,7 @@
     },
     {
       "name": "me_auto_capture_title",
-      "value": "打开时发送剪贴板"
+      "value": "前台时自动发送剪贴板"
     },
     {
       "name": "toast_clipboard_access_off",
@@ -566,7 +566,7 @@
     },
     {
       "name": "READ_PASTEBOARD_reason",
-      "value": "打开 ClipLink 时读取剪贴板，以便把你刚复制的内容发送到你的其他设备。"
+      "value": "ClipLink 在前台时读取剪贴板，以便把你刚复制的内容发送到你的其他设备。"
     },
     {
       "name": "transfer_stalled",
@@ -659,6 +659,78 @@
     {
       "name": "pairing_this_device",
       "value": "本机"
+    },
+    {
+      "name": "onb_tagline",
+      "value": "跨设备剪贴板"
+    },
+    {
+      "name": "onb_start",
+      "value": "开始"
+    },
+    {
+      "name": "onb_privacy",
+      "value": "隐私"
+    },
+    {
+      "name": "onb_privacy_direct",
+      "value": "内容加密后直接在你的设备之间传输，不经过服务器"
+    },
+    {
+      "name": "onb_privacy_noaccount",
+      "value": "不用账号，没有广告，不收集数据"
+    },
+    {
+      "name": "onb_privacy_clipboard",
+      "value": "只有你允许后，才会读取剪贴板"
+    },
+    {
+      "name": "onb_policy",
+      "value": "隐私政策"
+    },
+    {
+      "name": "onb_fine",
+      "value": "点“同意”即表示你已阅读并同意《隐私政策》"
+    },
+    {
+      "name": "onb_disagree",
+      "value": "不同意"
+    },
+    {
+      "name": "onb_agree",
+      "value": "同意"
+    },
+    {
+      "name": "onb_permissions",
+      "value": "权限"
+    },
+    {
+      "name": "onb_permissions_lead",
+      "value": "可以随时在“我的”里更改"
+    },
+    {
+      "name": "onb_clipboard_sub",
+      "value": "剪贴板"
+    },
+    {
+      "name": "onb_notify_sub",
+      "value": "通知"
+    },
+    {
+      "name": "onb_allow",
+      "value": "允许"
+    },
+    {
+      "name": "onb_allowed",
+      "value": "已允许"
+    },
+    {
+      "name": "onb_done",
+      "value": "完成"
+    },
+    {
+      "name": "privacy_url",
+      "value": "https://cliplink.uaena.io/zh/privacy.html"
     }
   ]
 }

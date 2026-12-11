@@ -20,10 +20,11 @@ import { HISTORY_FILE } from '../storage/HistoryAccess';
 const PREFERENCES_NAME = 'cliplink_device_settings';
 const TAILSCALE_IP_KEY = 'tailscale_ip';
 // auto_apply shares its key name with the Android app's DeviceSettings.kt.
-// HarmonyOS can't read the clipboard on open (READ_PASTEBOARD is ACL-only)
-// or get wallpaper colours, so a new-copy hint and a colour theme picker
-// stand in for Android's autoCapture and dynamicColor. Android's keepAlive
-// has no working equivalent (see Index.ets's Sync section).
+// auto_capture_on_open is Android's autoCapture: on HarmonyOS it reads the
+// clipboard in the foreground through the ACL-granted READ_PASTEBOARD, with
+// the new-copy hint for whoever refuses it. HarmonyOS has no wallpaper
+// colours, so a colour theme picker stands in for dynamicColor. Android's
+// keepAlive has no working equivalent (see Index.ets's Sync section).
 const AUTO_APPLY_KEY = 'auto_apply';
 const NOTICE_NEW_COPIES_KEY = 'notice_new_copies';
 const NOTIFY_RECEIVED_KEY = 'notify_received_items';
@@ -45,6 +46,10 @@ const DEVICE_NAME_KEY = 'device_name';
 // Auto connect (the passcode's auto-trust) on or off; see AutoConnect.ets.
 // Absent until the first run of the build that added it.
 const AUTO_CONNECT_KEY = 'auto_connect';
+// The privacy policy was agreed to in the first-launch sheet (see
+// onboarding/OnboardingSheet.ets). Until it is, the app reads no clipboard,
+// asks for no permission and starts no networking.
+const PRIVACY_AGREED_KEY = 'privacy_agreed';
 
 function fileThere(path: string): boolean {
   try {
@@ -108,6 +113,15 @@ export class DeviceSettings {
 
   setPasteboardAsked(context: common.UIAbilityContext, value: boolean): Promise<void> {
     return this.setBool(context, PASTEBOARD_ASKED_KEY, value);
+  }
+
+  getPrivacyAgreedSync(context: common.UIAbilityContext): boolean {
+    const prefs = preferences.getPreferencesSync(context, { name: PREFERENCES_NAME });
+    return prefs.getSync(PRIVACY_AGREED_KEY, false) as boolean;
+  }
+
+  setPrivacyAgreed(context: common.UIAbilityContext, value: boolean): Promise<void> {
+    return this.setBool(context, PRIVACY_AGREED_KEY, value);
   }
 
   // A notification for an item that arrives while ClipLink is out of view.

@@ -189,9 +189,10 @@ export class ClipboardWatcher {
     }
   }
 
-  // Fires on every pasteboard 'update' — free, no permission needed. Use
-  // this only to prompt the user to tap the PasteButton; do not call
-  // read() from in here, it will fail (no temporary grant active).
+  // Fires on every pasteboard 'update' that is not ClipLink's own write - free,
+  // no permission needed. Without READ_PASTEBOARD a read from here fails (no
+  // PasteButton grant), so it only lights the Paste hint; with it, and the app
+  // in front, Index sends the copy (captureOnOpen).
   onPasteboardChanged(callback: () => void): void {
     this.changedCallback = callback;
   }

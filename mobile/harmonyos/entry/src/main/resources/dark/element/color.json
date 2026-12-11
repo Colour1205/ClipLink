@@ -1,12 +1,20 @@
 {
   "color": [
     {
+      "name": "on_accent",
+      "value": "#000000"
+    },
+    {
       "name": "start_window_background",
       "value": "#000000"
     },
     {
       "name": "card_surface",
       "value": "#191919"
+    },
+    {
+      "name": "brand_blue",
+      "value": "#7C8CFF"
     },
     {
       "name": "theme_teal",
@@ -55,6 +63,42 @@
     {
       "name": "device_offline",
       "value": "#FF6E7581"
+    },
+    {
+      "name": "onb_mask",
+      "value": "#80000000"
+    },
+    {
+      "name": "onb_sheet",
+      "value": "#1E2026"
+    },
+    {
+      "name": "onb_sheet_tint",
+      "value": "#33202228"
+    },
+    {
+      "name": "onb_card",
+      "value": "#1FFFFFFF"
+    },
+    {
+      "name": "onb_line",
+      "value": "#1AFFFFFF"
+    },
+    {
+      "name": "onb_ink",
+      "value": "#F2F3F5"
+    },
+    {
+      "name": "onb_ink2",
+      "value": "#9AA0AD"
+    },
+    {
+      "name": "onb_dot",
+      "value": "#33FFFFFF"
+    },
+    {
+      "name": "onb_btn_tint",
+      "value": "#1FFFFFFF"
     }
   ]
 }

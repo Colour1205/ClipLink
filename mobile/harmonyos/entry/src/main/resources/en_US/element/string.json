@@ -558,7 +558,7 @@
     },
     {
       "name": "me_auto_capture_title",
-      "value": "Send clipboard on open"
+      "value": "Auto-send clipboard in foreground"
     },
     {
       "name": "toast_clipboard_access_off",
@@ -566,7 +566,7 @@
     },
     {
       "name": "READ_PASTEBOARD_reason",
-      "value": "ClipLink reads your clipboard when you open the app, so it can send what you just copied to your other devices."
+      "value": "ClipLink reads your clipboard while it is open, so it can send what you just copied to your other devices."
     },
     {
       "name": "transfer_stalled",
@@ -659,6 +659,78 @@
     {
       "name": "pairing_this_device",
       "value": "This device"
+    },
+    {
+      "name": "onb_tagline",
+      "value": "Copy on one device, paste on another"
+    },
+    {
+      "name": "onb_start",
+      "value": "Start"
+    },
+    {
+      "name": "onb_privacy",
+      "value": "Privacy"
+    },
+    {
+      "name": "onb_privacy_direct",
+      "value": "Items go straight between your devices, encrypted, never through a server"
+    },
+    {
+      "name": "onb_privacy_noaccount",
+      "value": "No account, no ads, no data collection"
+    },
+    {
+      "name": "onb_privacy_clipboard",
+      "value": "Your clipboard is read only after you allow it"
+    },
+    {
+      "name": "onb_policy",
+      "value": "Privacy policy"
+    },
+    {
+      "name": "onb_fine",
+      "value": "By tapping Agree you accept the Privacy policy"
+    },
+    {
+      "name": "onb_disagree",
+      "value": "Disagree"
+    },
+    {
+      "name": "onb_agree",
+      "value": "Agree"
+    },
+    {
+      "name": "onb_permissions",
+      "value": "Permissions"
+    },
+    {
+      "name": "onb_permissions_lead",
+      "value": "You can change these in Me at any time"
+    },
+    {
+      "name": "onb_clipboard_sub",
+      "value": "Clipboard"
+    },
+    {
+      "name": "onb_notify_sub",
+      "value": "Notifications"
+    },
+    {
+      "name": "onb_allow",
+      "value": "Allow"
+    },
+    {
+      "name": "onb_allowed",
+      "value": "Allowed"
+    },
+    {
+      "name": "onb_done",
+      "value": "Done"
+    },
+    {
+      "name": "privacy_url",
+      "value": "https://cliplink.uaena.io/privacy.html"
     }
   ]
 }
