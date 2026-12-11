@@ -108,7 +108,7 @@ data class AppActions(
     val onUntrust: (DeviceRow) -> Unit,
     val onBlock: (DeviceRow) -> Unit,
     val onUnblock: (DeviceRow) -> Unit,
-    val onPairingScreenChange: (Boolean) -> Unit,
+    val onPairingScreenChange: (PairingScreenChange) -> Unit,
     val onPair: (String) -> Unit,
     val onAcceptPairing: () -> Unit,
     val onRejectPairing: () -> Unit,
@@ -251,13 +251,19 @@ fun ClipLinkApp(
     // Only real transitions are reported, plus an open screen on the first
     // composition: a fresh Activity (after a rotation, or the process being
     // recreated) restoring the pairing screen has to tell the caller it is up,
-    // or When pairing would stay hidden on it. Reporting it "closed" whenever
-    // the screen wasn't open was a change nobody made.
+    // or When pairing would stay hidden on it. That one is reported as Restored,
+    // not Opened: nobody opened anything. Reporting it "closed" whenever the
+    // screen wasn't open was a change nobody made.
     var reportedPairing by remember { mutableStateOf<Boolean?>(null) }
     LaunchedEffect(pairing) {
         val before = reportedPairing
         reportedPairing = pairing
-        if (pairing || before != null) actions.onPairingScreenChange(pairing)
+        val change = when {
+            !pairing -> PairingScreenChange.Closed.takeIf { before != null }
+            before == null -> PairingScreenChange.Restored
+            else -> PairingScreenChange.Opened
+        }
+        change?.let(actions.onPairingScreenChange)
     }
 
     // Opened by a scanner reading another device's pairing code: show the pairing

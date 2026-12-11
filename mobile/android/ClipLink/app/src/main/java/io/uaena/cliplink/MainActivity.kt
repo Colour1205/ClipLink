@@ -35,6 +35,7 @@ import io.uaena.cliplink.ui.ClipLinkApp
 import io.uaena.cliplink.ui.LocalOwnCopy
 import io.uaena.cliplink.ui.MeActions
 import io.uaena.cliplink.ui.PairViewModel
+import io.uaena.cliplink.ui.PairingScreenChange
 import io.uaena.cliplink.ui.SyncedActions
 import io.uaena.cliplink.ui.SyncedLayout
 import io.uaena.cliplink.ui.rememberLocalAddresses
@@ -264,12 +265,17 @@ class MainActivity : ComponentActivity() {
                             onUntrust = { engine.untrustDevice(it.deviceId) },
                             onBlock = { engine.blockDevice(it.deviceId) },
                             onUnblock = { engine.unblockDevice(it.deviceId) },
-                            onPairingScreenChange = { open ->
-                                pairScreenOpen = open
-                                engine.setPairingScreenShowing(open)
+                            onPairingScreenChange = { change ->
+                                pairScreenOpen = change.showing
+                                engine.setPairingScreenShowing(change.showing)
                                 // Opening it ends any quiet time; leaving it forgets what the last
-                                // attempt answered.
-                                if (open) engine.clearRequestQuiet() else pairModel.clear()
+                                // attempt answered. A restored screen (a rotation) does neither:
+                                // it is the same visit, and the quiet times it kept still stand.
+                                when (change) {
+                                    PairingScreenChange.Opened -> engine.clearRequestQuiet()
+                                    PairingScreenChange.Closed -> pairModel.clear()
+                                    PairingScreenChange.Restored -> Unit
+                                }
                             },
                             onPair = { raw -> pairModel.pair(raw, engine::pairWith) },
                             onAcceptPairing = { engine.acceptPairing() },
