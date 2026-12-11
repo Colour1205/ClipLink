@@ -35,9 +35,12 @@ public class Discovery
     // The 5th field is always sent (see EncodeBeacon), so the name is always
     // at index 5.
     //
+    // audience (see BeaconAudience) decides who gets this PC's beacons while
+    // Discoverability hides it; null broadcasts and answers everyone.
+    //
     // Runs until cancellationToken is cancelled (the engine stopping), then
     // closes the socket.
-    public async Task Start(string deviceID, int tcpPort, Func<string?>? getProof = null, string? ownAddress = null, Func<string?>? getName = null, CancellationToken cancellationToken = default)
+    public async Task Start(string deviceID, int tcpPort, Func<string?>? getProof = null, string? ownAddress = null, Func<string?>? getName = null, CancellationToken cancellationToken = default, BeaconAudience? audience = null)
     {
         using UdpClient client = new UdpClient();
         client.EnableBroadcast = true;
@@ -58,7 +61,9 @@ public class Discovery
             {
                 try
                 {
-                    await Send(client, EncodeBeacon(tcpPort, deviceID, getProof?.Invoke(), ownAddress, getName?.Invoke()));
+                    string beacon = EncodeBeacon(tcpPort, deviceID, getProof?.Invoke(), ownAddress, getName?.Invoke());
+                    if (audience == null || audience.IsVisible()) await Send(client, beacon);
+                    else await SendTo(client, audience.HiddenTargets(), beacon);
                     if (failing)
                     {
                         Console.WriteLine("[discovery] beacons sending again");
@@ -75,7 +80,7 @@ public class Discovery
                     }
                 }
                 catch (Exception) { break; } // stopping
-                try { await Task.Delay(2000, cancellationToken); }
+                try { await beaconNow.WaitAsync(2000, cancellationToken); }
                 catch (OperationCanceledException) { break; }
             }
         });
@@ -91,7 +96,8 @@ public class Discovery
                     if (!TryParseBeacon(result.message, out Beacon beacon)) continue; // malformed/old-format beacon, or not a beacon
 
                     PeerDiscovered?.Invoke(beacon.DeviceId, sender, beacon.TcpPort, beacon.Proof, beacon.Address, beacon.Name);
-                    if (beacon.DeviceId != deviceID && replies.ShouldReply(sender, Environment.TickCount64))
+                    if (beacon.DeviceId != deviceID && audience?.ShouldAnswer(beacon.DeviceId) != false
+                        && replies.ShouldReply(sender, Environment.TickCount64))
                     {
                         await Reply(client, sender, EncodeBeacon(tcpPort, deviceID, getProof?.Invoke(), ownAddress, getName?.Invoke()));
                     }
@@ -174,6 +180,33 @@ public class Discovery
 
     // Each sender heard gets this PC's beacon back by unicast (see BeaconReplies).
     private readonly BeaconReplies replies = new();
+
+    // Released to send the next beacon now instead of at the end of the 2 s wait.
+    private readonly SemaphoreSlim beaconNow = new(0, 1);
+
+    // The next beacon goes out at once: this PC just became visible, and the
+    // device the user is pairing with should see it without waiting.
+    public void BeaconNow()
+    {
+        try { beaconNow.Release(); }
+        catch (SemaphoreFullException) { } // one is already due
+    }
+
+    // A hidden PC's beacon, by unicast to each of targets (trusted devices).
+    // One unreachable address doesn't keep it from the others, and isn't
+    // logged: a saved address of a device that is away fails every 2 s.
+    private async Task SendTo(UdpClient client, IReadOnlyList<IPAddress> targets, string message)
+    {
+        byte[] data = strToByte(message);
+        foreach (var target in targets)
+        {
+            try
+            {
+                await client.SendAsync(data, data.Length, new IPEndPoint(target, PORT));
+            }
+            catch (SocketException) { }
+        }
+    }
 
     private async Task Reply(UdpClient client, IPAddress sender, string message)
     {

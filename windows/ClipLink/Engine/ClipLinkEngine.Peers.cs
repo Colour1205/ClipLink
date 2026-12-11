@@ -1418,7 +1418,11 @@ public sealed partial class ClipLinkEngine
     // (ConnectToPeer, AcceptConnection, PairByAddress) ends up here: a
     // replayed handshake gets this far too. It's stored once the connection
     // proves its session - see RememberProvenName.
-    private PairOutcome HandleNewConnection(PeerConnection conn, string? address)
+    //
+    // inbound: the connection was dialled in (AcceptConnection). Only those
+    // are turned away while this PC is hidden; what the user starts from here
+    // never is.
+    private PairOutcome HandleNewConnection(PeerConnection conn, string? address, bool inbound = false)
     {
         if (stopping.IsCancellationRequested)
         {
@@ -1469,6 +1473,16 @@ public sealed partial class ClipLinkEngine
             }
             RegisterConnection(conn);
             return conn.NewlyTrustedViaPassphrase ? PairOutcome.PairedByPasscode : PairOutcome.Connected;
+        }
+        if (inbound && !VisibleToStrangers())
+        {
+            // Hidden since its handshake began (CreateAsync refuses one that
+            // starts while hidden). Closed without "unpair": if it is the
+            // user's own new device, its trust in this PC stays, and the
+            // pairing can finish once this PC can be found.
+            Console.WriteLine($"[pair] request from {DeviceLabel.ShortId(conn.PeerDeviceId)} dropped - this PC is hidden");
+            conn.Close();
+            return PairOutcome.Busy;
         }
         if (requestQuiet.IsQuiet(conn.PeerDeviceId, out bool wasRemoved))
         {
@@ -1683,17 +1697,19 @@ public sealed partial class ClipLinkEngine
 
             using var timeout = new CancellationTokenSource(HandshakeTimeout);
             var conn = await PeerConnection.CreateAsync(client, identity, trustStore, passphraseKeyStore, deviceName.Current,
-                    isBlocked: blockStore.IsBlocked, protocol: options.Protocol, caps: options.Caps, cancellationToken: timeout.Token);
+                    isBlocked: blockStore.IsBlocked, protocol: options.Protocol, caps: options.Caps, cancellationToken: timeout.Token,
+                    acceptsStrangers: VisibleToStrangers);
             if (conn == null)
             {
-                // handshake failed - it disconnected, sent a bad handshake, or
-                // is blocked - refuse at the connection level, not just per-message
-                Console.WriteLine($"[listen] handshake from {remoteAddress} rejected or incomplete (blocked, or it disconnected / sent a bad handshake)");
+                // handshake failed - it disconnected, sent a bad handshake, is
+                // blocked, or is a stranger while this PC is hidden - refuse at
+                // the connection level, not just per-message
+                Console.WriteLine($"[listen] handshake from {remoteAddress} rejected or incomplete (blocked, a stranger while hidden, or it disconnected / sent a bad handshake)");
                 client.Close();
                 return;
             }
 
-            HandleNewConnection(conn, remoteAddress);
+            HandleNewConnection(conn, remoteAddress, inbound: true);
         }
         catch (OperationCanceledException)
         {
