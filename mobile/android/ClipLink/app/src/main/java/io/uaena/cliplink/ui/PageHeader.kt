@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.uaena.cliplink.ui.icons.Icons
 import io.uaena.cliplink.ui.icons.automirrored.filled.ArrowBack
@@ -48,6 +49,8 @@ fun PageHeader(
             fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
+            // At a large font scale the title can outgrow the row: end it cleanly, not mid-glyph.
+            overflow = TextOverflow.Ellipsis,
         )
         // The actions take what the title leaves, pushed to the right end, with a gap so they never touch it.
         Row(
