@@ -1515,6 +1515,17 @@ public sealed partial class ClipLinkEngine
             pairingState.TakePending()?.conn.Close();
             return PairOutcome.NotRunning;
         }
+        if (inbound && !VisibleToStrangers())
+        {
+            // Turned hidden after the check above and before the park: its
+            // OnVisibilityChanged may have found nothing to drop. Asked again
+            // now it is parked, one of the two always catches it - the mode
+            // or pairing view changes before OnVisibilityChanged takes the
+            // pending request. Closed without "unpair", as above.
+            Console.WriteLine($"[pair] request from {DeviceLabel.ShortId(conn.PeerDeviceId)} dropped - this PC turned hidden");
+            pairingState.TakePendingIf(conn)?.conn.Close();
+            return PairOutcome.Busy;
+        }
         Console.WriteLine($"[pair] pairing request from {DeviceLabel.ShortId(conn.PeerDeviceId)} ({address ?? "unknown address"}) - waiting for Trust/Ignore");
         Raise(PairingRequested, new PendingPairing(conn.PeerDeviceId, NameOfCandidate(conn), address), nameof(PairingRequested));
         _ = IgnoreWhenUnanswered(conn);
