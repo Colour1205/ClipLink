@@ -2,12 +2,12 @@
 
 Every platform implements this the same way: Windows (C#), Android (Kotlin), HarmonyOS (ArkTS) and iOS (Swift). It fixes the "the same thing shows up twice" bugs, and the "an old item comes back to the top and onto the clipboard" bugs, from the verified findings.
 
-Status: design, for the `fix/bugs-and-optimizations` branch. No version bump.
+Status: built. It shipped in 2.2.0 on every platform (from the `fix/bugs-and-optimizations` branch). Later changes, such as the 100-item history, are in `docs/protocol.md`. Where this page and the code differ, the code is right.
 
 ## Ground rules
 
 - **Nothing on the wire changes.** No new message, field, framing or hashing. Entries, keys (the signature), heads, requests, batches and deletes all stay as they are. Every rule here is a local decision about what to send, what to put on the clipboard and how to list things. The one optional exception is 4.4, which changes only the letter case of a hash value that every receiver already accepts in either case.
-- **History storage stays the same.** What goes into the 25-item history, how entries are identified (signature, or the full record on HarmonyOS and Android), the time-based trim, tombstones and the head built from them all stay as they are. The content rules (fold, echo) only read the history. They never add, drop or keep back an entry because of its content. This is why none of this can start a sync loop with any peer, old or new (see 2.6).
+- **History storage stays the same.** What goes into the 100-item history (25 on builds before `history-100`, see `docs/protocol.md`), how entries are identified (signature, or the full record on HarmonyOS and Android), the time-based trim, tombstones and the head built from them all stay as they are. The content rules (fold, echo) only read the history. They never add, drop or keep back an entry because of its content. This is why none of this can start a sync loop with any peer, old or new (see 2.6).
 - **Old versions keep working.** Windows 2.0.x to 2.1.3, Android 2.0.0 to 2.1.2, HarmonyOS 2.0.0 to 2.1.2 and iOS 2.0 to 2.1.2 see the same messages as before. Each rule has its own old-peer story.
 - **Stored formats migrate.** The only new stored thing is the LastWrite record (1.7). It is read from the old single-hash key when the new key is missing.
 
@@ -46,7 +46,7 @@ The record is written **only after the clipboard write succeeded**. This fixes t
 | Event | `prints` becomes | `count` |
 | --- | --- | --- |
 | Applying a received entry (live, convenience item, finished file) | contentKey(entry). For a picture, or a picture file that the platform puts on as a bitmap, also the read-back print if the platform computes one (see below) | the counter after the write |
-| Card **Copy**, Copy device ID, Copy pairing info, and any other write by ClipLink | the print of what was written | the counter after the write |
+| Card **Copy**, Copy pairing info, and any other write by ClipLink | the print of what was written | the counter after the write |
 | A capture that was classified NEW and sent | the capture's prints | unchanged |
 | A capture that was classified ALREADY | the capture's prints | unchanged |
 | A share-in, drag-in or picked file | not touched: the clipboard was not involved | not touched |
@@ -54,7 +54,7 @@ The record is written **only after the clipboard write succeeded**. This fixes t
 
 **Read-back print.** This is the print the platform's own capture code would give for what ClipLink just wrote.
 
-- **Windows must compute it** for a picture, or for a picture file put on as a bitmap. Right after `SetDataObject` succeeds, in the same tick, it reads `Clipboard.GetImage()`, saves it as PNG exactly as the watcher does, and adds `i:` + sha256 of that PNG. If that fails, it simply has no alternative print. This closes the "re-announced clipboard re-sends a received picture" findings (RDP, clipboard managers, Win+V).
+- **Windows must compute it** for a picture, or for a picture file put on as a bitmap. Right after the write succeeds, on the watcher thread, it reads the bitmap back the way a copy is read (`ReadBitmap`, `PngOf`) and adds `i:` + sha256 of that PNG. If that fails, it simply has no alternative print. A received picture is also saved as a file and put on both ways, so its prints include that file's `f:` print too. This closes the "re-announced clipboard re-sends a received picture" findings (RDP, clipboard managers, Win+V).
 - **HarmonyOS may compute it**: pack the PixelMap it wrote with the same `ImagePacker` options the watcher uses. The own-write count already covers the main cases, so this only matters after the pasteboard service restarts.
 - **Android and iOS rely on the own-write check** (`CLIP_LABEL`, or `holdsOwnWrite`) and do not compute it.
 
@@ -110,16 +110,16 @@ This silences echoes from old peers. An installed old HarmonyOS, for example, st
 
 - **Reading and writing the clipboard happen one at a time.** Classifying a capture (from the read through to LastWrite being set) and applying an entry (from the write through to LastWrite being set) never overlap.
   - Windows: both already run on the watcher thread.
-  - Android: one `Mutex` for both. `captureLock` becomes the clipboard lock and is also taken around `clipboard.apply` in `onEntryReceived` and `onBatchReceived` (launch on the engine scope).
+  - Android: one `Mutex`, `clipboardLock` in `ClipLinkEngine`, taken around every capture (`captureAndBroadcast`) and around every write of a received item. `onEntryReceived` and `onBatchReceived` queue items through `applyReceived`, and `applyInOrder` puts them on the clipboard one at a time under the lock.
   - HarmonyOS: one promise chain for `syncClipboard` and every `applyEntryToClipboard` call (in SyncManager and HistorySync, through the host).
   - iOS: everything is on the main actor. After any read that suspended (`await imagePNG()`, `ItemLoader`), check `holdsOwnWrite` again. If ClipLink wrote the clipboard in the meantime, throw the read away (ALREADY, silent).
 - **Windows watcher:**
   - Read the text **once**: the published text is the text that was hashed. This fixes the double `GetText()`.
-  - Set `last_sequence_num` only after the read **succeeded**. A busy clipboard is retried on the next tick, up to 3 ticks.
-  - Before writing a queued peer item, check the sequence number again. If it moved, handle that local copy first, in this tick (see 6.5).
+  - Mark the sequence number seen (`_seenSequence`) only after the read **succeeded**. A busy clipboard is read again 500 ms later, 3 attempts in all, then the copy is given up.
+  - Before writing a queued peer item, check the sequence number again. If it moved, read and send that local copy first (see 6.5).
 - **HarmonyOS:**
   - If the saved count is above the current one, it is stale (reboot, or the pasteboard service restarted). Treat it as -1, as iOS `discardStaleCounts()` does. This applies to both `lastSeenCount` and LastWrite.count.
-  - `syncClipboard` calls `markClipboardSeen` only after a read that succeeded. A failed read calls `watcher.forget()`.
+  - `syncClipboard` calls `markClipboardSeen` only after a read that succeeded. A failed read leaves the change unseen, so it is read again next time.
 
 ### 1.7 Storage and migration
 
@@ -141,7 +141,7 @@ Rule 1 only changes what this device decides to send and to apply. Old peers get
 | Concern | Windows | Android | HarmonyOS | iOS |
 | --- | --- | --- | --- | --- |
 | Prints and norm | new `Engine/Storage/ContentPrint.cs` (static `Text`, `Image`, `File`, `Key(entry)`, `Norm`). Use `Convert.ToHexStringLower` | new `core/ContentPrint.kt` | new `storage/ContentPrint.ets`, using a sync `cryptoFramework` digest (`updateSync`/`digestSync`) so `syncedItemFor` stays sync | new `Shared/Core/Store/ContentPrint.swift` |
-| LastWrite and classify | `ClipboardSync`: replace `_lastKnownHash`. Tick: classify; `setContent`: write, then the record (and the read-back print) | `ClipboardBridge.lastKnownHash` becomes `lastWrite`; `capture()` / `apply()` / `noteLocalHash()`; `ClipLinkEngine.broadcastText/Image/File` call classify (newest check through `HistoryStore`) | `ClipboardWatcher` gets the prints and count, compared in `readCurrentClipboard` after the read; `Index.syncClipboard(mode)`, `noteOwnClipboardWrite(prints)` from `copyItemContent`, `copyDeviceId`, `copyPairingPayload` and `onEntryApplied`/`onBatchApplied`/`onHeadApplied`/`onSyncApplied` | `ClipboardService` (`apply`, `copyText`, `noteSent` set the record); `AppModel.captureAndSend`, `sendProviders(fromPasteboard:)`, `send(_:quiet:skipRepeat:)`; drop `forgetLastHash()` from `delete` and `clearHistory` |
+| LastWrite and classify | `ClipboardSync`: replace `_lastKnownHash`. Tick: classify; `setContent`: write, then the record (and the read-back print) | `ClipboardBridge.lastWrite`; `capture()` / `apply()`/`applyAll()` / `noteCaptured()`; `ClipLinkEngine.broadcastText/Image/File` call classify (newest check through `HistoryStore`) | `ClipboardWatcher` gets the prints and count, compared in `readCurrentClipboard` after the read; `Index.syncClipboard(mode)`, `noteOwnClipboardWrite(prints)` from `copyItemContent`, `copyPairingPayload` and the SyncManager `wrote` hook (applied entries) | `ClipboardService` (`apply`, `copyText`, `noteLastWrite` set the record); `AppModel.captureAndSend(quiet:)`, `sendProviders(_:fromPasteboard:)`; drop `forgetLastHash()` from `delete` and `clearHistory` |
 | Share and drop newest(n) | `ClipLinkEngine.Api.cs` `ShareFilesAsync`, `ShareText`, `ShareImage` (through `PublishLocal`) | `ClipLinkEngine.share` | `Index.syncShared` (also the files from `pickAndSyncFiles`) | `AppModel.openFile`, `sendFile`, `sendCopiedFile`, `sendImageData`, `sendProviders(fromPasteboard: false)`; `ShareViewController` `ShareModel.sendNext` (reads the App Group history) |
 | 1.5, received matches LastWrite | `ClipLinkEngine.Peers.cs` `ApplyReceivedEntry`, the live-entry branch, `TryFulfillPendingEntry` | `ClipLinkEngine.onEntryReceived` / `onBatchReceived` | `SyncManager.applyAndReport` / `applyFileEntry`; `HistorySync.announceAnswer` / `announceBatch` / `announceHead` (host `applyToClipboard`) | `AppModel.received(_:fileURL:)` (keep the `lastSentImage` fingerprint check as well) |
 
@@ -180,7 +180,7 @@ When a peer deletes only one key (for example an old build that shows two cards)
 
 ### 2.4 Hidden twins
 
-Hidden twins stay in the history and in the head. They take a history slot until the normal time-based trim drops them, so the list can show fewer than 25 cards. That is accepted. A smarter trim that prefers to drop hidden twins was **rejected**. A twin dropped early would be newer than entries the device keeps, so on the next v2 connection `wanted` would fetch it again, the trim would drop it again, and so on: a re-fetch bounce.
+Hidden twins stay in the history and in the head. They take a history slot until the normal time-based trim drops them, so the list can show fewer than 100 cards. That is accepted. A smarter trim that prefers to drop hidden twins was **rejected**. A twin dropped early would be newer than entries the device keeps, so on the next v2 connection `wanted` would fetch it again, the trim would drop it again, and so on: a re-fetch bounce.
 
 When the visible twin leaves (trimmed, or deleted by a peer), the next twin becomes visible. HarmonyOS keeps its list incrementally, so it either keeps hidden twins in a side map (contentKey -> items) or brings them back at the next `loadHistoryIntoList`. Both are acceptable.
 
@@ -224,7 +224,7 @@ The request plan stays the same: the first wanted key alone, marked as the conve
 A v2 sync is **fresh** only if the answer to its convenience request added an entry C, the newest it added, with C fresh, that is, later than localNewest at that merge.
 
 - **Fresh sync:** as today. C is the front of the session block and stack, placed on top. It goes on the clipboard subject to the 90-second window (and to 1.5), is protected from the trim once applied, and is announced. The other answers of the sync join its block quietly.
-- **Not fresh** (C missing, not fresh, or the convenience answer was empty): **that answer and every later answer of the same sync are merged quietly**. Nothing goes on the clipboard, nothing is announced, nothing is placed on top, nothing is protected, and entries older than the kept 25 are dropped straight away. File bytes are still asked for (`fetch without applying`).
+- **Not fresh** (C missing, not fresh, or the convenience answer was empty): **that answer and every later answer of the same sync are merged quietly**. Nothing goes on the clipboard, nothing is announced, nothing is placed on top, nothing is protected, and entries older than the kept 100 are dropped straight away. File bytes are still asked for (`fetch without applying`).
 - A sync with no convenience request (Windows `allowConvenience: false`, Android `convenienceOwed = false`, HarmonyOS `allowFront = false`, iOS `asConvenience: false`) is never fresh.
 - Expired (late) answers stay quiet, as today.
 
@@ -249,7 +249,7 @@ A side effect: if a peer's clock is behind, its genuinely new copy can look olde
 
 ### Old-peer story (rule 3)
 
-The messages are the same `history_request` and `history_batch` as before. We may ask for fewer keys, which any peer answers in the usual way. Clipboard and placement decisions are local. An installed old peer still has its own "missing[0]" behaviour when it asks us. We answer as before, and because our history now stays "our 25 newest by time" (we no longer keep an old convenience item and drop a newer one), we stop feeding its bounce. The old peer's bug ends when it is updated.
+The messages are the same `history_request` and `history_batch` as before. We may ask for fewer keys, which any peer answers in the usual way. Clipboard and placement decisions are local. An installed old peer still has its own "missing[0]" behaviour when it asks us. We answer as before, and because our history now stays "our 100 newest by time" (we no longer keep an old convenience item and drop a newer one), we stop feeding its bounce. The old peer's bug ends when it is updated.
 
 ## Rule 4: file hashes
 
@@ -257,9 +257,9 @@ The messages are the same `history_request` and `history_batch` as before. We ma
   - Windows: `FileTransferState.PendingEntries` uses `StringComparer.OrdinalIgnoreCase`.
   - Android `SyncManager.pendingEntries` and HarmonyOS `SyncManager.pendingEntries` are keyed by `hash.lowercase()`.
   - iOS already keys by `FileStore.key` (lowercase).
-- 4.2 **Wire value unchanged:** `FileHash` is sent exactly as each platform sends it today. iOS stays uppercase, the others lowercase, unless 4.4 is adopted. Receivers accept either case, as today.
+- 4.2 **Wire value unchanged:** `FileHash` is sent exactly as each platform sends it today. Windows and iOS send uppercase, Android and HarmonyOS lowercase, unless 4.4 is adopted. Receivers accept either case, as today.
 - 4.3 **Blob lookup on case-sensitive file systems.** Android `FileStore.exists` / `path` and HarmonyOS `FileStore.exists` / `getPath` resolve a hash to an existing blob by trying the given spelling, then all lowercase, then all uppercase. New blobs keep their current naming (the spelling they arrived with), so **no on-disk migration** is needed. A blob is deleted (release, `delete`, sweep) only when no remaining entry refers to it, comparing case-insensitively. This means Android `usesBlob` / `blobToRelease` and `sweepUnreferenced` use lowercase sets. HarmonyOS `deleteUnreferenced` already does. Windows (NTFS) and iOS (lowercase keys) need nothing here.
-- 4.4 **Recommended, optional:** Android and HarmonyOS may send `FileHash` in uppercase for files they originate, as iOS already does. Every receiver accepts either case. Installed **old Windows** builds compare their own apply against an uppercase hash, so they would then stop re-publishing files received from Android or HarmonyOS. This needs 4.3 on the sender, because its own blob is lowercase. If it is not adopted, nothing else in this spec depends on it.
+- 4.4 **Recommended, optional:** Android and HarmonyOS may send `FileHash` in uppercase for files they originate, as Windows and iOS already do. (Not adopted: they still send lowercase.) Every receiver accepts either case. Installed **old Windows** builds compare their own apply against an uppercase hash, so they would then stop re-publishing files received from Android or HarmonyOS. This needs 4.3 on the sender, because its own blob is lowercase. If it is not adopted, nothing else in this spec depends on it.
 
 ## Rule 5: normalising text for comparison only
 
@@ -306,7 +306,7 @@ A received live `entry` is added to the history **first**. It is applied to the 
 
 ### 6.3 The list never holds more than the history
 
-HarmonyOS caps `syncedItems` at `MAX_HISTORY_ITEMS` (25) instead of 50. When `HistoryAccess` trims entries it reports them, as deletions are reported, and the list drops their cards. Other platforms already build the list from the history.
+HarmonyOS caps `syncedItems` at `MAX_HISTORY_ITEMS` (now 100) instead of 50. When `HistoryAccess` trims entries it reports them, as deletions are reported, and the list drops their cards. Other platforms already build the list from the history.
 
 ### 6.4 A file waiting for its bytes does not overwrite newer things
 
@@ -331,7 +331,7 @@ The generation is the platform's OS counter where it can read one (Windows seque
 
 Before an **automatic** apply (not a Copy tap), a platform that can see a local copy it has not handled yet captures and publishes that copy first, then applies:
 
-- Windows: the sequence number moved since the last tick;
+- Windows: the sequence number moved since the last change the watcher dealt with;
 - HarmonyOS: `hasUnseenChange()` with the app in front and the read permission granted;
 - iOS: `hasUnseenChange` while active.
 
@@ -349,13 +349,13 @@ These are not shared behaviour, but each platform needs them:
 
 | Name | Value | Where it is used |
 | --- | --- | --- |
-| History cap | 25 (unchanged) | trim, wanted keys, and the HarmonyOS list cap |
+| History cap | 100 (25 when this was written; raised with `history-100`) | trim, wanted keys, and the HarmonyOS list cap |
 | Convenience window | 90 s (unchanged) | v2 fresh syncs |
 | LastWrite lifetime | until replaced | 1.1 |
 | Newest n for clipboard captures | 1. For a Windows file selection, the number of files | 1.3, 1.4 |
 | Newest n for shares and drops | the number of items in the share | 1.4 |
 | Pending file apply limit | 10 minutes | 6.4 |
-| Windows busy-clipboard read retries | 3 ticks | 1.6 |
+| Windows busy-clipboard read attempts | 3, 500 ms apart | 1.6 |
 
 ## Tests (every platform, using its existing test project)
 
@@ -388,14 +388,14 @@ Test files:
 - HarmonyOS `entry/src/test` (`HistoryBatch.test.ets`, `HistorySync.test.ets`, `SyncProtocol.test.ets`, `SyncedRows.test.ets`, new `ContentPrint.test.ets`; CRLF).
 - iOS `CoreTests` (`SyncV2Tests`, `BatchGroupTests`, new `ContentPrintTests`). iOS cannot be compiled here, so keep its changes small and follow the patterns of the code around them.
 
-## Docs to update
+## Docs updated
 
-`docs/protocol.md`, the app-behaviour paragraphs only. The wire sections stay as they are.
+`docs/protocol.md`, the app-behaviour paragraphs only (done in the same change). The wire sections stayed as they were.
 
 - "What goes on the clipboard": only an entry newer than everything the device already has. Remove "It may be older than the newest entry the device already has". Say that older entries are stored by time, quietly.
 - "How the apps list new entries": one card per content, the newest wins, and deleting a card deletes all its copies.
 - Version 1: the newest new entry is applied only when it is newer than everything held.
-- Step 3 of version 2: the newest missing entry is fetched only if it fits in the 25.
+- Step 3 of version 2: the newest missing entry is fetched only if it fits in the 100.
 
 ## Which rule fixes which finding
 
