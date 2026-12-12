@@ -19,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -38,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import io.uaena.cliplink.engine.DeviceRow
 import io.uaena.cliplink.engine.Discoverability
 import io.uaena.cliplink.ui.icons.Icons
+import io.uaena.cliplink.ui.icons.automirrored.filled.ArrowBack
 import io.uaena.cliplink.ui.icons.outlined.Autorenew
 import io.uaena.cliplink.ui.icons.outlined.Keyboard
 import io.uaena.cliplink.ui.icons.outlined.QrCode2
@@ -78,17 +80,40 @@ fun PairScreen(
     var enteringAddress by rememberSaveable { mutableStateOf(false) }
     val bottom = contentPadding.calculateBottomPadding()
 
-    Box(modifier.fillMaxSize()) {
+    val compactHeight = LocalWindowLayout.current.compactHeight
+    Box(modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(
             Modifier
                 .fillMaxSize()
+                .widthIn(max = SUB_PAGE_MAX_DP.dp)
                 .padding(start = 16.dp, end = 16.dp, top = contentPadding.calculateTopPadding()),
         ) {
-            PageHeader("Pair a device", onBack) {
-                DiscoverabilityDropdown(discoverability, onDiscoverabilityChange)
+            if (compactHeight) {
+                // A phone on its side: the switch takes the title's place in
+                // the header row (the pair of choices says what the page is),
+                // leaving the height to the list. Title, switch and
+                // Discoverability do not fit in one row together.
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Box(Modifier.weight(1f)) {
+                        SideSwitch(side, onChange = { side = it }, Modifier.widthIn(max = SIDE_SWITCH_MAX).fillMaxWidth())
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    DiscoverabilityDropdown(discoverability, onDiscoverabilityChange)
+                }
+            } else {
+                PageHeader("Pair a device", onBack) {
+                    DiscoverabilityDropdown(discoverability, onDiscoverabilityChange)
+                }
+                Spacer(Modifier.height(8.dp))
+                SideSwitch(side, onChange = { side = it }, Modifier.fillMaxWidth())
             }
-            Spacer(Modifier.height(8.dp))
-            SideSwitch(side, onChange = { side = it })
             Spacer(Modifier.height(8.dp))
             // Room at the bottom for the floating toolbar, so the last row clears it.
             val clearToolbar = PaddingValues(bottom = bottom + PAIR_TOOLBAR_CLEARANCE)
@@ -125,8 +150,12 @@ fun PairScreen(
 }
 
 @Composable
-private fun SideSwitch(side: PairSide, onChange: (PairSide) -> Unit) {
-    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+private fun SideSwitch(
+    side: PairSide,
+    onChange: (PairSide) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    SingleChoiceSegmentedButtonRow(modifier) {
         PairSide.entries.forEachIndexed { index, entry ->
             SegmentedButton(
                 selected = side == entry,
@@ -136,7 +165,7 @@ private fun SideSwitch(side: PairSide, onChange: (PairSide) -> Unit) {
                     Icon(entry.icon, contentDescription = null, modifier = Modifier.size(SegmentedButtonDefaults.IconSize))
                 },
             ) {
-                Text(entry.label)
+                Text(entry.label, maxLines = 1)
             }
         }
     }
@@ -183,6 +212,9 @@ private fun RowScope.ToolbarAction(icon: ImageVector, label: String, onClick: ()
 }
 
 private val PAIR_ACTION_WIDTH = 96.dp
+
+/** The Nearby / This device switch's widest, up in the header row of a short window. */
+private val SIDE_SWITCH_MAX = 360.dp
 
 /** The floating toolbar's height and the gap under it, which a list's last row and the snackbar have to clear. */
 internal val PAIR_TOOLBAR_CLEARANCE = 96.dp

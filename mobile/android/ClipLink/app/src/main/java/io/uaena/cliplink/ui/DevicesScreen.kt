@@ -3,6 +3,7 @@ package io.uaena.cliplink.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -20,6 +21,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -91,31 +94,35 @@ fun DevicesScreen(
     var confirmingBlockId by rememberSaveable { mutableStateOf<String?>(null) }
     val confirmingBlock = confirmingBlockId?.let { id -> devices.firstOrNull { it.deviceId == id } }
 
-    Box(modifier.fillMaxSize()) {
+    val compactHeight = LocalWindowLayout.current.compactHeight
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        // The cards keep a readable width on a wide window, centred.
+        val side = readableSidePaddingDp(maxWidth.value).dp
         if (devices.isEmpty()) {
             Column(Modifier.fillMaxSize()) {
-                // The list's 16dp side padding, so the title lines up with the
+                // The list's side padding, so the title lines up with the
                 // other tabs' (and with this tab's once a device is listed).
-                Box(Modifier.padding(horizontal = 16.dp)) {
-                    ScreenTitle("Devices", contentPadding.calculateTopPadding())
+                Box(Modifier.padding(horizontal = side)) {
+                    DevicesTitle(contentPadding.calculateTopPadding(), compactHeight, onAdd)
                 }
                 EmptyState(
                     icon = Icons.Outlined.DevicesOther,
                     title = "No devices yet",
+                    compact = LocalWindowLayout.current.compactHeight,
                 )
-                Box(Modifier.padding(horizontal = 16.dp)) { GetClipLinkRow() }
+                Box(Modifier.padding(horizontal = side)) { GetClipLinkRow() }
             }
         } else {
             LazyColumn(
                 contentPadding = PaddingValues(
-                    start = 16.dp,
-                    end = 16.dp,
+                    start = side,
+                    end = side,
                     bottom = contentPadding.calculateBottomPadding() + 96.dp,
                 ),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
-                item { ScreenTitle("Devices", contentPadding.calculateTopPadding()) }
+                item { DevicesTitle(contentPadding.calculateTopPadding(), compactHeight, onAdd) }
                 items(devices, key = { it.deviceId }) { device ->
                     DeviceCard(
                         device = device,
@@ -131,7 +138,8 @@ fun DevicesScreen(
             }
         }
 
-        ExtendedFloatingActionButton(
+        // On a short window Pair sits beside the title instead (see DevicesTitle), where it covers nothing.
+        if (!compactHeight) ExtendedFloatingActionButton(
             onClick = onAdd,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
@@ -156,14 +164,46 @@ fun DevicesScreen(
     }
 }
 
+/**
+ * Devices' title. On a short window (a phone on its side) with Pair at its
+ * right end: there the floating Pair button would sit over the list's rows.
+ */
+@Composable
+private fun DevicesTitle(topPadding: Dp, compactHeight: Boolean, onAdd: () -> Unit) {
+    if (!compactHeight) {
+        ScreenTitle("Devices", topPadding)
+        return
+    }
+    Row(Modifier.fillMaxWidth().padding(top = topPadding), verticalAlignment = Alignment.CenterVertically) {
+        ScreenTitle("Devices", 0.dp)
+        Spacer(Modifier.weight(1f))
+        FilledTonalButton(onClick = onAdd, contentPadding = ButtonDefaults.ButtonWithIconContentPadding) {
+            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
+            Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+            Text("Pair", fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+/**
+ * A tab's title, at the top of its list (it scrolls away with it). On a short
+ * window (a phone on its side) a headline, not a display title, so the list
+ * keeps most of the screen.
+ */
 @Composable
 fun ScreenTitle(text: String, topPadding: Dp) {
+    val compact = LocalWindowLayout.current.compactHeight
     Text(
         text,
-        style = MaterialTheme.typography.displaySmall,
+        style = if (compact) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.displaySmall,
         fontWeight = FontWeight.Bold,
         color = MaterialTheme.colorScheme.onSurface,
-        modifier = Modifier.padding(start = 4.dp, end = 16.dp, top = topPadding + 12.dp, bottom = 16.dp),
+        modifier = Modifier.padding(
+            start = 4.dp,
+            end = 16.dp,
+            top = topPadding + if (compact) 8.dp else 12.dp,
+            bottom = if (compact) 8.dp else 16.dp,
+        ),
     )
 }
 

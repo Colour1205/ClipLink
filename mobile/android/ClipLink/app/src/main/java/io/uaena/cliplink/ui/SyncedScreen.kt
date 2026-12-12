@@ -12,6 +12,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -73,6 +74,7 @@ import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
@@ -142,8 +144,12 @@ fun SyncedScreen(
     // Read from the system, not the engine: a denied local-network permission
     // raises no error anywhere, so the engine can only say "looking".
     val localNetworkOff = rememberLocalNetworkAccessOff()
-    Box(modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize()) {
+    val compactHeight = LocalWindowLayout.current.compactHeight
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        val widthDp = maxWidth.value
+        // The header lines up with the list's cards, which a wide window centres.
+        val side = if (layout == SyncedLayout.List) readableSidePaddingDp(widthDp).dp else LIST_SIDE_PADDING_DP.dp
+        val header: @Composable () -> Unit = {
             SyncedHeader(
                 connectedCount = connectedCount,
                 discovering = discovering,
@@ -151,204 +157,30 @@ fun SyncedScreen(
                 onOpenSettings = { openAppSettings(context) },
                 layout = layout,
                 onLayoutChange = onLayoutChange,
-                topPadding = contentPadding.calculateTopPadding(),
+                topPadding = if (compactHeight) 0.dp else contentPadding.calculateTopPadding(),
+                sidePadding = side,
+                compact = compactHeight,
             )
-            deviceFilter()
-
-            if (items.isEmpty()) {
-                EmptyState(
-                    icon = Icons.Outlined.Inbox,
-                    title = "Nothing synced yet",
-                )
-                return@Column
-            }
-
-            // Content padding, not Modifier.padding: the grid has to scroll
-            // BEHIND the navigation bar and the floating toolbar rather than
-            // stop short of them, while its first and last items still clear
-            // both.
-            val listPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
-                top = 4.dp,
-                bottom = contentPadding.calculateBottomPadding() + 96.dp,
-            )
-
-            // Hoisted: transitionSpec is not a @Composable lambda, so the
-            // motion scheme has to be read out here rather than inside it.
-            val enterFade = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
-            val exitFade = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
-
-            // A history batch is one stack, not a card per item (see SyncedRow).
-            // What the user did to a stack last counts at once, before the
-            // engine's own list says so.
-            val opened = remember { mutableStateMapOf<Long, Boolean>() }
-            val openedNow = opened.toMap()
-            val rows = remember(items, openedNow) { buildRows(items, openedNow) }
-            val reduceMotion = rememberReduceMotion()
-            val haptics = LocalHapticFeedback.current
-            // The stack opened last, while its cards slide out of it (or back in).
-            val reveal = remember { StackReveal() }
-            val revealScene = reveal.scene
-            LaunchedEffect(revealScene, revealScene?.collapsing, revealScene?.held) {
-                val scene = revealScene ?: return@LaunchedEffect
-                // Kept while the finger that popped it is down: it can still put the cards back.
-                if (scene.held && !scene.collapsing) return@LaunchedEffect
-                // Long enough for the last card to have settled (or to have gone back).
-                delay(if (scene.collapsing) REVEAL_COLLAPSE_KEEP_MS else REVEAL_KEEP_MS)
-                if (reveal.scene === scene) reveal.scene = null
-            }
-            // The cards move to their new places with a spring: the one a
-            // stack opens and closes with while it does, the one new cards
-            // come in with otherwise. With reduced motion, short and plain.
-            val placement: FiniteAnimationSpec<IntOffset> = when {
-                reduceMotion -> tween(if (revealScene != null) 150 else 120, easing = EaseInOut)
-                revealScene != null -> springMotion(0.4f, 0.85f, IntOffset.VisibilityThreshold)
-                else -> springMotion(0.3f, 0.85f, IntOffset.VisibilityThreshold)
-            }
-            val listState = rememberLazyListState()
-            val gridState = rememberLazyStaggeredGridState()
-            // A card or a stack that arrives on top while the list is at the
-            // very top is shown there, growing in, with the rest moving down
-            // under it. The lazy list holds on to the card that was first (by
-            // its key), which would leave the new one above the screen, unseen:
-            // so it is asked, before it measures the change, to stay at the top.
-            val topRow = remember { arrayOfNulls<String>(1) }
-            val before = topRow[0]
-            topRow[0] = rows.firstOrNull()?.key
-            if (before != null && before != topRow[0] && rows.indexOfFirst { it.key == before } > 0) {
-                Snapshot.withoutReadObservation {
-                    if (layout == SyncedLayout.List) {
-                        if (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0) {
-                            listState.requestScrollToItem(0)
-                        }
-                    } else if (gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0) {
-                        gridState.requestScrollToItem(0)
-                    }
-                }
-            }
-            val generation = remember { intArrayOf(0) }
-            val scope = rememberCoroutineScope()
-            val closing = remember { arrayOfNulls<Job>(1) }
-            val callbacks = remember(actions, haptics, reduceMotion) {
-                StackCallbacks(
-                    // The user opened a stack: its items become ordinary cards
-                    // that start where its layers were and slide out to their
-                    // places, and it never stacks again (unless the finger that
-                    // opened it puts it back).
-                    onExpand = expand@{ stack, stretch, cardBottom, centerX, held ->
-                        haptics.performHapticFeedback(TAP_HAPTIC)
-                        // Popped out again before the cards put back were one
-                        // stack again: they stay rows, and slide out again
-                        // from wherever they had got to.
-                        val current = reveal.scene
-                        if (current != null && current.collapsing && current.groupId == stack.groupId && closing[0]?.isActive == true) {
-                            closing[0]?.cancel()
-                            current.collapsing = false
-                            current.held = held
-                            return@expand
-                        }
-                        reveal.scene = RevealScene(
-                            generation = ++generation[0],
-                            groupId = stack.groupId,
-                            frontKey = stack.key,
-                            stretch = stretch,
-                            cardBottom = cardBottom,
-                            frontCenterX = centerX,
-                            slots = revealSlots(stack),
-                            members = stack.members.mapTo(HashSet()) { it.key },
-                            startedAtMs = System.currentTimeMillis(),
-                        ).also { it.held = held }
-                        opened[stack.groupId] = true
-                        actions.onExpandGroup(stack.groupId)
-                    },
-                    // The finger that opened it came back up before it was
-                    // lifted: the cards go back in, each sliding back to where
-                    // its layer was, and then they are one stack again (the
-                    // cards below moving up into the room they took). A row
-                    // a lazy list has let go of runs no animation, so the
-                    // cards stay rows until they are back. Only for the stack
-                    // just opened.
-                    onCollapse = { groupId ->
-                        val scene = reveal.scene
-                        if (scene != null && scene.groupId == groupId && !scene.collapsing) {
-                            haptics.performHapticFeedback(TAP_HAPTIC)
-                            scene.collapsing = true
-                            closing[0] = scope.launch {
-                                delay(if (reduceMotion) COLLAPSE_FADE_MS else COLLAPSE_SLIDE_MS)
-                                opened[groupId] = false
-                                actions.onCollapseGroup(groupId)
-                            }
-                        }
-                    },
-                    onLetGo = { groupId ->
-                        reveal.scene?.takeIf { it.groupId == groupId }?.held = false
-                    },
-                )
-            }
-            // The front card of an opening stack is drawn above the cards
-            // coming out from under it (and going back in).
-            fun rowModifier(row: SyncedRow, scene: RevealScene?): Modifier =
-                Modifier.zIndex(if (scene?.frontKey == row.key) 1f else 0f)
-
-            AnimatedContent(
-                targetState = layout,
-                transitionSpec = { fadeIn(enterFade) togetherWith fadeOut(exitFade) },
-                label = "syncedLayout",
-            ) { current ->
-                when (current) {
-                    SyncedLayout.List -> LazyColumn(
-                        state = listState,
-                        contentPadding = listPadding,
-                        verticalArrangement = Arrangement.spacedBy(CARD_GAP),
-                        modifier = Modifier.fillMaxSize(),
-                    ) {
-                        items(rows, key = { it.key }) { row ->
-                            SyncedRowContent(
-                                row = row,
-                                deviceNames = deviceNames,
-                                onOpen = onOpen,
-                                actions = actions,
-                                compact = false,
-                                reveal = reveal,
-                                reduceMotion = reduceMotion,
-                                callbacks = callbacks,
-                                modifier = rowModifier(row, revealScene).animateItem(
-                                    fadeInSpec = null,
-                                    placementSpec = placement,
-                                    fadeOutSpec = null,
-                                ),
-                            )
-                        }
-                    }
-
-                    SyncedLayout.Grid -> LazyVerticalStaggeredGrid(
-                        columns = StaggeredGridCells.Fixed(2),
-                        state = gridState,
-                        contentPadding = listPadding,
-                        verticalItemSpacing = CARD_GAP,
-                        horizontalArrangement = Arrangement.spacedBy(CARD_GAP),
-                        modifier = Modifier.fillMaxSize(),
-                    ) {
-                        items(rows, key = { it.key }) { row ->
-                            SyncedRowContent(
-                                row = row,
-                                deviceNames = deviceNames,
-                                onOpen = onOpen,
-                                actions = actions,
-                                compact = true,
-                                reveal = reveal,
-                                reduceMotion = reduceMotion,
-                                callbacks = callbacks,
-                                modifier = rowModifier(row, revealScene).animateItem(
-                                    fadeInSpec = null,
-                                    placementSpec = placement,
-                                    fadeOutSpec = null,
-                                ),
-                            )
-                        }
-                    }
-                }
+            Box(Modifier.padding(horizontal = side - LIST_SIDE_PADDING_DP.dp)) { deviceFilter() }
+        }
+        val body: @Composable () -> Unit = {
+            SyncedItems(items, deviceNames, contentPadding, onOpen, actions, layout, widthDp)
+        }
+        if (compactHeight) {
+            // A phone on its side: the header scrolls away with the cards, so
+            // they get the screen. The status bar's room stays, so a card
+            // never slides under the clock.
+            CollapsingHeaderColumn(
+                state = rememberCollapsingHeaderState(),
+                header = header,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = contentPadding.calculateTopPadding()),
+            ) { body() }
+        } else {
+            Column(Modifier.fillMaxSize()) {
+                header()
+                body()
             }
         }
 
@@ -371,12 +203,40 @@ private fun SyncedHeader(
     onOpenSettings: () -> Unit,
     layout: SyncedLayout,
     onLayoutChange: (SyncedLayout) -> Unit,
-    topPadding: androidx.compose.ui.unit.Dp,
+    topPadding: Dp,
+    sidePadding: Dp,
+    /** One row, the title beside the controls, for a window too short for both stacked. */
+    compact: Boolean,
 ) {
+    val toggles: @Composable () -> Unit = { LayoutToggles(layout, onLayoutChange) }
+    val status: @Composable () -> Unit = {
+        StatusPill(connectedCount, discovering, localNetworkOff = localNetworkOff, onOpenSettings = onOpenSettings)
+    }
+    if (compact) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(start = sidePadding + 4.dp, end = sidePadding)
+                .padding(top = topPadding + 4.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "Synced",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(Modifier.width(16.dp))
+            status()
+            Spacer(Modifier.weight(1f))
+            toggles()
+        }
+        return
+    }
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(start = 20.dp, end = 16.dp)
+            .padding(start = sidePadding + 4.dp, end = sidePadding)
             .padding(top = topPadding + 12.dp, bottom = 12.dp),
     ) {
         Text(
@@ -391,87 +251,34 @@ private fun SyncedHeader(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            StatusPill(
-                connectedCount,
-                discovering,
-                localNetworkOff = localNetworkOff,
-                onOpenSettings = onOpenSettings,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                ToggleButton(
-                    checked = layout == SyncedLayout.List,
-                    onCheckedChange = { onLayoutChange(SyncedLayout.List) },
-                ) {
-                    Icon(
-                        Icons.Outlined.ViewAgenda,
-                        contentDescription = "List view",
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-                ToggleButton(
-                    checked = layout == SyncedLayout.Grid,
-                    onCheckedChange = { onLayoutChange(SyncedLayout.Grid) },
-                ) {
-                    Icon(
-                        Icons.Outlined.GridView,
-                        contentDescription = "Grid view",
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
+            status()
+            toggles()
         }
     }
 }
 
-/** How long the slide of an opened stack's cards is remembered, whether or not they were all on screen. */
-private const val REVEAL_KEEP_MS = 1_800L
-
-/** How long it is remembered once the cards went back into the stack: until they are gone. */
-private const val REVEAL_COLLAPSE_KEEP_MS = 700L
-
-/** How long the cards of a stack put back take to slide back to their layers (springMotion(0.4, 0.9) is about there)... */
-private const val COLLAPSE_SLIDE_MS = 380L
-
-/** ...or to fade out, with reduced motion. */
-private const val COLLAPSE_FADE_MS = 150L
+/** List or grid, as two toggle buttons side by side. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun LayoutToggles(layout: SyncedLayout, onLayoutChange: (SyncedLayout) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        ToggleButton(
+            checked = layout == SyncedLayout.List,
+            onCheckedChange = { onLayoutChange(SyncedLayout.List) },
+        ) {
+            Icon(Icons.Outlined.ViewAgenda, contentDescription = "List view", modifier = Modifier.size(18.dp))
+        }
+        ToggleButton(
+            checked = layout == SyncedLayout.Grid,
+            onCheckedChange = { onLayoutChange(SyncedLayout.Grid) },
+        ) {
+            Icon(Icons.Outlined.GridView, contentDescription = "Grid view", modifier = Modifier.size(18.dp))
+        }
+    }
+}
 
 /** The tick a tap gives - a card, a menu item, a stack opening or closing. */
 internal val TAP_HAPTIC = HapticFeedbackType.ContextClick
-
-/**
- * One row of the list or grid: a card, or a stack standing for a history
- * batch - both in the stack's wrapper, so a row stays the same composition
- * when its stack opens under the finger.
- */
-@Composable
-private fun SyncedRowContent(
-    row: SyncedRow,
-    deviceNames: Map<String, String?>,
-    onOpen: (KeyedItem) -> Unit,
-    actions: SyncedActions,
-    compact: Boolean,
-    reveal: StackReveal,
-    reduceMotion: Boolean,
-    callbacks: StackCallbacks,
-    modifier: Modifier = Modifier,
-) {
-    val front = when (row) {
-        is SyncedRow.Single -> row.keyed
-        is SyncedRow.Stack -> row.front
-    }
-    StackedCard(
-        front = front,
-        stack = row as? SyncedRow.Stack,
-        senderName = deviceNames[front.item.entry.deviceId],
-        onOpen = onOpen,
-        actions = actions,
-        compact = compact,
-        reduceMotion = reduceMotion,
-        reveal = reveal,
-        callbacks = callbacks,
-        modifier = modifier,
-    )
-}
 
 @Composable
 internal fun SyncedCard(

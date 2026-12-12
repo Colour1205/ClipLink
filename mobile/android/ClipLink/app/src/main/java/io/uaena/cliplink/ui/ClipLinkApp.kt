@@ -11,6 +11,9 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
@@ -21,14 +24,10 @@ import androidx.compose.foundation.layout.plus
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.ShortNavigationBar
-import androidx.compose.material3.ShortNavigationBarItem
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -47,10 +46,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.uaena.cliplink.engine.DeviceRow
 import io.uaena.cliplink.engine.DeviceSources
@@ -316,6 +315,18 @@ fun ClipLinkApp(
     val pairingShown = pairing && !scanning && !autoConnectOpen
     var tabBarHeight by remember { mutableIntStateOf(0) }
 
+    val windowLayout = rememberWindowLayout()
+    // On a wide window the tabs are a rail beside the page, not a bar under it.
+    val railShown = tabBarShown && windowLayout.navigationRail
+    val barShown = tabBarShown && !windowLayout.navigationRail
+    fun selectTab(entry: Tab) {
+        // Tapped while a view shrinks back into its card: that card is leaving with its page.
+        if (zoom.closing) zoom.drop()
+        tab = entry
+    }
+    val safeArea = SafeAreaInsets
+    val layoutDirection = LocalLayoutDirection.current
+
     // The page the open views zoom over. The snackbar is above them all: a
     // view's own Copy says it was done.
     Box(
@@ -323,169 +334,165 @@ fun ClipLinkApp(
             .fillMaxSize()
             .onPlaced { zoom.host = it },
     ) {
-        CompositionLocalProvider(LocalZoomSources provides zoomSources) {
-            Scaffold(
-                modifier = Modifier
+        CompositionLocalProvider(LocalZoomSources provides zoomSources, LocalWindowLayout provides windowLayout) {
+            // The rail is part of the page: blurred under an open view with the rest.
+            Row(
+                Modifier
+                    .fillMaxSize()
                     .zoomBackdrop(zoom, with(density) { BACKDROP_BLUR.toPx() })
                     // Under an open view, nothing of the page is there to be read out.
                     .then(if (viewOpen) Modifier.clearAndSetSemantics { } else Modifier),
-                bottomBar = {
-                    if (tabBarShown) {
-                        ShortNavigationBar(Modifier.onSizeChanged { tabBarHeight = it.height }) {
-                            Tab.entries.forEach { entry ->
-                                ShortNavigationBarItem(
-                                    selected = tab == entry,
-                                    onClick = {
-                                        // Tapped while a view shrinks back into its
-                                        // card: that card is leaving with its page.
-                                        if (zoom.closing) zoom.drop()
-                                        tab = entry
-                                    },
-                                    icon = {
-                                        Icon(
-                                            if (tab == entry) entry.selectedIcon else entry.icon,
-                                            contentDescription = entry.label,
-                                        )
-                                    },
-                                    label = {
-                                        Text(
-                                            entry.label,
-                                            fontWeight = if (tab == entry) FontWeight.SemiBold else FontWeight.Normal,
-                                        )
-                                    },
-                                )
-                            }
+            ) {
+                if (railShown) TabRail(tab, ::selectTab)
+                Scaffold(
+                    modifier = Modifier.weight(1f),
+                    bottomBar = {
+                        if (barShown) {
+                            TabBar(tab, ::selectTab, Modifier.onSizeChanged { tabBarHeight = it.height })
                         }
-                    }
-                },
-                // contentWindowInsets is deliberately left at its default (systemBars)
-                // so these padding values actually describe the safe area: top is the
-                // status bar, bottom is the navigation bar or the tab bar, whichever
-                // is taller. Each screen then feeds them to its scrollable as CONTENT
-                // padding rather than wrapping itself in Modifier.padding - which is
-                // what makes lists scroll BEHIND the bars while their first and last
-                // items still clear them. Zeroing this out drops the status-bar offset
-                // and the first row renders under the clock.
-            ) { padding ->
-                Box(Modifier.fillMaxSize()) {
-                    // Springs from the expressive motion scheme, never a raw tween -
-                    // reaching for a tween here is exactly how a UI quietly stops
-                    // feeling expressive while still compiling. Read out here because
-                    // transitionSpec is not itself a @Composable lambda.
-                    val enterScale = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
-                    val enterFade = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
-                    val exitFade = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+                    },
+                    // The system bars plus the cutout, so these padding values
+                    // describe the safe area: top is the status bar, bottom is the
+                    // navigation bar or the tab bar, whichever is taller, and the
+                    // sides are a phone on its side's cutout and 3-button bar. The
+                    // rail already keeps clear of the start edge. Each screen feeds
+                    // top and bottom to its scrollable as CONTENT padding rather
+                    // than wrapping itself in Modifier.padding - which is what
+                    // makes lists scroll BEHIND the bars while their first and
+                    // last items still clear them; the sides are padded below.
+                    contentWindowInsets = if (railShown) {
+                        safeArea.only(WindowInsetsSides.Vertical + WindowInsetsSides.End)
+                    } else {
+                        safeArea
+                    },
+                ) { padding ->
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .padding(
+                                start = padding.calculateStartPadding(layoutDirection),
+                                end = padding.calculateEndPadding(layoutDirection),
+                            ),
+                    ) {
+                        // Springs from the expressive motion scheme, never a raw tween -
+                        // reaching for a tween here is exactly how a UI quietly stops
+                        // feeling expressive while still compiling. Read out here because
+                        // transitionSpec is not itself a @Composable lambda.
+                        val enterScale = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+                        val enterFade = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+                        val exitFade = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
 
-                    // An open item or device is not one of these: its card zooms into
-                    // it over the page (see ZoomOverlay below).
-                    AnimatedContent(
-                        targetState = Screen.of(scanning, autoConnectOpen, pairing, tab),
-                        transitionSpec = {
-                            (fadeIn(enterFade) + scaleIn(enterScale, initialScale = 0.96f)) togetherWith
-                                (fadeOut(exitFade) + scaleOut(exitFade, targetScale = 1.02f)) using
-                                SizeTransform(clip = false)
-                        },
-                        label = "screen",
-                    ) { screen ->
-                        saveableStateHolder.SaveableStateProvider(screen.name) {
-                            when (screen) {
-                                Screen.Pairing -> PairScreen(
-                                    own = PairOwnDevice(state.pairingPayload, ownName, state.ownDeviceId),
-                                    nearby = remember(state.devices) { nearbyDevices(state.devices) },
-                                    status = pairStatus,
-                                    contentPadding = padding,
-                                    onBack = { pairing = false },
-                                    onPair = actions.onPair,
-                                    onPairDevice = actions.onTrust,
-                                    onScan = { scanning = true },
-                                    onOpenAutoConnect = { autoConnectOpen = true },
-                                    discoverability = state.discoverability,
-                                    onDiscoverabilityChange = actions.onDiscoverabilityChange,
-                                )
-
-                                Screen.AutoConnect -> AutoConnectScreen(
-                                    state = AutoConnectState(
-                                        autoConnect = state.autoConnect,
-                                        hasPassphrase = state.hasPassphrase,
-                                        passphraseBusy = state.passphraseBusy,
-                                    ),
-                                    actions = actions.autoConnect,
-                                    contentPadding = padding,
-                                    onBack = { autoConnectOpen = false },
-                                )
-
-                                Screen.Scan -> ScanScreen(
-                                    contentPadding = padding,
-                                    onBack = { scanning = false },
-                                    onResult = { text ->
-                                        scanning = false
-                                        actions.onPair(text)
-                                    },
-                                    onUnavailable = { message ->
-                                        scanning = false
-                                        scope.launch { snackbarHostState.showSnackbar(message) }
-                                    },
-                                )
-
-                                Screen.Synced -> SyncedScreen(
-                                    items = synced.items,
-                                    deviceNames = deviceNames,
-                                    connectedCount = state.connectedCount,
-                                    discovering = state.discovering,
-                                    contentPadding = padding,
-                                    onOpen = ::openItem,
-                                    actions = actions.synced,
-                                    layout = syncedLayout,
-                                    onLayoutChange = {
-                                        syncedLayout = it
-                                        onSyncedLayoutChange(it)
-                                    },
-                                    deviceFilter = {
-                                        if (synced.choices.isNotEmpty()) {
-                                            DeviceFilterChips(
-                                                choices = synced.choices,
-                                                selected = synced.active,
-                                                onSelect = { deviceFilter = it },
-                                                modifier = Modifier.padding(bottom = 8.dp),
-                                            )
-                                        }
-                                    },
-                                )
-
-                                Screen.Devices -> DevicesScreen(
-                                    devices = remember(state.devices) { listedDevices(state.devices) },
-                                    contentPadding = padding,
-                                    onOpen = ::openDevice,
-                                    onTrust = actions.onTrust,
-                                    onUntrust = actions.onUntrust,
-                                    onBlock = actions.onBlock,
-                                    onUnblock = actions.onUnblock,
-                                    onAdd = { pairing = true },
-                                )
-
-                                Screen.Me -> MeScreen(
-                                    state = MeState(
-                                        ownDeviceId = state.ownDeviceId,
-                                        deviceNameOverride = state.deviceNameOverride,
-                                        defaultDeviceName = state.defaultDeviceName,
-                                        autoConnectOn = state.autoConnect && state.hasPassphrase,
+                        // An open item or device is not one of these: its card zooms into
+                        // it over the page (see ZoomOverlay below).
+                        AnimatedContent(
+                            targetState = Screen.of(scanning, autoConnectOpen, pairing, tab),
+                            transitionSpec = {
+                                (fadeIn(enterFade) + scaleIn(enterScale, initialScale = 0.96f)) togetherWith
+                                    (fadeOut(exitFade) + scaleOut(exitFade, targetScale = 1.02f)) using
+                                    SizeTransform(clip = false)
+                            },
+                            label = "screen",
+                        ) { screen ->
+                            saveableStateHolder.SaveableStateProvider(screen.name) {
+                                when (screen) {
+                                    Screen.Pairing -> PairScreen(
+                                        own = PairOwnDevice(state.pairingPayload, ownName, state.ownDeviceId),
+                                        nearby = remember(state.devices) { nearbyDevices(state.devices) },
+                                        status = pairStatus,
+                                        contentPadding = padding,
+                                        onBack = { pairing = false },
+                                        onPair = actions.onPair,
+                                        onPairDevice = actions.onTrust,
+                                        onScan = { scanning = true },
+                                        onOpenAutoConnect = { autoConnectOpen = true },
                                         discoverability = state.discoverability,
-                                        tailscaleIp = state.tailscaleIp,
-                                        keepAlive = state.keepAlive,
-                                        autoApply = state.autoApply,
-                                        autoCapture = state.autoCapture,
-                                        dynamicColor = state.dynamicColor,
-                                        localAddresses = state.localAddresses,
-                                    ),
-                                    actions = actions.me,
-                                    onDiscoverabilityChange = actions.onDiscoverabilityChange,
-                                    contentPadding = padding,
-                                    onOpenAutoConnect = { autoConnectOpen = true },
-                                )
+                                        onDiscoverabilityChange = actions.onDiscoverabilityChange,
+                                    )
+
+                                    Screen.AutoConnect -> AutoConnectScreen(
+                                        state = AutoConnectState(
+                                            autoConnect = state.autoConnect,
+                                            hasPassphrase = state.hasPassphrase,
+                                            passphraseBusy = state.passphraseBusy,
+                                        ),
+                                        actions = actions.autoConnect,
+                                        contentPadding = padding,
+                                        onBack = { autoConnectOpen = false },
+                                    )
+
+                                    Screen.Scan -> ScanScreen(
+                                        contentPadding = padding,
+                                        onBack = { scanning = false },
+                                        onResult = { text ->
+                                            scanning = false
+                                            actions.onPair(text)
+                                        },
+                                        onUnavailable = { message ->
+                                            scanning = false
+                                            scope.launch { snackbarHostState.showSnackbar(message) }
+                                        },
+                                    )
+
+                                    Screen.Synced -> SyncedScreen(
+                                        items = synced.items,
+                                        deviceNames = deviceNames,
+                                        connectedCount = state.connectedCount,
+                                        discovering = state.discovering,
+                                        contentPadding = padding,
+                                        onOpen = ::openItem,
+                                        actions = actions.synced,
+                                        layout = syncedLayout,
+                                        onLayoutChange = {
+                                            syncedLayout = it
+                                            onSyncedLayoutChange(it)
+                                        },
+                                        deviceFilter = {
+                                            if (synced.choices.isNotEmpty()) {
+                                                DeviceFilterChips(
+                                                    choices = synced.choices,
+                                                    selected = synced.active,
+                                                    onSelect = { deviceFilter = it },
+                                                    modifier = Modifier.padding(bottom = 8.dp),
+                                                )
+                                            }
+                                        },
+                                    )
+
+                                    Screen.Devices -> DevicesScreen(
+                                        devices = remember(state.devices) { listedDevices(state.devices) },
+                                        contentPadding = padding,
+                                        onOpen = ::openDevice,
+                                        onTrust = actions.onTrust,
+                                        onUntrust = actions.onUntrust,
+                                        onBlock = actions.onBlock,
+                                        onUnblock = actions.onUnblock,
+                                        onAdd = { pairing = true },
+                                    )
+
+                                    Screen.Me -> MeScreen(
+                                        state = MeState(
+                                            ownDeviceId = state.ownDeviceId,
+                                            deviceNameOverride = state.deviceNameOverride,
+                                            defaultDeviceName = state.defaultDeviceName,
+                                            autoConnectOn = state.autoConnect && state.hasPassphrase,
+                                            discoverability = state.discoverability,
+                                            tailscaleIp = state.tailscaleIp,
+                                            keepAlive = state.keepAlive,
+                                            autoApply = state.autoApply,
+                                            autoCapture = state.autoCapture,
+                                            dynamicColor = state.dynamicColor,
+                                            localAddresses = state.localAddresses,
+                                        ),
+                                        actions = actions.me,
+                                        onDiscoverabilityChange = actions.onDiscoverabilityChange,
+                                        contentPadding = padding,
+                                        onOpenAutoConnect = { autoConnectOpen = true },
+                                    )
+                                }
                             }
                         }
-                    }
 
+                    }
                 }
             }
         }
@@ -496,7 +503,8 @@ fun ClipLinkApp(
         // up by key: a file that finishes arriving while it's open is shown as
         // arrived - its picture too. Kept from the last time it was found
         // while it closes after leaving the list.
-        val systemBars = WindowInsets.systemBars.asPaddingValues()
+        // The cutout too: on a phone on its side it is at a side edge, under the back arrow.
+        val systemBars = safeArea.asPaddingValues()
         val lastShown = remember { arrayOfNulls<Any>(1) }
         ZoomOverlay(zoom, page = MaterialTheme.colorScheme.background) { shown ->
             if (shown.startsWith(ITEM_ZOOM_PREFIX)) {
@@ -544,7 +552,7 @@ fun ClipLinkApp(
             Modifier
                 .align(Alignment.BottomCenter)
                 .then(
-                    if (tabBarShown && !viewOpen) {
+                    if (barShown && !viewOpen) {
                         Modifier.padding(bottom = with(density) { tabBarHeight.toDp() })
                     } else if (pairingShown && !viewOpen) {
                         // Above the pairing page's floating toolbar, so an answer never covers its buttons.

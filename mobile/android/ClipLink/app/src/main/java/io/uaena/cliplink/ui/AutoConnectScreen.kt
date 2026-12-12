@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -55,6 +57,9 @@ fun AutoConnectScreen(
     Column(
         modifier
             .fillMaxSize()
+            // A phone-like column in the middle of a wide window: a form stretched across it is hard to read.
+            .wrapContentWidth()
+            .widthIn(max = SUB_PAGE_MAX_DP.dp)
             .verticalScroll(rememberScrollState())
             .padding(
                 start = 16.dp,

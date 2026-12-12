@@ -225,11 +225,13 @@ fun EmptyState(
     title: String,
     modifier: Modifier = Modifier,
     body: String? = null,
+    /** Less air above and below, for a window too short for the usual (a phone on its side). */
+    compact: Boolean = false,
 ) {
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 32.dp, vertical = 48.dp),
+            .padding(horizontal = 32.dp, vertical = if (compact) 12.dp else 48.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
