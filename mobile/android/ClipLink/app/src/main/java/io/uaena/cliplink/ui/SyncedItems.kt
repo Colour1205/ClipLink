@@ -89,7 +89,7 @@ internal fun SyncedItems(
         top = 4.dp,
         bottom = contentPadding.calculateBottomPadding() + PASTE_DOCK_CLEARANCE,
     )
-    val gridColumns = syncedGridColumns(widthDp, CARD_GAP.value)
+    val gridColumns = syncedGridColumns(widthDp, CARD_GAP.value, LocalWindowLayout.current.compactHeight)
 
     // Hoisted: transitionSpec is not a @Composable lambda, so the
     // motion scheme has to be read out here rather than inside it.

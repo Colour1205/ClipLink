@@ -75,6 +75,15 @@ class WindowLayoutTest {
     }
 
     @Test
+    fun `a short window gets narrower columns so a card fits under the header`() {
+        // The user's phone on its side, beside the rail; and a taller-dpi landscape phone.
+        assertEquals(3, syncedGridColumns(567f, 12f, compactHeight = true))
+        assertEquals(4, syncedGridColumns(780f, 12f, compactHeight = true))
+        // Never fewer than two, even in a narrow split-screen window.
+        assertEquals(2, syncedGridColumns(300f, 12f, compactHeight = true))
+    }
+
+    @Test
     fun `the grid never has more than eight columns`() {
         assertEquals(8, syncedGridColumns(4000f, 12f))
     }

@@ -58,12 +58,22 @@ fun readableSidePaddingDp(widthDp: Float, maxDp: Float = READABLE_MAX_DP): Float
     max(LIST_SIDE_PADDING_DP, (widthDp - maxDp) / 2f)
 
 /**
- * The Synced grid's columns for a content [widthDp]: two below the medium
- * width (a phone, upright or on its side beside the rail), and from there as
- * many [GRID_TRACK_DP] columns as fit, so cards never stretch across a tablet.
+ * A grid column's target width on a short window (a phone on its side):
+ * narrower than [GRID_TRACK_DP], so a card stays well under the window's
+ * height and more than one row of them shows at a time.
  */
-fun syncedGridColumns(widthDp: Float, gapDp: Float): Int {
-    if (widthDp < MEDIUM_WIDTH_DP) return 2
-    val fit = floor((widthDp - 2 * LIST_SIDE_PADDING_DP + gapDp) / (GRID_TRACK_DP + gapDp)).toInt()
+const val SHORT_GRID_TRACK_DP = 160f
+
+/**
+ * The Synced grid's columns for a content [widthDp]. Upright, two below the
+ * medium width (a phone) and from there as many [GRID_TRACK_DP] columns as
+ * fit, so cards never stretch across a tablet. On a [compactHeight] window
+ * the columns are [SHORT_GRID_TRACK_DP] wide whatever the width: two wide
+ * columns beside the rail would each be taller than the room under the header.
+ */
+fun syncedGridColumns(widthDp: Float, gapDp: Float, compactHeight: Boolean = false): Int {
+    if (!compactHeight && widthDp < MEDIUM_WIDTH_DP) return 2
+    val track = if (compactHeight) SHORT_GRID_TRACK_DP else GRID_TRACK_DP
+    val fit = floor((widthDp - 2 * LIST_SIDE_PADDING_DP + gapDp) / (track + gapDp)).toInt()
     return fit.coerceIn(2, MAX_GRID_COLUMNS)
 }

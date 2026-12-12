@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,6 +17,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalFloatingToolbar
+import androidx.compose.material3.VerticalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -58,7 +58,7 @@ data class PairOwnDevice(val payload: String, val name: String, val deviceId: St
 /**
  * Pair a device: Nearby (the devices on the network that are not paired here)
  * or This device (its QR code), switched at the top; Scan, Enter address and
- * Auto connect float at the bottom.
+ * Auto connect float at the bottom, or at the end edge of a short window.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -115,8 +115,13 @@ fun PairScreen(
                 SideSwitch(side, onChange = { side = it }, Modifier.fillMaxWidth())
             }
             Spacer(Modifier.height(8.dp))
-            // Room at the bottom for the floating toolbar, so the last row clears it.
-            val clearToolbar = PaddingValues(bottom = bottom + PAIR_TOOLBAR_CLEARANCE)
+            // Room for the floating toolbar, so the last row (or the QR code) clears it:
+            // under the rows, or beside them when the toolbar stands at the end edge.
+            val clearToolbar = if (compactHeight) {
+                PaddingValues(end = PAIR_TOOLBAR_SIDE_CLEARANCE, bottom = bottom + 16.dp)
+            } else {
+                PaddingValues(bottom = bottom + PAIR_TOOLBAR_CLEARANCE)
+            }
             when (side) {
                 PairSide.Nearby -> NearbyList(nearby, clearToolbar, onPair = onPairDevice)
                 PairSide.ThisDevice -> Column(
@@ -125,19 +130,35 @@ fun PairScreen(
                         .verticalScroll(rememberScrollState())
                         .padding(clearToolbar),
                 ) {
-                    PairingQrPanel(own.payload, own.name, own.deviceId)
+                    PairingQrPanel(own.payload, own.name, own.deviceId, sideBySide = compactHeight)
                 }
             }
         }
 
-        PairToolbar(
-            onScan = onScan,
-            onEnterAddress = { enteringAddress = true },
-            onOpenAutoConnect = onOpenAutoConnect,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = bottom + 16.dp),
-        )
+        if (compactHeight) {
+            // A phone on its side: at the foot the toolbar would cover most of
+            // the little height left under the header (the QR code), so it
+            // stands at the end edge, its foot level with where it sits upright.
+            PairToolbar(
+                vertical = true,
+                onScan = onScan,
+                onEnterAddress = { enteringAddress = true },
+                onOpenAutoConnect = onOpenAutoConnect,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 16.dp, bottom = bottom + 16.dp),
+            )
+        } else {
+            PairToolbar(
+                vertical = false,
+                onScan = onScan,
+                onEnterAddress = { enteringAddress = true },
+                onOpenAutoConnect = onOpenAutoConnect,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = bottom + 16.dp),
+            )
+        }
     }
 
     if (enteringAddress) {
@@ -174,20 +195,32 @@ private fun SideSwitch(
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun PairToolbar(
+    vertical: Boolean,
     onScan: () -> Unit,
     onEnterAddress: () -> Unit,
     onOpenAutoConnect: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    HorizontalFloatingToolbar(expanded = true, modifier = modifier) {
-        // Labels of about the same length, as on HarmonyOS: "Scan" beside
-        // "Auto connect" left one slot mostly air and the other full, which
-        // read as lopsided even with equal slots. Each slot is as wide as the
-        // widest label needs (never under PAIR_ACTION_WIDTH), so none is cut.
-        Row(Modifier.width(IntrinsicSize.Max)) {
-            ToolbarAction(Icons.Outlined.QrCodeScanner, "Scan QR code", onScan)
-            ToolbarAction(Icons.Outlined.Keyboard, "Enter address", onEnterAddress)
-            ToolbarAction(Icons.Outlined.Autorenew, "Auto connect", onOpenAutoConnect)
+    // Labels of about the same length, as on HarmonyOS: "Scan" beside
+    // "Auto connect" left one slot mostly air and the other full, which
+    // read as lopsided even with equal slots. Each slot is as wide as the
+    // widest label needs (never under PAIR_ACTION_WIDTH), so none is cut.
+    if (vertical) {
+        VerticalFloatingToolbar(expanded = true, modifier = modifier) {
+            Column(Modifier.width(IntrinsicSize.Max)) {
+                val slot = Modifier.fillMaxWidth()
+                ToolbarAction(Icons.Outlined.QrCodeScanner, "Scan QR code", onScan, slot)
+                ToolbarAction(Icons.Outlined.Keyboard, "Enter address", onEnterAddress, slot)
+                ToolbarAction(Icons.Outlined.Autorenew, "Auto connect", onOpenAutoConnect, slot)
+            }
+        }
+    } else {
+        HorizontalFloatingToolbar(expanded = true, modifier = modifier) {
+            Row(Modifier.width(IntrinsicSize.Max)) {
+                ToolbarAction(Icons.Outlined.QrCodeScanner, "Scan QR code", onScan, Modifier.weight(1f))
+                ToolbarAction(Icons.Outlined.Keyboard, "Enter address", onEnterAddress, Modifier.weight(1f))
+                ToolbarAction(Icons.Outlined.Autorenew, "Auto connect", onOpenAutoConnect, Modifier.weight(1f))
+            }
         }
     }
 }
@@ -198,10 +231,10 @@ private fun PairToolbar(
  * row reads as three equal buttons whatever their labels' lengths.
  */
 @Composable
-private fun RowScope.ToolbarAction(icon: ImageVector, label: String, onClick: () -> Unit) {
+private fun ToolbarAction(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier) {
     TextButton(
         onClick = onClick,
-        modifier = Modifier.weight(1f).widthIn(min = PAIR_ACTION_WIDTH),
+        modifier = modifier.widthIn(min = PAIR_ACTION_WIDTH),
         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -218,3 +251,6 @@ private val SIDE_SWITCH_MAX = 360.dp
 
 /** The floating toolbar's height and the gap under it, which a list's last row and the snackbar have to clear. */
 internal val PAIR_TOOLBAR_CLEARANCE = 96.dp
+
+/** The upright toolbar's width (a slot and the toolbar's own padding) and a gap, which the page beside it clears. */
+private val PAIR_TOOLBAR_SIDE_CLEARANCE = 136.dp
