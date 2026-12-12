@@ -254,7 +254,7 @@ export class ClipboardWatcher {
         // first via fs.copy - the way a file shared to ClipLink is copied,
         // and by the same rules (see ShareIntake's copyFileIn): nothing of
         // ClipLink's own (a received file it put on the clipboard itself, or
-        // a private file another app named), no folder, nothing over 1 GB.
+        // a private file another app named), no folder, any size.
         // The copy is hashed in chunks and handed over as a path for
         // FileStore to move in - never read into memory whole.
         const uri = data.getPrimaryUri();

@@ -6,13 +6,16 @@ pairing. It's plain C# with no UI in it. The app runs it in-process; the
 namespaces keep the `ClipboardDaemon.*` names from when this was a separate
 daemon process, so the iOS interop harness and old notes still line up.
 
-- `ClipLinkEngine*.cs` — the node. `Start(label, port)` loads the stores
+- `ClipLinkEngine*.cs` — the node. `Start(label, port, options)` loads the stores
   from `%APPDATA%\ClipboardDaemon` (files suffixed with the label; the app uses
-  `"default"`) and starts everything; `Stop()` ends it. Typed methods for the
+  `"default"`) and starts everything (`EngineOptions`: the discovery port, whether
+  to watch the clipboard, loopback only); `Stop()` ends it. Typed methods for the
   UI (`ClipLinkEngine.Api.cs` — including `ShareFilesAsync`, File Explorer's
   "Share to ClipLink": files sent like copied ones, without the clipboard)
   and events (`HistoryChanged`, `DevicesChanged`, `PairingRequested`,
-  `PairingResolved`, `StatusChanged`), raised in order on a background
+  `PairingResolved`, `StatusChanged`, `TransfersChanged`, when a file starts
+  arriving, is stored, fails or breaks off; progress is read by polling
+  `GetTransfers()`, a list of `IncomingTransfer`), raised in order on a background
   thread — a UI marshals them to its own thread.
 - `EngineModels.cs` — what the API hands out (`DeviceListing`,
   `HistoryItem`, `PendingPairing`, `PairOutcome`, `EngineStatus`, ...).
@@ -81,8 +84,8 @@ daemon process, so the iOS interop harness and old notes still line up.
   nested strings.
 
 Build: `dotnet build windows\ClipLink.slnx` — the engine is part of the app
-project. Tests: `ClipLink.Tests` (the plain parts, linked in) and
-`ClipLink.EngineTests` (the real engine on loopback, against a scripted peer and
+project. Tests: `dotnet test windows\ClipLink.Tests` (the plain parts, linked in) and
+`dotnet test windows\ClipLink.EngineTests` (not in the solution; the real engine on loopback, against a scripted peer and
 against another engine; its files are named `zz-e2e-...` and deleted afterwards).
 The iOS interop tests compile these same sources for macOS
 (`mobile/ios/ClipLink/CoreTests/DaemonHarness`), patching a few lines by exact

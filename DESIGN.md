@@ -1,6 +1,6 @@
 # ClipLink website design
 
-The site in `site/` is a download page plus two short policy pages. The values live as CSS variables in `site/assets/style.css`.
+The site in `site/` is a download page plus two short policy pages, each also in Chinese under `site/zh/`, and `site/pair/`, where a pairing QR code links: without the app it goes straight on to the home page. The values live as CSS variables in `site/assets/style.css`.
 
 ## Direction
 
@@ -27,15 +27,15 @@ Light and dark follow `prefers-color-scheme`. All text pairs pass WCAG AA.
 
 ## Type and shape
 
-System fonts only. The name is the one big element (`clamp(2.5rem, ..., 4rem)`, weight 750, tight tracking, none in Chinese). Everything else is 14 to 21 px. Edges are square; only the app icon is rounded. Spacing is a 4/8/12/16/24/32/48/72 px scale.
+System fonts only. The name is the one big element (`clamp(2.5rem, ..., 4rem)`, weight 750, tight tracking, none in Chinese). Everything else is 14 to 21 px, apart from the 11 px stage tags and the text pages' heading (`clamp(2rem, ..., 2.75rem)`). Edges are square; only the app icon is rounded. Spacing is a 4/8/12/16/24/32/48/72 px scale.
 
 ## Components
 
-- **Platform cells:** a ruled table. Phones: one row per platform, button on the right. From 720 px: four equal cells with the button at the bottom, so the four buttons share a baseline. Each cell has the platform name, a stage tag (Beta, Alpha) if any, the minimum system and the version. The version for Windows and Android comes from the GitHub lookup in `site.js`.
-- **The visitor's platform:** its button is filled with the accent and the rest are outlined, plus a 3 px accent bar on top of its cell. This is the only marker. On phones its row also moves to the top (CSS `order`). A `#dl-<platform>` link gets the same look through `:target`.
-- **Windows note:** the "not signed yet" line sits under the cell row, one small line, so the cells stay the same height.
+- **Platform cells:** a ruled table. Phones: one row per platform, button on the right. From 720 px: four equal cells with the button at the bottom, so the four buttons share a baseline. Each cell has the platform name, a stage tag (Beta, Alpha) if any, the minimum system and, once released, the version. For Windows and Android the GitHub lookup in `site.js` fills in the version and download size and points the buttons at the newest files. Until then Windows shows a "Releases" button to the releases page. The HarmonyOS version is typed into `index.html` and has to be updated by hand.
+- **The visitor's platform:** its button is filled with the accent and the rest are outlined, plus a 3 px accent bar on top of its cell. This is the only marker. The rows keep their order on every screen, so the focus order matches what you see. A `#dl-<platform>` link gets the same look through `:target`.
+- **Windows note:** the "not signed yet" line is one small line inside the Windows cell, under its version.
 - **Android:** one "Get app" button that is a `<details>` menu with "Download APK" and "Google Play alpha". Works without script.
-- **Screenshot:** one, in a 1 px rule. Windows by default and without script; a phone visitor gets their own platform's screenshot.
+- **Screenshot:** one, in a 1 px rule. Without script it is Windows on wide screens and Android under 720 px (a `<picture>`). A phone or tablet visitor gets their own platform's screenshot at every width.
 - **Footer:** one row of links that wraps with even gaps, left aligned, 44 px tall targets.
 - **Text pages:** a thin header (icon and name linking home, language link), a 46 rem column, short sections, an accent rule beside the one summary paragraph.
 
