@@ -41,11 +41,11 @@ The Windows installer is not signed yet, so Windows may say the publisher is unk
 
 1. **Install** ClipLink on each device. The first time it opens on a phone, it shows a short welcome, asks you to agree to the privacy policy, and asks for the permissions it needs.
 2. **Pair** them. Pick the other device from the Nearby list, scan its QR code, type in its address, or turn on Auto connect with the same passcode on both.
-3. **Copy** on one device. It shows up on the others. On a phone, ClipLink sends what you copied when you open it (with Send clipboard on open), tap Paste or share into it.
+3. **Copy** on one device. It shows up on the others. On a phone, ClipLink sends what you copied when you tap Paste, when you share it to ClipLink, or when you open ClipLink with Send clipboard on open turned on.
 
 Your devices need to reach each other: on the same Wi-Fi, or through a VPN such as Tailscale.
 
-**Discoverability** (on Windows, Android and HarmonyOS: in Settings on Windows and on the Me tab on phones, next to Auto connect, and on the pairing screen) decides who on your network can find a device and ask to pair: **On** (anyone, the default), **When pairing** (only while its pairing screen is open), or **Off** (nobody). Paired devices keep syncing whatever it is set to.
+**Discoverability** decides who on your network can find a device and ask to pair: **On** (anyone, the default), **When pairing** (only while its pairing screen is open), or **Off** (nobody). Paired devices keep syncing whatever it is set to. It is on Windows (in Settings), Android and HarmonyOS (on the Me tab), next to Auto connect, and on the pairing screen too. The iPhone app does not have it yet.
 
 ## Privacy
 

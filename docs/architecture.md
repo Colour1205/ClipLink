@@ -46,7 +46,7 @@ Every app has the same parts:
 
 A phone cannot stay connected for ever. So phones are built to catch up when they are opened, and catching up from the other devices is what makes that safe: a phone that was closed for two days is fully up to date the next time it opens near any of your devices.
 
-The first time a phone app opens, it shows a short welcome, the privacy policy to agree to, and the permissions it uses (clipboard, notifications for pairing requests, and the local network). Nothing starts before you agree: no discovery, no connections and no clipboard reads. (The iOS app is not built yet.)
+The first time a phone app opens, it shows a short welcome, the privacy policy to agree to, and the permissions it uses (clipboard and notifications, plus local network access on Android 17 and later). Nothing starts before you agree: no discovery, no connections and no clipboard reads. (The iOS app is not built yet.)
 
 ## The Windows app
 
@@ -73,4 +73,4 @@ How to build and run it is in [`windows/README.md`](../windows/README.md).
 | [`site/`](../site/) | The website, [cliplink.uaena.io](https://cliplink.uaena.io) |
 | [`images/`](../images/) | Screenshots and store pictures, one folder per platform |
 
-The four apps are written separately, in each platform's own language, and follow the [protocol](protocol.md) so that they work together. Each app's folder has its own README with build steps.
+The four apps are written separately, in each platform's own language, and follow the [protocol](protocol.md) so that they work together. Each app's folder has its own README.

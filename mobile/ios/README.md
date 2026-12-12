@@ -199,7 +199,8 @@ installs from before the onboarding see the consent once too. On Agree the engin
 starts, which is when iOS asks for Local Network, and whatever was already copied
 stays unread. Permissions has two rows, each with its own Allow: *Send clipboard on
 open* and *New item notifications* (the system prompt; the switch only turns on if
-you allow it). Both can be left off, and Me has the same switches. (The Share
+you allow it). *Send clipboard on open* is on by default, so its row usually shows Allowed already.
+Notifications can be left off, and Me has the same switches. (The Share
 extension does not check the consent.)
 
 **Pairing requests.** A device that has never been trusted can ask to pair at

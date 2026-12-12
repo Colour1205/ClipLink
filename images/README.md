@@ -1,7 +1,7 @@
 # Images
 
 Screenshots of the apps and the pictures used for the app stores, one folder per platform.
-The [main README](../README.md) uses `windows/`, `ios/`, `android/` and `harmonyos/phone/`.
+The [main README](../README.md) and the website show the screenshots in `site/assets/`, not these.
 
 | Folder | What is in it |
 | --- | --- |
