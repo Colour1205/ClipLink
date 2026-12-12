@@ -52,7 +52,7 @@ ClipLink does not collect anything. Read the [privacy policy](https://cliplink.u
 ## To do
 
 1. **A switch in Settings to turn pairing on or off.**
-2. **A switch in Settings to turn discoverability on or off.** When it is off, the device is hidden: it does not announce itself and does not answer other devices' announcements. Another device can still reach it, but only if it already knows its IP address. Today the app retries saved Tailscale addresses every 30 seconds. It should retry every saved address instead, not just the Tailscale ones.
+2. **A switch in Settings to turn discoverability on or off.** When it is off, the device is hidden: it does not announce itself and does not answer other devices' announcements. Another device can still reach it, but only if it already knows its IP address. Every app already retries a paired device's saved address every 30 seconds.
 3. **Sync between devices that are not on the same network**, without needing a VPN such as Tailscale.
 4. **Better handling of large pictures**: send them in smaller pieces, the way files already are, so a big picture does not hold up everything else.
 5. **A rule for when two devices copy at almost the same moment.** Today both copies are kept, in time order, and neither one wins.
