@@ -131,7 +131,8 @@ history, newest first, with their times, and the keys it deleted), works out
 which keys it is missing - leaving out the ones it deleted, the ones it is
 already asking another connection for, and the ones older than its 100 newest
 - and sends `history_request`s back to back: the newest missing key alone, then
-the rest, a few keys to a request (at most 20). Each is answered with one
+the rest, at most 4 keys to a request (`keysPerRequest`: each answer is one line,
+and pictures make those lines large). Each is answered with one
 `history_batch`, in order, and all the answers to one head fill ONE stack. Only the first answer's newest new item (the
 "convenience item", C) goes on the clipboard, even if it is older than what is
 already here; the rest is just added. When several peers connect in one
@@ -188,8 +189,23 @@ bytes of the SHA-256 of the id ("AB12·CD34", the same on every platform;
 "Device AB12·CD34" stands in for a missing name): a pairing request shows it
 under the requester's name, to compare with *Me › Fingerprint* on that device.
 
+**First launch.** A sheet with three steps comes up over the tabs: Welcome, Privacy
+(what ClipLink does with your data, a link to https://cliplink.uaena.io/privacy.html,
+and Agree or Disagree), then Permissions. Until Agree the app creates no identity,
+starts no node, sends no beacon and reads no clipboard, and Background App Refresh
+schedules nothing. Disagree goes back to Welcome: an iOS app may not quit itself.
+Agree is kept as `privacy_agreed` (the same key as on Android and HarmonyOS);
+installs from before the onboarding see the consent once too. On Agree the engine
+starts, which is when iOS asks for Local Network, and whatever was already copied
+stays unread. Permissions has two rows, each with its own Allow: *Send clipboard on
+open* and *New item notifications* (the system prompt; the switch only turns on if
+you allow it). Both can be left off, and Me has the same switches. (The Share
+extension does not check the consent.)
+
 **Pairing requests.** A device that has never been trusted can ask to pair at
-any time ClipLink is open: the acceptor takes its handshake (nothing is trusted
+any time ClipLink is open. iOS has no Discoverability setting (the Off / When
+pairing / On choice on Windows, Android and HarmonyOS); it behaves like *On* while
+the app is open: the acceptor takes its handshake (nothing is trusted
 yet) and raises a system alert over whatever is on screen - a tab, the pairing
 sheet, the QR scanner, Quick Look - titled "Pair with {name}?", with one line
 ("Only trust it if you're pairing it now.") and its fingerprint
@@ -199,8 +215,9 @@ because ignoring only holds that device back for two minutes (Block is how you
 stop one). With ClipLink in the background, a request becomes a notification
 with the same two actions (Trust needs the phone unlocked; the notification
 carries the device's id and address, so Trust works after the connection is gone
-and the device is dialled when it next can be). iOS asks for notification
-permission the first time the pairing screen opens. Only the app takes requests:
+and the device is dialled when it next can be). If notification permission hasn't
+been asked yet (by the onboarding's *New item notifications* or the same switch in
+Me), iOS asks for it the first time the pairing screen opens. Only the app takes requests:
 the Share extension never does. Protections, since anyone on the Wi-Fi can
 knock: a blocked device is refused before anything else, one request per device
 at a time (the first connection wins, like the other platforms), at most 3
@@ -212,7 +229,7 @@ the pairing screen, pairing by address or code and trusting a device all end any
 quiet time held against ignored or removed devices
 (`SyncEngine.liftRequestQuiet`).
 
-**Blocking.** A device's ⋯ menu in Devices has *Block Device*: from then on its
+**Blocking.** A device's ⋯ menu in Devices (and its detail screen) has *Block*: from then on its
 connections, beacons and pairing requests - even with the right passcode or a
 scanned code - are dropped before they register anything, it is never dialled,
 and its card sits in a *Blocked* section in dark gray. Blocking also removes
@@ -245,11 +262,3 @@ spaces (leading ones stay), and at most 120 UTF-16 units and 240 UTF-8 bytes,
 cut by code point with its extension kept.
 
 **The pairing QR code is a link** to the website, `https://cliplink.uaena.io/pair/#<pairing info>` (`Shared/Core/Protocol/PairingLink.swift`; the format is in `docs/protocol.md`), so the system camera or any scanner app that reads it opens ClipLink if it is installed and the website, with the downloads, if not. `PairingInfo.parse` takes the link or the bare JSON. `ClipLinkApp`'s `.onOpenURL` hands a pairing link to `AppModel.openPairingLink`, which shows the pairing sheet and starts pairing, as if the code had been scanned in the app. Opening it from the system needs **Universal Links**: the site's `/.well-known/apple-app-site-association` names the app (team ID and bundle ID), and the app needs the Associated Domains entitlement `applinks:cliplink.uaena.io`. That capability needs a paid Apple Developer Program team, so it is only in `ClipLink.Release.entitlements`, which the Release configuration uses; Debug keeps `ClipLink.entitlements` and so signs with a free personal team (links then open the website). To run a Release build on a personal team, point Release's `CODE_SIGN_ENTITLEMENTS` back at `ClipLink.entitlements`. Keep the two files' other keys the same.
-
-## Fixed here that other ports still have (reported separately)
-
-- Android/HarmonyOS reject ~10% of Windows entries (timestamp trimming, above).
-- Android reads Windows' `"Address":null` pairing payload as the string `"null"`.
-- Every port applies *every* new entry of a history batch to the clipboard, so
-  it ends on whichever came last; iOS applies only the newest new one.
-- Untrust doesn't close the live link on Android/HarmonyOS (it does here, like Windows).

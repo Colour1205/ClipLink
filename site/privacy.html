@@ -35,43 +35,46 @@
 
     <main id="main" class="prose">
       <h1>Privacy policy</h1>
-      <p class="updated">Last updated: <time datetime="2026-12-10">10 December 2026</time></p>
+      <p class="updated">Last updated: <time datetime="2026-12-12">12 December 2026</time></p>
       <p>ClipLink sends what you copy on one of your devices to your other devices. This page covers the apps for Windows, Android, HarmonyOS and iOS, and this website. ClipLink is open source and made by Uaena (GitHub: <a href="https://github.com/Colour1205" target="_blank" rel="noopener">Colour1205</a>).</p>
       <p class="short">ClipLink has no accounts and no servers of its own. What you copy goes straight from one of your devices to another one you paired, encrypted. The developers never receive it. The apps have no ads, analytics, crash reporting or tracking.</p>
+      <p>On Android, HarmonyOS and iOS, ClipLink links to this policy the first time it opens. Until you tap Agree it reads no clipboard, asks for no permission and connects to nothing. If you tap Disagree, the Android and HarmonyOS apps close and the iOS app goes back to its welcome screen.</p>
 
       <h2>What stays on your devices</h2>
       <ul>
         <li>What you copy or share into ClipLink: text, pictures and files. Each device keeps the 100 most recent items in ClipLink's own storage. There is no limit on file size.</li>
         <li>A device key, made the first time ClipLink runs. The private key never leaves the device (it is in the system's protected key storage where there is one). The public key is the device's ID.</li>
         <li>The devices you paired or blocked: their public keys, names and last known addresses.</li>
-        <li>Your settings: the device name, an optional Tailscale address and, if you turn on Auto connect, a key made from its code. The code itself is never stored or sent.</li>
+        <li>Your settings: the device name, Discoverability, an optional Tailscale address and, if you set an Auto connect code, a key made from it (kept while Auto connect is off, so you don't have to type the code again). The code itself is never stored or sent.</li>
+        <li>On Windows, a log of what the app did (connections, device names and addresses, file names, but not the text you copy), kept to about 10 MB in %LOCALAPPDATA%\ClipLink\logs. It is never sent anywhere.</li>
       </ul>
 
       <h2>What leaves your devices</h2>
       <ul>
-        <li>A small announcement on your local network, so your devices can find each other: the device ID, name and port, plus your Tailscale address and an Auto connect proof if you set them. It is broadcast every few seconds, and also sent straight to any device on the network that announces itself. Anyone on the network can see it. It never holds anything you copied. The device name starts as the name in your system settings, which may include your own name. You can change it in ClipLink.</li>
+        <li>A small announcement on your local network, so your devices can find each other: the device ID, name and port, plus your Tailscale address and an Auto connect proof if you set them. It never holds anything you copied. The device name starts as the name in your system settings, which may include your own name. You can change it in ClipLink. Who gets it depends on Discoverability (Windows, Android and HarmonyOS). On, the default: it is broadcast every few seconds and also sent straight to any device on the network that announces itself, so anyone on the network can see it. Off, or When pairing while you are not pairing: it goes only to your paired devices, and other devices can't ask to pair. The iOS app always broadcasts it.</li>
         <li>What you copy goes only to devices you paired, over a direct encrypted connection on your local network or a VPN such as Tailscale. It does not pass through any server.</li>
         <li>Nothing is sent to the developers, and nothing is sold or shared.</li>
         <li>The one request to anyone else is the Windows update check, below.</li>
-        <li>On HarmonyOS, a system backup you make (to a computer, to a new phone or to HUAWEI Cloud) can include ClipLink's history, paired devices and settings. The private device key is not included. Android backups leave ClipLink out.</li>
+        <li>On HarmonyOS, a system backup you make (to a computer, to a new phone or to HUAWEI Cloud) can include ClipLink's history, paired devices and settings. The private device key is not included. Android backups leave ClipLink out. iOS backups include only its display and sync preferences, not its history, paired devices or device key.</li>
       </ul>
 
       <h2>Updates on Windows</h2>
-      <p>About ten seconds after it starts, and then at most once a day, the Windows app asks GitHub's public API for the list of ClipLink releases. GitHub sees your IP address and the app's name and version (<code>ClipLink/&lt;version&gt;</code>), nothing else. Nothing is downloaded until you click "Download and install", and the app checks the installer's size and SHA-256 against the ones GitHub lists before it runs it. You can turn the automatic check off in Settings. The Android, HarmonyOS and iOS apps don't check for updates themselves.</p>
+      <p>About ten seconds after it starts, and then at most once a day, the Windows app asks GitHub's public API for the list of ClipLink releases. GitHub sees your IP address and the app's name and version (<code>ClipLink/&lt;version&gt;</code>), nothing else. Nothing is downloaded until you click "Install" in Settings › Updates, and the app checks the installer's size and SHA-256 against the ones GitHub lists before it runs it. You can turn the automatic check off in Settings. The Android, HarmonyOS and iOS apps don't check for updates themselves.</p>
 
       <h2>Permissions</h2>
       <ul>
         <li>Camera (Android and iOS): to scan another device's pairing QR code. The picture is not saved or sent. On HarmonyOS the system scanner reads the code and ClipLink only gets the text in it, so it asks for no camera permission.</li>
         <li>Local network and internet access: to find your other devices and connect to them. On HarmonyOS, network information is also used to show this device's own addresses on the Me screen.</li>
         <li>Notifications: for pairing requests and items that arrive while the app is not on screen. A pairing notification shows the other device's name. A new item notification shows the first line of the text, the site of a link, or the file name. New item notifications are off until you turn them on.</li>
-        <li>Running in the background (Android, optional): a notification shows while ClipLink keeps syncing.</li>
-        <li>Clipboard: on Windows, ClipLink watches it while running. On phones it reads it when you tap Paste or share into ClipLink. With "Send clipboard on open" on (on HarmonyOS it is called "Auto-send clipboard in foreground"; it is on at first), it also reads it each time you bring ClipLink to the front, and on HarmonyOS each time you copy something while ClipLink is on screen. On HarmonyOS it also reads it just before it puts an arriving item on the clipboard while ClipLink is on screen, so your own copy is not lost. Anything new it finds goes to your paired devices. On HarmonyOS all of this needs the clipboard permission, which you can refuse.</li>
+        <li>Running in the background (Android, optional): a notification shows while ClipLink keeps syncing. On iOS, background refresh (on at first, a switch in Me) lets the system wake ClipLink now and then for a short catch-up.</li>
+        <li>Clipboard: on Windows, ClipLink watches it while running. On phones it reads it when you tap Paste or share into ClipLink. With "Send clipboard on open" on (on HarmonyOS it is called "Auto-send clipboard in foreground"), it also reads it each time you bring ClipLink to the front, and on HarmonyOS each time you copy something while ClipLink is on screen. On Android it stays off until you choose Allow for it when you first set up ClipLink, or turn it on in Me; on HarmonyOS it starts working once you give ClipLink the clipboard permission; on iOS it is on at first. On HarmonyOS it also reads it just before it puts an arriving item on the clipboard while ClipLink is on screen, so your own copy is not lost. Anything new it finds goes to your paired devices. On HarmonyOS all of this needs the clipboard permission, which you can refuse.</li>
         <li>Vibration (HarmonyOS): a short tick when you tap a button or hold a card.</li>
         <li>Files and photos: only the ones you pick or share.</li>
+        <li>Photos (iOS): only to save a synced picture to your photo library when you ask. ClipLink can add pictures there but cannot see the library.</li>
       </ul>
 
       <h2>Your choices</h2>
-      <p>You can delete one item or clear the whole history. Paired devices that are connected and up to date delete it too. You can remove or block a device (a removed device is told), and change Auto connect or turn it off. Notifications can be turned off in your system settings, and so can the camera and local network access on Android and iOS, and the clipboard permission on HarmonyOS. Uninstalling ClipLink removes everything it stored on that device, apart from any HarmonyOS system backup you made. Your other devices keep their copies until you delete them there.</p>
+      <p>You can delete one item or clear the whole history. Paired devices that are connected and up to date delete it too. You can remove or block a device (a removed device is told), and change Auto connect or turn it off. You can choose who can find your device with Discoverability on Windows, Android and HarmonyOS: On, When pairing (only while the pairing screen is open) or Off. Notifications can be turned off in your system settings, and so can the camera and local network access on Android and iOS, and the clipboard permission on HarmonyOS. Uninstalling ClipLink from a phone or tablet removes everything it stored there, apart from any HarmonyOS system backup you made. Uninstalling it from Windows keeps your history, paired devices and settings, so a reinstall picks up where you left off. To remove them too, delete the folders %APPDATA%\ClipboardDaemon and %LOCALAPPDATA%\ClipLink. Your other devices keep their copies until you delete them there.</p>
 
       <h2>Security</h2>
       <p>Connections are encrypted and each side proves who it is with its key, so a device you have not paired can't read or add to your clipboard. The <a href="https://github.com/Colour1205/ClipLink/blob/main/docs/security.md" target="_blank" rel="noopener">security notes</a> explain how, and all of the code is public.</p>

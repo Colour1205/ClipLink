@@ -7,6 +7,6 @@ The [main README](../README.md) uses `windows/`, `ios/`, `android/` and `harmony
 | --- | --- |
 | `windows/` | The Windows app |
 | `ios/` | The iPhone app |
-| `android/` | The Android app: the Devices, Me, Settings and Synced screens, plus the pictures on the Google Play page (`icon-512.png`, `feature-graphic-1024x500.png` and the four `phone-*.png` screenshots at 1080x1920) |
+| `android/` | The Android app (from 2.0): the Synced and Devices screens and the Me screen (`me.jpg` is the top, `settings.jpg` the settings further down), plus the pictures on the Google Play page (`icon-512.png`, `feature-graphic-1024x500.png` and the four `phone-*.png` screenshots at 1080x1920) |
 | `harmonyos/phone/` | The HarmonyOS phone app, 1080x1920 |
 | `harmonyos/tablet/` | The HarmonyOS tablet app, 1920x1280 |

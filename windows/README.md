@@ -14,12 +14,20 @@ with the always-on P2P node running inside it.
     app's side of it is `UpdateService.cs` and the Updates card in Settings
     (see [Updates](#updates)).
 - `ClipLink.Tests/` — xUnit tests for the parts that need no UI: the updater
-  (`ClipLink/Updates/`) and the engine's beacon codec and who-dials-whom rule.
+  (`ClipLink/Updates/`), the engine's plain rules (beacons and their replies,
+  Discoverability, who dials whom, the sync messages, batches and dedupe) and the
+  app's plain layout and input logic (wide layout, columns, tray flyout, drag and drop).
   The source files are linked in (`ClipLink.csproj` is a WinUI exe), so
   running them builds no app: `dotnet test windows\ClipLink.Tests`.
 - `installer/ClipLink.iss` — the installer script (Inno Setup).
+- `ClipLink.EngineTests/`: the real engine in process on loopback, against a
+  scripted peer and against another engine (files labelled `zz-e2e-...`, deleted
+  afterwards): `dotnet test windows\ClipLink.EngineTests`.
+- `ClipLink.ReconcileTests/`: tests for `CollectionSync.cs`, which keeps the
+  Synced and Devices lists in step with the engine:
+  `dotnet test windows\ClipLink.ReconcileTests`.
 - `ClipLink.slnx` — the solution, for Visual Studio / `dotnet build`; it
-  includes the tests.
+  includes `ClipLink.Tests` only (the other two test projects are run on their own).
 - `publish.ps1` — builds the app folder and the installer into `dist/`
   (git-ignored).
 - `ClipLink.ico` — the app icon.
@@ -37,12 +45,14 @@ carry the website's address, for the other devices' downloads.
 ## Build, publish, run
 
 Needs the .NET 10 SDK (NuGet packages download on the first build). No Visual
-Studio needed.
+Studio needed. ClipLink runs on Windows 10 version 1809 (build 17763) or later.
 
 ```powershell
 dotnet build windows\ClipLink.slnx                                  # development build
 dotnet run --project windows\ClipLink\ClipLink.csproj               # build and run it
 dotnet test windows\ClipLink.Tests                                  # the unit tests
+dotnet test windows\ClipLink.EngineTests                            # the engine end to end, on loopback
+dotnet test windows\ClipLink.ReconcileTests                         # the list syncing
 powershell -ExecutionPolicy Bypass -File windows\publish.ps1        # -> windows\dist\
 ```
 
@@ -69,7 +79,7 @@ Quit ClipLink first if it's running from `windows\dist`: its files are locked.
 
 - Double-click: the window opens. Closing the window keeps ClipLink running
   in the notification area — double-click its icon to bring the window back;
-  right-click it for **Open** and **Quit**. **Settings > Quit** also stops it.
+  right-click it for **Open** and **Quit**. **Settings > Quit ClipLink** also stops it.
 - A single click on the icon opens the tray flyout above it (`TrayFlyout`):
   the device count, Open / Clear / Settings, the Files & media strip and the
   clips. Click an item to copy it, double-click to open it in the window,
@@ -82,14 +92,32 @@ Quit ClipLink first if it's running from `windows\dist`: its files are locked.
 - Starting it again while it runs just brings up the running one's window.
 - The sidebar can be collapsed to icons only (the button at its top); it's
   remembered.
+- **Discoverability** (Settings, and the menu next to the pairing view's title;
+  both follow each other): **On** (the default), **When pairing** (only while the
+  pairing view is on screen) or **Off**. Hidden, this PC broadcasts no beacon,
+  answers and sends beacons only to trusted devices, and refuses a stranger's
+  handshake before checking it. Paired devices reconnect in every mode, and what
+  you start here (Enter address, Paste pairing info) or a shared Auto connect
+  passcode is never blocked. A change applies at once; turning hidden drops a
+  pairing request that is waiting.
+- **Auto connect** (Settings, or the pairing view's Auto connect button): with a
+  passcode set and the switch on, devices that have the same passcode pair by
+  themselves. Only a key derived from the passcode is stored, never the passcode.
+  Switched off, it acts as if there were no passcode, but keeps it for turning it
+  back on.
 - **Synced** shows the history as a list or a grid (the switch next to the
   title; remembered in `settings.json`). Select a card — click it, or Enter —
-  to see it in full (all of the text, the whole image); Escape goes back.
-  Right-click or Shift+F10 on a card for Copy / Open / Show in folder / Delete.
+  to see it in full (all of the text, the whole image); Escape goes back. In a
+  window 1000 px wide or more, Synced shows that full view in a pane beside the
+  cards instead (the newest item until you pick one), and Devices shows the
+  picked device there. Drag the divider (or focus it and use the arrow keys) to
+  make the pane wider or narrower; a double click gives it back its own width.
+  The width is remembered in `settings.json`. Right-click or Shift+F10 on a card
+  for View / Copy / Open / Show in folder / Delete.
 - Scrolling: a touchpad scrolls by exactly the distance you move your fingers
   (WinUI's own touchpad handling); a mouse wheel scrolls Windows' "lines per
   notch" with a short, quick animation.
-- First run turns on **Start ClipLink when I sign in** (Settings): an
+- First run turns on **Start at sign-in** (Settings > General): an
   `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` value "ClipLink"
   starting it with `--background` (tray icon only). If the value points at
   another `ClipLink.exe` (moved, or another build), each start points it at
@@ -115,7 +143,7 @@ Quit ClipLink first if it's running from `windows\dist`: its files are locked.
     one batch) and a shortcut `%APPDATA%\Microsoft\Windows\SendTo\ClipLink.lnk`
     (`ClipLink.exe --share` with every selected file, up to Windows'
     ~32,000-character command line — about 280 files). No admin rights.
-  - Settings > **Show 'Share to ClipLink' in File Explorer** (on by default)
+  - Settings > General > **Share from File Explorer** (on by default)
     turns both on or off. While it's on, every start re-creates them if
     they're missing or point at another `ClipLink.exe`, so moving the app
     fixes itself — but **before deleting a copy that wasn't installed, run
@@ -123,7 +151,7 @@ Quit ClipLink first if it's running from `windows\dist`: its files are locked.
     entries stay behind pointing at nothing. (The uninstaller does this.)
 - **Notifications** (Windows toasts, `PairingNotifications.cs`), only while the
   window isn't in front: a pairing request, with **Trust** and **Ignore**
-  buttons; and, if Settings > General > **Notify me about new items** is on
+  buttons; and, if Settings > General > **New item notifications** is on
   (off by default), items that arrive from another device — "New from <device>"
   for the first, "3 new items synced" after, one toast replaced as more arrive,
   gone as soon as the window is in front. A toast shows a short preview and never
@@ -136,16 +164,22 @@ Quit ClipLink first if it's running from `windows\dist`: its files are locked.
     enough — a plain toast sent under ClipLink's own id was dropped until the
     shortcut existed. So every start `ToastShortcut` makes sure one exists
     (`%APPDATA%\Microsoft\Windows\Start Menu\Programs\ClipLink.lnk`, same
-    target, so the setup program's own entry just gains the identity). A copy
-    that isn't the installed one (a build folder, a test copy) doesn't take that
-    entry over: it gets `ClipLink <6 hex digits of its path's hash>.lnk` instead,
-    and `ClipLink.exe --label <name> --unregister` removes a test copy's.
+    target, so the setup program's own entry just gains the identity). A test copy
+    uses `ClipLink (<label>).lnk`. A copy whose name is already taken by a shortcut
+    to another `ClipLink.exe` that still exists (a build folder next to the
+    installed one) doesn't take that entry over: it gets
+    `ClipLink <6 hex digits of its path's hash>.lnk` instead (or
+    `ClipLink (<label>) <hash>.lnk`). `ClipLink.exe --label <name> --unregister`
+    removes a test copy's.
 - Data: `%APPDATA%\ClipboardDaemon` — the same files the older Windows builds
   used, so an existing identity, trusted devices and history carry over:
   `identitydefault.key`, `truststoredefault.json`, `blockeddefault.json` (devices
   blocked from the Devices page: their keys, which are refused before anything
   else is decided), `historydefault.json`,
-  `deleteddefault.json` (deleted items), `passphrasekeydefault.key`,
+  `deleteddefault.json` (deleted items), `historyfloorsdefault.json` (per older
+  peer, the newest time among the items it deleted here), `passphrasekeydefault.key`
+  (the key made from the Auto connect passcode), `autoconnectdefault.txt` (the
+  Auto connect switch), `discoverabilitydefault.txt` (`on`, `pairing` or `off`),
   `devicenamedefault.txt`, `filestoredefault\` (synced files by hash) and
   `ReceivedFiles\` (files and images put on the clipboard; received images
   are named by their content, `ClipLink image <hash>.png`, only the newest 100
@@ -170,8 +204,8 @@ Quit ClipLink first if it's running from `windows\dist`: its files are locked.
 ### Updates
 
 **Settings > About > Updates** looks on GitHub for a newer ClipLink and, when
-you click **Download and install**, downloads the installer, checks it and
-runs it. While an update is waiting, the Settings item in the sidebar has a
+you click **Install**, downloads the installer, checks it and
+runs it. **What's new** opens the release's page on GitHub. While an update is waiting, the Settings item in the sidebar has a
 dot. Nothing is downloaded or installed without that click.
 
 - **What it contacts:** `https://api.github.com/repos/Colour1205/ClipLink/releases?per_page=15`,
@@ -185,8 +219,7 @@ dot. Nothing is downloaded or installed without that click.
   24 hours while it runs; a restart within 24 hours of the last answer doesn't
   ask again (`LastUpdateCheckUtc` in `settings.json`; a look that couldn't
   reach GitHub at all doesn't count and is repeated after an hour). The
-  **Check for updates** button asks at once. **Check for updates
-  automatically** (Settings > About, on by default) switches the automatic
+  **Check now** button asks at once. **Auto-check** (Settings > About, on by default) switches the automatic
   looks off; the button still works. A test copy started with
   `--loopback-only` never looks by itself, as it promises to touch no network.
 - **What counts as an update, and so how to publish a release for it:** the
@@ -199,8 +232,8 @@ dot. Nothing is downloaded or installed without that click.
   and the look goes on to the older releases.
 - **The check:** the download must have exactly the size and SHA-256 that
   GitHub lists for the asset (its `digest` field, which GitHub adds to every
-  uploaded file); without one ClipLink doesn't install and only offers **Open
-  download page**. It is saved as
+  uploaded file); without one ClipLink doesn't install and only offers **Download
+  page**. It is saved as
   `%TEMP%\ClipLink-update\ClipLink-Setup-X.Y.Z.exe.part` (a name made from the
   version, never from the release's text), renamed once it matches, checked
   again and started from that same file, which stays held open so it can't be
@@ -209,8 +242,7 @@ dot. Nothing is downloaded or installed without that click.
 - **Installing:** `ClipLink-Setup-X.Y.Z.exe /SILENT /SUPPRESSMSGBOXES /NORESTART /RELAUNCH=1`.
   Setup asks the running ClipLink to quit, as always, replaces the files and,
   because of `/RELAUNCH=1`, starts ClipLink again; settings, pairings and
-  history are kept. Meanwhile Settings says "Installing - ClipLink will
-  restart". If Windows asks for permission and it's declined, ClipLink stays
+  history are kept. Meanwhile Settings says "Installing…". If Windows asks for permission and it's declined, ClipLink stays
   as it is.
 - **For testing** (Debug builds only; compiled out of Release, there is no
   way to switch them on there): `CLIPLINK_UPDATE_API_URL=http://127.0.0.1:<port>/<path>`
@@ -246,7 +278,7 @@ A test copy never turns on the sign-in entry or "Share to ClipLink" by
 itself; turned on in its Settings, it gets its own ("Share to ClipLink
 (test)", `SendTo\ClipLink (test).lnk`, starting it with the same options), never
 the real ones — remove them with `ClipLink.exe --label test --unregister`. Afterwards, delete
-its `%APPDATA%\ClipboardDaemon\*test*` files (and `filestoretest` folder),
+its `%APPDATA%\ClipboardDaemon\*test*` files (and the `filestoretest` and `receivedimagestest` folders),
 `%LOCALAPPDATA%\ClipLink\settings-test.json`,
 `%LOCALAPPDATA%\ClipLink\logs\cliplink-test*.log` and (files it opened)
 `%TEMP%\ClipLink\test`.

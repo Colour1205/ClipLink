@@ -41,17 +41,17 @@
       <h2>How a release is made</h2>
       <ul>
         <li>ClipLink is open source under the <a href="https://github.com/Colour1205/ClipLink/blob/main/LICENSE" target="_blank" rel="noopener">Apache License 2.0</a>, and everything in a release is in the <a href="https://github.com/Colour1205/ClipLink" target="_blank" rel="noopener">public repository</a>.</li>
-        <li>GitHub Actions builds the release files from that source. Nothing is built or changed by hand.</li>
+        <li>Release files are built from the tagged source in the public repository with <code>windows/publish.ps1</code>. Before signed releases start, this build moves to GitHub Actions, and this page will say so.</li>
         <li>A maintainer has to approve each signing request before the file is signed. A request that doesn't match a build of the repository is not approved.</li>
         <li>Only the programs ClipLink builds are signed: the app and its installer. Third-party libraries keep their own publishers' signatures.</li>
         <li>Signed files are published on the <a href="https://github.com/Colour1205/ClipLink/releases" target="_blank" rel="noopener">releases page</a>.</li>
       </ul>
 
       <h2>Team roles</h2>
-      <p>Committers, reviewers and approvers: the repository owner, <a href="https://github.com/Colour1205" target="_blank" rel="noopener">Colour1205</a>. Changes reach the main branch through pull requests. If more maintainers join, they will be listed here.</p>
+      <p>Committers, reviewers and approvers: the repository owner, <a href="https://github.com/Colour1205" target="_blank" rel="noopener">Colour1205</a>. Most changes reach the main branch through pull requests; the owner also commits release changes to it directly. If more maintainers join, they will be listed here.</p>
 
       <h2>Privacy</h2>
-      <p>The program does not transfer any information to other networked systems unless the user specifically asks it to. The one exception is the Windows update check, which asks GitHub for the list of releases and can be turned off in Settings. ClipLink has no accounts and sends nothing to its developers; what you copy goes directly to the devices you chose to pair. The <a href="privacy.html">privacy policy</a> has the details.</p>
+      <p>The program does not transfer any information to other networked systems unless the user specifically asks it to, with two exceptions: the Windows update check, which asks GitHub for the list of releases and can be turned off in Settings, and a small announcement on the local network (device ID, name and port) so your own devices can find each other, which Discoverability in Settings can limit to paired devices. ClipLink has no accounts and sends nothing to its developers; what you copy goes directly to the devices you chose to pair. The <a href="privacy.html">privacy policy</a> has the details.</p>
 
       <h2>Reporting a problem</h2>
       <p>If you think a signed file is wrong, or you found a security problem, please <a href="https://github.com/Colour1205/ClipLink/issues" target="_blank" rel="noopener">open an issue</a>.</p>
