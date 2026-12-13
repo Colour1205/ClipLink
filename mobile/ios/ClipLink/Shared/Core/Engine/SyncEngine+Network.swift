@@ -624,12 +624,23 @@ extension SyncEngine {
     }
 
     /// A sync dial to `expected` was answered at `host` by another device: that
-    /// address is no longer `expected`'s. An answerer the gate turned away was
+    /// address is no longer `expected`'s. Only `host` is forgotten; any other
+    /// address `expected` has stays. An answerer the gate turned away was
     /// hung up on before we sent a byte, so it holds no pairing request.
     func forgetStaleAddress(_ host: String, of expected: String, answeredAs id: String, keptLink: Bool) {
+        var cleared = false
+        if trust.device(expected)?.address == host {
+            trust.clearAddress(expected)
+            cleared = true
+        }
+        if sightings[expected]?.addresses.removeValue(forKey: host) != nil { cleared = true }
+        if sightings[expected]?.advertisedAddress == host {
+            sightings[expected]?.advertisedAddress = nil
+            cleared = true
+        }
         let outcome = keptLink ? "kept the link to it" : "hung up"
-        log("\(host) answered as \(DeviceLabel.short(id)), not \(DeviceLabel.short(expected)) - cleared that stale address, \(outcome)")
-        trust.clearAddress(expected)
+        let forgot = cleared ? "cleared that stale address" : "nothing saved there to clear"
+        log("\(host) answered as \(DeviceLabel.short(id)), not \(DeviceLabel.short(expected)) - \(forgot), \(outcome)")
     }
 
     // MARK: - TCP identity sweep
