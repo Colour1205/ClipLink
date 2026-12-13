@@ -65,6 +65,8 @@ public sealed record AppOptions
         LoopbackOnly = LoopbackOnly,
         // Read once, by EngineHost.Start. Idle until a device has BLE keys.
         BleCentral = LoopbackOnly ? null : new Bluetooth.WinBleCentral(),
+        // Off for loopback test copies: they have no Bluetooth to link over.
+        BluetoothOnly = DebugBuild.BluetoothOnly && !LoopbackOnly,
     };
 
     // The label ends up in file names, a mutex name and a pipe name.

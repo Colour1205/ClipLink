@@ -154,6 +154,8 @@ public sealed partial class ClipLinkEngine : IDisposable
     private readonly RequestQuiet requestQuiet = new();
     // Trusted devices that should have dialled this one and have not - see DialFallback.
     private readonly DialFallback dialFallback = new();
+    // Debug builds' Bluetooth-only mode - see IpLinkGate. Made by Start.
+    private IpLinkGate ipLinks = new(false, _ => false);
     // One GetFileToOpen at a time picks and writes a copy, so two opens of
     // the same entry at once don't both write the same new file.
     private readonly object openCopiesGate = new();
@@ -224,6 +226,7 @@ public sealed partial class ClipLinkEngine : IDisposable
             this.port = port;
             this.options = options ?? new EngineOptions();
             bleOn = this.options.Bluetooth;
+            ipLinks = new IpLinkGate(this.options.BluetoothOnly, id => BleKeys.KeysOf(id).Count > 0);
 
             identity = new DeviceIdentity(label);
             fileStore = new FileStore(label);
@@ -521,6 +524,8 @@ public sealed partial class ClipLinkEngine : IDisposable
 
             bool isTrusted = trustStore.IsTrusted(other_device_id);
             NotifyDevicesChanged(); // an event only if the list really changed
+            // Bluetooth-only (debug): listed, never dialled over IP.
+            if (isTrusted && ipLinks.Refuses(other_device_id, "outgoing")) return;
 
             // connect only if the other device is in the trust store, and when its key
             // sorts first or it is due the dial fallback: see DialDecision

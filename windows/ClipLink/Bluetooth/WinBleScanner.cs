@@ -83,14 +83,14 @@ internal sealed class WinBleScanner : IDisposable
 
     private static BluetoothLEAdvertisementWatcher AdvertWatcher()
     {
-        var watcher = new BluetoothLEAdvertisementWatcher { ScanningMode = BluetoothLEScanningMode.Active };
+        var watcher = new BluetoothLEAdvertisementWatcher { ScanningMode = BluetoothLEScanningMode.Active, AllowExtendedAdvertisements = true };
         watcher.AdvertisementFilter.Advertisement.ServiceUuids.Add(BleUuids.Service);
         return watcher;
     }
 
     private static BluetoothLEAdvertisementWatcher ResponseWatcher()
     {
-        var watcher = new BluetoothLEAdvertisementWatcher { ScanningMode = BluetoothLEScanningMode.Active };
+        var watcher = new BluetoothLEAdvertisementWatcher { ScanningMode = BluetoothLEScanningMode.Active, AllowExtendedAdvertisements = true };
         watcher.AdvertisementFilter.BytePatterns.Add(new BluetoothLEAdvertisementBytePattern(
             AdvertPackets.ServiceData128Type, 0, BleUuids.ServiceLittleEndian().AsBuffer()));
         return watcher;

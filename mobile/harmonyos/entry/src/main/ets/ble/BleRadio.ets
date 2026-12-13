@@ -16,7 +16,7 @@ export const ADVERT_RESTART_MS: number = 10 * 60000;
 export class BleRadio {
   readonly server: BleGattServer = new BleGattServer();
   readonly scanner: BleScanner = new BleScanner();
-  private advertiser: BleAdvertiser = new BleAdvertiser();
+  private advertiser: BleAdvertiser;
   private random: RandomBytes;
   private report: (what: string, e: Error) => void;
   // State changes, for the log.
@@ -31,6 +31,7 @@ export class BleRadio {
     this.random = random;
     this.report = report;
     this.note = note;
+    this.advertiser = new BleAdvertiser(note);
   }
 
   // ownKey: the key in use, or null for no advert. busy: a dial is under way.

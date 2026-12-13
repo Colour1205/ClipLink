@@ -76,6 +76,10 @@ public sealed record EngineOptions
     // For tests only: how long a device goes without a link before it is a
     // BLE candidate (see BleFallbackClock.Wait).
     public TimeSpan BleFallbackWait { get; init; } = Ble.BleFallbackClock.Wait;
+
+    // Debug builds' field-test mode (the app sets it, see AppOptions): no IP
+    // peer link is dialled or accepted, so devices link over Bluetooth only.
+    public bool BluetoothOnly { get; init; } = false;
 }
 
 // A device's pairing payload - what the QR code and "copy pairing info" carry,

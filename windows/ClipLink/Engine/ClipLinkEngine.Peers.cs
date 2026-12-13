@@ -1635,6 +1635,7 @@ public sealed partial class ClipLinkEngine
     // genuinely new, not-yet-identified pairing target the user dials.
     private async Task ConnectToPeer(string peerDeviceId, string address, int port, CancellationToken cancellationToken = default)
     {
+        if (ipLinks.Refuses(peerDeviceId, "outgoing")) return;
         TcpClient client = new TcpClient();
         await client.ConnectAsync(address, port, cancellationToken);
         EnableKeepAlive(client);
@@ -1773,6 +1774,13 @@ public sealed partial class ClipLinkEngine
                 return;
             }
 
+            // Bluetooth-only (debug): closed before it registers, so nothing
+            // (history, keys) moves over IP.
+            if (ipLinks.Refuses(conn.PeerDeviceId, "incoming"))
+            {
+                conn.Close();
+                return;
+            }
             HandleNewConnection(conn, remoteAddress, inbound: true);
         }
         catch (OperationCanceledException)
@@ -1814,6 +1822,11 @@ public sealed partial class ClipLinkEngine
                 client.Close();
                 // answeredAsSelf: the address is one of this PC's own.
                 return answeredAsSelf ? PairOutcome.ThisDevice : PairOutcome.Refused;
+            }
+            if (ipLinks.Refuses(conn.PeerDeviceId, "pairing"))
+            {
+                conn.Close();
+                return PairOutcome.Unreachable;
             }
             return HandleNewConnection(conn, address);
         }
