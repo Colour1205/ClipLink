@@ -520,6 +520,8 @@ extension SyncEngine {
 
     // MARK: - Dialing
 
+    /// Who started a dial: `sync` is automatic, aimed at one trusted device
+    /// (AutoDialGate decides who it goes on with); `pairing` is the user's.
     enum DialPurpose { case sync, pairing }
 
     /// Tries `candidates` in order until one completes a handshake. `deviceId`
@@ -572,15 +574,22 @@ extension SyncEngine {
         let connected = Set(links.keys)
         let timeout = NetworkInterfaces.isPrivateLAN(host) ? 3 : 5
         // For sync dials, check who answered before revealing ourselves: a
-        // peer we'd refuse anyway never gets to register a link to us.
+        // peer we'd refuse anyway never gets to register a link to us, nor
+        // to hold a pairing request we never meant to make (see AutoDialGate).
         let gate: (HandshakeMessage) -> Bool = { theirs in
             if purpose == .pairing { return true }
-            let id = theirs.identityPublicKey
-            if connected.contains(id) && id != expected { return false }
-            if !ignoreTieBreaker, id != expected, !DeviceOrder.shouldDial(peerId: id, ownId: own) { return false }
-            if context.trusted.contains(id) { return true }
-            if let key = context.passphraseKey, PassphraseAuth.verifyProof(key: key, deviceId: id, proofBase64: theirs.passphraseProof) { return true }
-            return false
+            return AutoDialGate.admits(
+                answerer: theirs.identityPublicKey,
+                expected: expected,
+                ownId: own,
+                connected: connected,
+                trusted: context.trusted,
+                ignoreTieBreaker: ignoreTieBreaker,
+                provesPasscode: {
+                    guard let key = context.passphraseKey else { return false }
+                    return PassphraseAuth.verifyProof(key: key, deviceId: theirs.identityPublicKey, proofBase64: theirs.passphraseProof)
+                }
+            )
         }
         PeerLink.dial(host: host, port: port, context: context, connectTimeout: timeout, maxLineBytes: config.maxLineBytes, deliveryQueue: queue, gate: gate) { [weak self] result in
             guard let self else { return }
@@ -588,11 +597,9 @@ extension SyncEngine {
             case .success(let link):
                 if NetworkInterfaces.isPrivateLAN(host) { self.setLocalNetwork(.allowed) }
                 if let expected, link.peerDeviceId != expected {
-                    // That address now belongs to someone else (e.g. the same
-                    // phone reinstalled with a new identity). Forget it for the
-                    // old identity; keep the link to whoever really answered.
-                    self.log("\(host) answered as \(DeviceLabel.short(link.peerDeviceId)), not \(DeviceLabel.short(expected)) - clearing that stale address")
-                    self.trust.clearAddress(expected)
+                    // Another trusted device has that address now: keep the
+                    // link to it.
+                    self.forgetStaleAddress(host, of: expected, answeredAs: link.peerDeviceId, keptLink: true)
                 }
             case .failure(let failure):
                 switch failure {
@@ -600,14 +607,29 @@ extension SyncEngine {
                     self.setLocalNetwork(.denied)
                 case .notWanted(let theirs):
                     self.noteSighting(theirs.identityPublicKey, address: host, name: theirs.deviceName)
+                    if let expected, theirs.identityPublicKey != expected {
+                        self.forgetStaleAddress(host, of: expected, answeredAs: theirs.identityPublicKey, keptLink: false)
+                    }
                 case .blocked(let id, let name):
                     self.noteSighting(id, address: host, name: name)
+                    if let expected, id != expected {
+                        self.forgetStaleAddress(host, of: expected, answeredAs: id, keptLink: false)
+                    }
                 default:
                     break
                 }
             }
             completion(result)
         }
+    }
+
+    /// A sync dial to `expected` was answered at `host` by another device: that
+    /// address is no longer `expected`'s. An answerer the gate turned away was
+    /// hung up on before we sent a byte, so it holds no pairing request.
+    func forgetStaleAddress(_ host: String, of expected: String, answeredAs id: String, keptLink: Bool) {
+        let outcome = keptLink ? "kept the link to it" : "hung up"
+        log("\(host) answered as \(DeviceLabel.short(id)), not \(DeviceLabel.short(expected)) - cleared that stale address, \(outcome)")
+        trust.clearAddress(expected)
     }
 
     // MARK: - TCP identity sweep
