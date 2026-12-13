@@ -170,4 +170,11 @@ export class BleKeyRing {
     this.state.peers = this.state.peers.filter((p: PeerKeyRecord) => p.deviceId !== deviceId);
     return this.state.peers.length !== before;
   }
+
+  // Forgets every peer not in `kept`. True when any went.
+  keepOnly(kept: string[]): boolean {
+    const before: number = this.state.peers.length;
+    this.state.peers = this.state.peers.filter((p: PeerKeyRecord) => kept.includes(p.deviceId));
+    return this.state.peers.length !== before;
+  }
 }

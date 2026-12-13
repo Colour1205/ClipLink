@@ -36,7 +36,11 @@ export class BleLinkOpener {
     const conn: PeerConnection | null = await PeerConnection.create(adapter, new DeviceIdentity(), d.trustStore, d.context,
       d.isBlocked, d.passphraseKeyStore, d.ownName(), undefined, () => false);
     if (conn === null) return false;
-    if (!conn.wasAlreadyTrusted || !sameIdentityKey(conn.peerDeviceId, identDeviceId)) {
+    adapter.countUnread(() => conn.unreadBytes);
+    // BLE never pairs: only a device already in the trust store gets in, not
+    // one a passcode proof would trust now.
+    if (!conn.wasAlreadyTrusted || conn.newlyTrustedViaPassphrase || !sameIdentityKey(conn.peerDeviceId, identDeviceId)
+      || !(await d.trustStore.isTrusted(d.context, conn.peerDeviceId))) {
       conn.close();
       return false;
     }

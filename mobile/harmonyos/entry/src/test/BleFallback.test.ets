@@ -1,6 +1,9 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { BleFallback, CANDIDATE_QUIET_MS } from '../main/ets/networking/BleFallback';
 import { BleBackoff, FIRST_BACKOFF_MS, LATER_BACKOFF_MS, ADDRESS_QUIET_MS } from '../main/ets/networking/BleBackoff';
+import { TOKENLESS_EVERY_MS, TOKEN_FIRST_MS, TokenlessBudget } from '../main/ets/networking/TokenlessBudget';
+import { BleKeyExchange } from '../main/ets/networking/BleKeyExchange';
+import { BleKeyStore } from '../main/ets/identity/BleKeyStore';
 import { BleScanDuty, CONTINUOUS_MS, DUTY_PERIOD_MS, DUTY_WINDOW_MS } from '../main/ets/networking/BleScanDuty';
 import { DRAIN_HARD_MS, DRAIN_SETTLE_MS, DrainingLink, LinkDrain } from '../main/ets/networking/LinkDrain';
 import {
@@ -241,6 +244,28 @@ export default function bleFallbackTest() {
       expect(keyIds(ring.peerKeys())).assertEqual('a:9');
       expect(ring.forget('a')).assertTrue();
       expect(keyIds(ring.peerKeys())).assertEqual('');
+    });
+
+    it('tokenlessDialsKeepToTheBudget', 0, () => {
+      let now: number = 0;
+      const budget: TokenlessBudget = new TokenlessBudget(() => now);
+      expect(budget.take()).assertTrue();
+      now = TOKENLESS_EVERY_MS - 1;
+      expect(budget.take()).assertFalse();
+      now = TOKENLESS_EVERY_MS;
+      budget.tokenSeen();
+      now = TOKENLESS_EVERY_MS + TOKEN_FIRST_MS - 1;
+      expect(budget.take()).assertFalse();
+      now = TOKENLESS_EVERY_MS + TOKEN_FIRST_MS;
+      expect(budget.take()).assertTrue();
+    });
+
+    it('noKeyIsAckedBeforeTheKeysAreRead', 0, async () => {
+      const sent: string[] = [];
+      const exchange: BleKeyExchange = new BleKeyExchange(new BleKeyStore());
+      await exchange.handle('ble_key', `{"Key":"${'A'.repeat(43)}=","Gen":1}`, 'peer',
+        (json: string) => { sent.push(json); return Promise.resolve(); });
+      expect(sent.length).assertEqual(0);
     });
   });
 }

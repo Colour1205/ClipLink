@@ -429,6 +429,29 @@
             "reason": 5
           }
         }
+      },
+      {
+        "name": "header_only_data_closes",
+        "next": 0,
+        "steps": [
+          {
+            "t_ms": 0,
+            "packet": "00414141"
+          },
+          {
+            "t_ms": 1,
+            "packet": "01"
+          }
+        ],
+        "tick_ms": null,
+        "expect": {
+          "delivered": "414141",
+          "next": 1,
+          "close": {
+            "by": "self",
+            "reason": 5
+          }
+        }
       }
     ]
   }

@@ -138,7 +138,7 @@ The sender reads V again before each packet.
   - anything else, including a seq already delivered or already parked: CLOSE reason 2.
 - **Gap timer (decided in spec).** It starts when a segment is parked and none were parked before. When `next` moves and segments are still parked, it restarts from that moment. When nothing is parked, it stops. If it runs over 2000 ms (2001 ms or more), CLOSE reason 1. Check it on a timer and before each packet.
 - If the bytes delivered and not yet read, plus the parked payloads, go over 4 MiB (4,194,304 bytes): CLOSE reason 3.
-- A zero-length packet: CLOSE reason 5.
+- A zero-length packet, or a DATA header with no payload: CLOSE reason 5 (**decided in spec**).
 - A CLOSE packet: the stream ends. Bytes already delivered stay readable, then the reader sees end of stream. Parked segments and everything after the CLOSE are dropped. A CLOSE with no reason byte counts as reason 0. Extra bytes and any sequence bits in a CLOSE header are ignored.
 - Data that arrives on Rx before the central subscribed to Tx is handled as usual. The peripheral only holds back its own notifications (section 7).
 

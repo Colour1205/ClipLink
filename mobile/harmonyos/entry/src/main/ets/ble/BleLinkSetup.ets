@@ -6,11 +6,13 @@ import { BleGattClient } from './BleGattClient';
 import { BleLinkAdapter } from './BleLinkAdapter';
 import { BleStream } from './BleStream';
 import { ByteQueue } from './ByteQueue';
-import { IdentKeys, RandomBytes, identAsCentral, identAsPeripheral } from './IdentExchange';
+import { IdentKeys, IdentProgress, RandomBytes, identAsCentral, identAsPeripheral } from './IdentExchange';
 import { PacketPipe } from './PacketPipe';
 import { ServerPipe } from './BleGattServer';
 
-export type SetupFailure = 'connect' | 'ident';
+// stranger: Ident found no trusted device at all (the central's P1 matched
+// no key). cancelled: the fallback stopped meanwhile.
+export type SetupFailure = 'connect' | 'ident' | 'stranger' | 'cancelled';
 
 export class IdentifiedLink {
   readonly deviceId: string;
@@ -27,11 +29,21 @@ export class SetupResult {
   failure: SetupFailure | null = null;
   // The stream, while it is up, so a stop can end it mid-setup.
   stream: BleStream | null = null;
+  // The device P1 matched (central only), even if Ident failed after.
+  matched: string | null = null;
+  cancelled: boolean = false;
+
+  // A stop: the stream ends now, or as soon as there is one.
+  cancel(): void {
+    this.cancelled = true;
+    this.stream?.close();
+  }
 }
 
 function streamOver(pipe: PacketPipe, queue: ByteQueue): BleStream {
   const stream: BleStream = new BleStream(pipe);
   stream.setSink((bytes: Uint8Array) => queue.push(bytes));
+  stream.setUnread(() => queue.length);
   stream.onEnd(() => queue.end());
   return stream;
 }
@@ -62,10 +74,19 @@ export async function dialAndIdent(address: string, keys: IdentKeys, random: Ran
     result.failure = 'connect';
     return result;
   }
+  if (result.cancelled) {
+    client.drop();
+    result.failure = 'cancelled';
+    return result;
+  }
   const queue: ByteQueue = new ByteQueue();
   const stream: BleStream = streamOver(client, queue);
   result.stream = stream;
-  return identified(stream, queue, identAsCentral(stream, queue, keys, random), result);
+  const progress: IdentProgress = new IdentProgress();
+  await identified(stream, queue, identAsCentral(stream, queue, keys, random, progress), result);
+  result.matched = progress.matched;
+  if (result.failure === 'ident' && progress.matched === null) result.failure = 'stranger';
+  return result;
 }
 
 // Peripheral: runs Ident with a central that touched the service.

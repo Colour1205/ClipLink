@@ -19,6 +19,9 @@ function advertisingParams(token: Uint8Array): ble.AdvertisingParams {
 
 export class BleAdvertiser {
   private advertisingId: number = -1;
+  // Bumped by every start and stop: a start that resolves after a later stop
+  // (or start) takes its advert down again at once.
+  private generation: number = 0;
 
   get isRunning(): boolean {
     return this.advertisingId >= 0;
@@ -27,10 +30,21 @@ export class BleAdvertiser {
   // Starts with this token, stopping any advert already running first.
   async start(token: Uint8Array): Promise<void> {
     await this.stop();
-    this.advertisingId = await ble.startAdvertising(advertisingParams(token));
+    const run: number = ++this.generation;
+    const id: number = await ble.startAdvertising(advertisingParams(token));
+    if (run === this.generation) {
+      this.advertisingId = id;
+      return;
+    }
+    try {
+      await ble.stopAdvertising(id);
+    } catch (e) {
+      // radio already off - nothing is advertising
+    }
   }
 
   async stop(): Promise<void> {
+    this.generation++;
     const id: number = this.advertisingId;
     if (id < 0) return;
     this.advertisingId = -1;

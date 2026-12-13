@@ -1,8 +1,9 @@
 // The radio parts BleController switches on and off: the GATT server and the
 // advert (peripheral) and the scan (central). The advert gets a fresh salt,
 // and so a fresh token, about every 10 min, never while a central is linked
-// (docs/ble-wire.md §4). Errors (Bluetooth off, permission missing) leave the
-// part off and are reported; the next evaluation tries again.
+// or still setting up (docs/ble-wire.md §4). Errors (Bluetooth off,
+// permission missing) leave the part off and are reported; the next
+// evaluation tries again.
 
 import { BleAdvertiser } from './BleAdvertiser';
 import { BleGattServer } from './BleGattServer';
@@ -35,10 +36,16 @@ export class BleRadio {
       if (this.server.centralCount === 0) this.server.stop();
       return;
     }
-    const stale: boolean = Date.now() - this.advertisedAt >= ADVERT_RESTART_MS;
-    if (this.advertiser.isRunning && (!stale || busy || this.server.centralCount > 0)) return;
     try {
+      // Never an advert without the service behind it.
       this.server.start();
+    } catch (e) {
+      this.failed('advert', e as Error);
+      return;
+    }
+    const stale: boolean = Date.now() - this.advertisedAt >= ADVERT_RESTART_MS;
+    if (this.advertiser.isRunning && (!stale || busy || this.server.busyCount > 0)) return;
+    try {
       await this.advertiser.start(advertToken(ownKey, this.random(SALT_BYTES)));
       this.advertisedAt = Date.now();
       this.lastErrors.delete('advert');

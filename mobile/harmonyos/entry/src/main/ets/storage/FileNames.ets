@@ -46,7 +46,7 @@ function utf8LengthAt(s: string, i: number, units: number): number {
   return c < 0x80 ? 1 : (c < 0x800 ? 2 : 3);
 }
 
-function utf8Length(s: string): number {
+export function utf8Length(s: string): number {
   let bytes: number = 0;
   let i: number = 0;
   while (i < s.length) {

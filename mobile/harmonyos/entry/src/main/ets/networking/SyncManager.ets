@@ -8,7 +8,7 @@ import { common } from '@kit.AbilityKit';
 import fs from '@ohos.file.fs';
 import { util } from '@kit.ArkTS';
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
-import { PeerConnection, exactBuffer } from './PeerConnection';
+import { PeerConnection, exactBuffer, sameIdentityKey } from './PeerConnection';
 import { ProgressThrottle, TransferPhase, TransferUpdate } from './TransferProgress';
 import { BatchApplied, HeadApplied, HistorySync, SyncApplied, SyncLink } from './HistorySync';
 import { OutboxLane } from './LinkOutbox';
@@ -494,11 +494,14 @@ export class SyncManager {
     return conn !== undefined && !conn.isBleLink;
   }
 
-  // Sends to every linked peer that takes BLE keys (see BleKeyExchange.peerRemoved).
-  bleKeySenders(): Array<(json: string) => Promise<void>> {
+  // Sends to every linked peer that takes BLE keys but `except` (see
+  // BleKeyExchange.peerRemoved).
+  bleKeySenders(except: string): Array<(json: string) => Promise<void>> {
     const out: Array<(json: string) => Promise<void>> = [];
     this.connections.forEach((conn: PeerConnection) => {
-      if (conn.peerCaps.includes(BLE_CAP)) out.push((json: string) => conn.send(json));
+      if (conn.peerCaps.includes(BLE_CAP) && !sameIdentityKey(conn.peerDeviceId, except)) {
+        out.push((json: string) => conn.send(json));
+      }
     });
     return out;
   }

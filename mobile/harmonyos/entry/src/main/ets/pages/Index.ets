@@ -1068,7 +1068,8 @@ struct Index {
   private syncManager: SyncManager | null = null;
   // The Bluetooth LE fallback (see ble/BleController.ets): foreground only, like TCP.
   private bleKeys: BleKeyStore = new BleKeyStore();
-  private bleKeyExchange: BleKeyExchange = new BleKeyExchange(this.bleKeys);
+  private bleKeyExchange: BleKeyExchange =
+    new BleKeyExchange(this.bleKeys, () => {}, (deviceId: string) => this.isTrustedNow(deviceId));
   private bleController: BleController | null = null;
   // Starts and stops it: the Me switch, the permission and the page in view.
   private bleGate: BleGate = new BleGate();
@@ -1494,13 +1495,16 @@ struct Index {
       netLog(`connections=${count} proven=${this.connectedCount}`);
     });
     this.syncManager = syncManager;
+    // Read before any connection can bring a key: one acked before it was
+    // stored would never come again.
+    this.bleKeys.load(context).catch((e: Error) => { netLog(`ble: keys unreadable - ${JSON.stringify(e)}`); });
     syncManager.useBleKeys(this.bleKeyExchange);
     syncManager.onPeerLink((deviceId: string, up: boolean, ble: boolean) => {
       this.bleController?.linkChanged(deviceId, up, ble);
     });
     // Removed or blocked: its BLE keys go, and the rest get a new key from here.
     this.trustStore.onUntrusted((deviceId: string) => {
-      void this.bleKeyExchange.peerRemoved(deviceId, syncManager.bleKeySenders());
+      void this.bleKeyExchange.peerRemoved(deviceId, () => syncManager.bleKeySenders(deviceId));
     });
     // Shares arriving from now on; one that came before this page existed
     // (a cold start from the share panel) is drained once ownDeviceId is
@@ -2030,6 +2034,12 @@ struct Index {
 
   // Synchronous, from the mirrored list: for the beacon paths, which run
   // every two seconds per peer.
+  // Trusted and not blocked, as of now.
+  private async isTrustedNow(deviceId: string): Promise<boolean> {
+    const context = getContext(this) as common.UIAbilityContext;
+    return !this.isBlockedNow(deviceId) && (await this.trustStore.isTrusted(context, deviceId));
+  }
+
   private isBlockedNow(deviceId: string): boolean {
     return this.blockedDevices.some((d: BlockedDevice) => sameIdentityKey(d.deviceId, deviceId));
   }
@@ -2679,6 +2689,8 @@ struct Index {
     const context = getContext(this) as common.UIAbilityContext;
     try {
       await this.bleKeys.load(context);
+      const trusted: TrustedDevice[] = await this.trustStore.getAllTrustedDevices(context);
+      await this.bleKeyExchange.keepOnly(trusted.map((d: TrustedDevice) => d.publicKey));
     } catch (e) {
       netLog(`ble: keys unreadable - ${JSON.stringify(e)}`);
       return;

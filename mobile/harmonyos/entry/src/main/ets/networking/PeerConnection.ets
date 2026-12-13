@@ -131,7 +131,13 @@ export class MessageRelay {
   private messageCallback: ((info: socket.SocketMessageInfo) => void) | null = null;
   private closeCallback: (() => void) | null = null;
   private held: socket.SocketMessageInfo[] = [];
+  private heldCount: number = 0;
   private closed: boolean = false;
+
+  // The bytes held until onMessage.
+  get heldBytes(): number {
+    return this.heldCount;
+  }
 
   // From the socket's 'message' event.
   message(info: socket.SocketMessageInfo): void {
@@ -139,6 +145,7 @@ export class MessageRelay {
       this.messageCallback(info);
     } else {
       this.held.push(info);
+      this.heldCount += info.message.byteLength;
     }
   }
 
@@ -153,6 +160,7 @@ export class MessageRelay {
     this.messageCallback = callback;
     const held: socket.SocketMessageInfo[] = this.held;
     this.held = [];
+    this.heldCount = 0;
     for (const info of held) callback(info);
   }
 
@@ -371,6 +379,11 @@ export class TcpLineChannel {
       this.flushWaiters(null);
       this.notifyActivity();
     });
+  }
+
+  // Lines queued and a part line, not read yet.
+  get unreadBytes(): number {
+    return this.pendingBytes + this.framer.bufferedBytes;
   }
 
   private newFramer(): LineFramer {
@@ -823,6 +836,11 @@ export class PeerConnection implements DrainingLink {
   useBleLink(rate: LinkRate): void {
     this.policy = new BleLinkPolicy(rate);
     this.outbox = new LinkOutbox((bytes: number, ms: number) => rate.add(bytes, ms));
+  }
+
+  // The bytes received and not yet read (see TcpLineChannel.unreadBytes).
+  get unreadBytes(): number {
+    return this.channel.unreadBytes;
   }
 
   // A BLE link (see useBleLink): an IP link takes over from it (see LinkDrain).

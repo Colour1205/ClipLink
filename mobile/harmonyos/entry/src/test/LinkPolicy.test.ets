@@ -1,6 +1,6 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { ClipboardEntry } from '../main/ets/crypto/Signing';
-import { BleLinkPolicy, IP_LINK_POLICY, base64RawBytes } from '../main/ets/networking/LinkPolicy';
+import { ANSWER_TEXT_BYTES, BleLinkPolicy, IP_LINK_POLICY, base64RawBytes } from '../main/ets/networking/LinkPolicy';
 import {
   LinkRate, MAX_CAP_BYTES, MEASURED_LINE_BYTES, MIN_CAP_BYTES, PeerRates, START_CAP_BYTES
 } from '../main/ets/networking/LinkRate';
@@ -70,6 +70,23 @@ export default function linkPolicyTest() {
         image(6 * KIB, 5), entry('text', 'b', 1),
       ];
       expect(sigs(policy.headEntries(history))).assertEqual('text9,image7,text1');
+    });
+
+    it('bleAnswerHoldsOnePictureAndTextUpToTheBudget', 0, () => {
+      const policy: BleLinkPolicy = new BleLinkPolicy(new LinkRate());
+      const half: string = 'x'.repeat(ANSWER_TEXT_BYTES / 2);
+      const asked: ClipboardEntry[] = [
+        image(3 * KIB, 9), image(3 * KIB, 8), image(3 * KIB, 7),
+        entry('text', half, 6), entry('text', half, 5), entry('text', half, 4), entry('file', '{}', 3),
+      ];
+      expect(sigs(policy.answerEntries(asked))).assertEqual('image9,text6,text5');
+      expect(IP_LINK_POLICY.answerEntries(asked).length).assertEqual(asked.length);
+    });
+
+    it('bleAnswerKeepsTheNewestTextWhateverItsSize', 0, () => {
+      const policy: BleLinkPolicy = new BleLinkPolicy(new LinkRate());
+      const big: string = 'x'.repeat(ANSWER_TEXT_BYTES * 2);
+      expect(sigs(policy.answerEntries([entry('text', 'small', 1), entry('text', big, 2)]))).assertEqual('text2');
     });
 
     it('capFollowsTheMeasuredRate', 0, () => {

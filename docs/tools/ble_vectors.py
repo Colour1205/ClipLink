@@ -128,6 +128,9 @@ class Reorder:
             self.closed = ("peer", d["reason"])
             return
         seq, payload = d["seq"], bytes.fromhex(d["payload"])
+        if not payload:
+            self.closed = CLOSE_PROTOCOL
+            return
         dist = (seq - self.next) % SEQ_MOD
         if dist == 0:
             self.out += payload
@@ -213,6 +216,7 @@ def build():
         reorder_case("peer_close", [(0, seg(0, a)), (1, encode_close(CLOSE_GAP)), (2, seg(1, b))]),
         reorder_case("close_without_reason_is_normal", [(0, bytes([0x80]))]),
         reorder_case("empty_packet_is_protocol_error", [(0, b"")]),
+        reorder_case("header_only_data_closes", [(0, seg(0, a)), (1, seg(1, b""))]),
     ]
 
     return {

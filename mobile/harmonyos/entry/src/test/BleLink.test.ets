@@ -2,7 +2,8 @@ import { describe, it, expect } from '@ohos/hypium';
 import { PacketPipe } from '../main/ets/ble/PacketPipe';
 import { BleStream } from '../main/ets/ble/BleStream';
 import { ByteQueue } from '../main/ets/ble/ByteQueue';
-import { IdentKeys, identAsCentral, identAsPeripheral } from '../main/ets/ble/IdentExchange';
+import { IdentKeys, IdentProgress, identAsCentral, identAsPeripheral } from '../main/ets/ble/IdentExchange';
+import { withTimeout } from '../main/ets/ble/Timeout';
 import { BleLinkAdapter } from '../main/ets/ble/BleLinkAdapter';
 import { tokenInRaw, tokenInServiceData } from '../main/ets/ble/AdvertParse';
 import { BUSY_CODE, GattOpQueue } from '../main/ets/ble/GattOpQueue';
@@ -161,6 +162,61 @@ export default function bleLinkTest() {
       const central: TcpLineChannel = new TcpLineChannel(new BleLinkAdapter(sides[0].stream, sides[0].queue.takeRest()));
       expect(textOf(await central.readLine())).assertEqual('hi');
       central.close();
+    });
+
+    it('aStrangersP1LeavesNoPeerMatched', 0, async () => {
+      const sides: Side[] = linkedSides();
+      const progress: IdentProgress = new IdentProgress();
+      const ids: (string | null)[] = await Promise.all([
+        identAsCentral(sides[0].stream, sides[0].queue, keys(I.k_central, 'peripheral', I.k_peripheral),
+          () => fromHex(I.nc), progress),
+        identAsPeripheral(sides[1].stream, sides[1].queue, keys(I.k_stranger, 'central', I.k_central),
+          () => fromHex(I.np), Promise.resolve(true)),
+      ]);
+      expect(ids[0]).assertNull();
+      expect(progress.matched).assertNull();
+    });
+
+    it('aGoodP1MarksThePeerEvenIfIdentFailsAfter', 0, async () => {
+      const sides: Side[] = linkedSides();
+      const progress: IdentProgress = new IdentProgress();
+      // The peripheral holds no key for this central: C2 fails.
+      const ids: (string | null)[] = await Promise.all([
+        identAsCentral(sides[0].stream, sides[0].queue, keys(I.k_central, 'peripheral', I.k_peripheral),
+          () => fromHex(I.nc), progress),
+        identAsPeripheral(sides[1].stream, sides[1].queue, keys(I.k_peripheral, 'central', I.k_stranger),
+          () => fromHex(I.np), Promise.resolve(true)),
+      ]);
+      expect(ids[1]).assertNull();
+      expect(progress.matched).assertEqual('peripheral');
+    });
+
+    it('aCentralThatNeverSubscribesIsClosedOut', 0, async () => {
+      const sides: Side[] = linkedSides();
+      const never: Promise<boolean> = new Promise<boolean>(() => {});
+      const started: number = Date.now();
+      const ident: Promise<string | null> = identAsPeripheral(sides[1].stream, sides[1].queue,
+        keys(I.k_peripheral, 'central', I.k_central), () => fromHex(I.np), never, Date.now, 100);
+      await sides[0].stream.write(fromHex(I.c1));
+      expect(await ident).assertNull();
+      expect(Date.now() - started < 1000).assertTrue();
+      const sent: Uint8Array[] = sides[1].pipe.sent;
+      expect(toHex(sent[sent.length - 1])).assertEqual('8004');
+      expect(sides[1].pipe.dropped).assertTrue();
+    });
+
+    it('timeoutGivesTheFallbackOrTheValue', 0, async () => {
+      expect(await withTimeout(new Promise<boolean>(() => {}), 10, false)).assertFalse();
+      expect(await withTimeout(Promise.resolve(true), 1000, false)).assertTrue();
+    });
+
+    it('unreadBytesTheReaderHoldsCloseWithReason3', 0, async () => {
+      const sides: Side[] = linkedSides();
+      sides[1].stream.setUnread(() => 4 * 1024 * 1024);
+      await sides[0].stream.write(new Uint8Array([0x41]));
+      await Promise.resolve();
+      const sent: Uint8Array[] = sides[1].pipe.sent;
+      expect(toHex(sent[sent.length - 1])).assertEqual('8003');
     });
 
     it('readsTheTokenFromTheScanResponse', 0, () => {

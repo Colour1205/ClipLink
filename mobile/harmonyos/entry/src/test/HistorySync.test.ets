@@ -1479,10 +1479,11 @@ export default function historySyncTest() {
       port.link.policy = new BleLinkPolicy(new LinkRate());
       await d.engine.announce(port.link);
       expect(headKeys(port.sent[0]).join(',')).assertEqual('b,small,a');
-      // Asked for by key anyway: only what the link carries, and on the history lane.
+      // Asked for by key anyway: only what the link carries, one picture per
+      // answer (the newest), and on the history lane.
       d.engine.onRequest(port.link, buildKeysPayload(['big', 'f', 'small', 'older', 'a']));
       await flush();
-      expect(sigs(port.ofType('history_batch')[0].entries())).assertEqual('small,older,a');
+      expect(sigs(port.ofType('history_batch')[0].entries())).assertEqual('small,a');
       expect(port.lanes.join(',')).assertEqual('live,history');
       done();
     });

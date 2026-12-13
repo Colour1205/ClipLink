@@ -103,5 +103,14 @@ export default function bleSegmentsTest() {
       expect(buffer.close).assertNull();
       expect(buffer.unreadBytes).assertEqual(3);
     });
+
+    it('bytesTheReaderHoldsCountAsUnread', 0, () => {
+      let held: number = 0;
+      const buffer: ReorderBuffer = new ReorderBuffer(0, 4, () => held);
+      buffer.push(fromHex('00414141'), 0);
+      held += buffer.take().length * 3;
+      buffer.push(fromHex('014242'), 1); // 3 held by the reader + 2 delivered
+      expect(closeText(buffer.close)).assertEqual('self:3');
+    });
   });
 }

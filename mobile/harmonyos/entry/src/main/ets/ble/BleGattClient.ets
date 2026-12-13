@@ -20,6 +20,8 @@ export class BleGattClient implements PacketPipe {
   private packetCallback: ((packet: Uint8Array) => void) | null = null;
   private dropCallback: (() => void) | null = null;
   private connectedCallback: (() => void) | null = null;
+  // Fails a connect still pending: the link went before it came up.
+  private connectFailedCallback: (() => void) | null = null;
   private gone: boolean = false;
 
   private onState = (change: ble.BLEConnectionChangeState): void => {
@@ -100,17 +102,19 @@ export class BleGattClient implements PacketPipe {
 
   private connect(): Promise<void> {
     return new Promise<void>((resolve: () => void, reject: (e: Error) => void) => {
-      const timer: number = setTimeout(() => reject(new Error('connect timed out')), CONNECT_TIMEOUT_MS);
-      this.connectedCallback = () => {
+      const settle = (error: Error | null): void => {
         clearTimeout(timer);
         this.connectedCallback = null;
-        resolve();
+        this.connectFailedCallback = null;
+        if (error === null) resolve(); else reject(error);
       };
+      const timer: number = setTimeout(() => settle(new Error('connect timed out')), CONNECT_TIMEOUT_MS);
+      this.connectedCallback = () => settle(null);
+      this.connectFailedCallback = () => settle(new Error('connect refused'));
       try {
         this.device.connect();
       } catch (e) {
-        clearTimeout(timer);
-        reject(e as Error);
+        settle(e as Error);
       }
     });
   }
@@ -127,6 +131,7 @@ export class BleGattClient implements PacketPipe {
   private ended(): void {
     if (this.gone) return;
     this.gone = true;
+    this.connectFailedCallback?.();
     try {
       this.device.off('BLEConnectionStateChange', this.onState);
       this.device.off('BLECharacteristicChange', this.onChange);

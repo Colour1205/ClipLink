@@ -15,9 +15,15 @@ import { DEFAULT_VALUE_BYTES } from './SegmentCodec';
 const MTU_OVERHEAD: number = 5;
 const GATT_SUCCESS: number = 0;
 const NOTIFY_BIT: number = 0x01;
+// ATT "Read Not Permitted": nothing in the service is readable but the CCCD.
+const READ_NOT_PERMITTED: number = 0x02;
 // An MTU exchange this recent, before the central touched the service, is
 // taken as its own: a central exchanges MTU before it subscribes.
 const MTU_FRESH_MS: number = 5000;
+// A connection that has not touched the service yet counts as a central still
+// setting up (uncached discovery can take seconds) for this long; after that
+// it is someone else's (a watch, say) and no longer holds the advert still.
+const SETUP_GRACE_MS: number = 30000;
 
 function txCharacteristic(): ble.BLECharacteristic {
   const cccd: ble.BLEDescriptor = {
@@ -26,14 +32,16 @@ function txCharacteristic(): ble.BLECharacteristic {
   };
   return {
     serviceUuid: SERVICE_UUID, characteristicUuid: TX_UUID, characteristicValue: new ArrayBuffer(1),
-    descriptors: [cccd], properties: { notify: true }, permissions: { read: true, write: true }
+    descriptors: [cccd],
+    properties: { write: false, writeNoResponse: false, read: false, notify: true, indicate: false }, permissions: { read: true, write: true }
   };
 }
 
 function rxCharacteristic(): ble.BLECharacteristic {
   return {
     serviceUuid: SERVICE_UUID, characteristicUuid: RX_UUID, characteristicValue: new ArrayBuffer(1),
-    descriptors: [], properties: { writeNoResponse: true }, permissions: { read: true, write: true }
+    descriptors: [],
+    properties: { write: false, writeNoResponse: true, read: false, notify: false, indicate: false }, permissions: { read: true, write: true }
   };
 }
 
@@ -114,18 +122,30 @@ export class BleGattServer {
     this.pipeFor(request.deviceId).subscribe(value.length > 0 && (value[0] & NOTIFY_BIT) !== 0);
   };
 
+  private onCharacteristicRead = (request: ble.CharacteristicReadRequest): void => {
+    if (!sameUuid(request.serviceUuid, SERVICE_UUID)) return;
+    this.respond(request.deviceId, request.transId, request.offset, new ArrayBuffer(0), READ_NOT_PERMITTED);
+  };
+
   private onDescriptorRead = (request: ble.DescriptorReadRequest): void => {
     if (!sameUuid(request.serviceUuid, SERVICE_UUID)) return;
     this.respond(request.deviceId, request.transId, request.offset, new Uint8Array([0, 0]).buffer as ArrayBuffer);
   };
 
   private onConnectionState = (change: ble.BLEConnectionChangeState): void => {
+    if (change.state === constant.ProfileConnectionState.STATE_CONNECTED) {
+      this.connectedAt.set(change.deviceId, Date.now());
+      return;
+    }
     if (change.state !== constant.ProfileConnectionState.STATE_DISCONNECTED) return;
+    this.connectedAt.delete(change.deviceId);
     const pipe: ServerPipe | undefined = this.pipes.get(change.deviceId);
     this.pipes.delete(change.deviceId);
     pipe?.ended();
   };
 
+  // Every connection the server saw come up, by deviceId: when it did.
+  private connectedAt: Map<string, number> = new Map<string, number>();
   private lastMtu: number = 0;
   private lastMtuAt: number = 0;
 
@@ -151,6 +171,18 @@ export class BleGattServer {
     return this.pipes.size;
   }
 
+  // Centrals linked through the service, plus connections still setting up
+  // that may be ClipLink centrals: the advert holds still while any exist
+  // (docs/ble-wire.md §4).
+  get busyCount(): number {
+    const now: number = Date.now();
+    let settingUp: number = 0;
+    this.connectedAt.forEach((at: number, deviceId: string) => {
+      if (!this.pipes.has(deviceId) && now - at < SETUP_GRACE_MS) settingUp++;
+    });
+    return this.pipes.size + settingUp;
+  }
+
   // A central touched the service for the first time.
   onCentral(callback: (pipe: ServerPipe) => void): void {
     this.centralCallback = callback;
@@ -167,6 +199,7 @@ export class BleGattServer {
     }
     server.on('characteristicWrite', this.onWrite);
     server.on('descriptorWrite', this.onDescriptorWrite);
+    server.on('characteristicRead', this.onCharacteristicRead);
     server.on('descriptorRead', this.onDescriptorRead);
     server.on('connectionStateChange', this.onConnectionState);
     server.on('BLEMtuChange', this.onMtu);
@@ -182,6 +215,7 @@ export class BleGattServer {
       pipe.ended();
     });
     this.pipes.clear();
+    this.connectedAt.clear();
     try {
       server.removeService(SERVICE_UUID);
       server.close();
@@ -221,9 +255,10 @@ export class BleGattServer {
     return pipe;
   }
 
-  private respond(deviceId: string, transId: number, offset: number, value: ArrayBuffer): void {
+  private respond(deviceId: string, transId: number, offset: number, value: ArrayBuffer,
+    status: number = GATT_SUCCESS): void {
     try {
-      this.server?.sendResponse({ deviceId: deviceId, transId: transId, status: GATT_SUCCESS, offset: offset, value: value });
+      this.server?.sendResponse({ deviceId: deviceId, transId: transId, status: status, offset: offset, value: value });
     } catch (e) {
       // the central left meanwhile
     }

@@ -28,13 +28,32 @@ export class BleKeyStore {
   ring: BleKeyRing = new BleKeyRing(emptyKeyState());
   private prefs: preferences.Preferences | null = null;
   private loaded: boolean = false;
+  private loading: Promise<void> | null = null;
 
   get isLoaded(): boolean {
     return this.loaded;
   }
 
-  // Reads the stored keys and makes this device's first one if it has none.
-  async load(context: common.UIAbilityContext): Promise<void> {
+  // Reads the stored keys once, and makes this device's first one if it has
+  // none. Every call gets the same read.
+  load(context: common.UIAbilityContext): Promise<void> {
+    if (this.loading === null) this.loading = this.read(context);
+    return this.loading;
+  }
+
+  // Waits for the read load() started: true once the keys are in memory,
+  // false if it failed or never started.
+  async ready(): Promise<boolean> {
+    if (this.loading === null) return false;
+    try {
+      await this.loading;
+    } catch (e) {
+      return false;
+    }
+    return this.loaded;
+  }
+
+  private async read(context: common.UIAbilityContext): Promise<void> {
     this.prefs = await preferences.getPreferences(context, PREFERENCES_NAME);
     this.ring = new BleKeyRing(parseState(this.prefs.getSync(STATE_KEY, '{}') as string));
     this.loaded = true;

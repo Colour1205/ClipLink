@@ -35,19 +35,31 @@ export class BleScanner {
       this.scanner = ble.createBleScanner();
       this.scanner.on('BLEDeviceFind', this.onReport);
     }
+    // Running from here on, so a stop while startScan is pending stops it.
+    this.running = true;
     const filter: ble.ScanFilter = { serviceUuid: SERVICE_UUID };
     const options: ble.ScanOptions = {
       interval: 0, dutyMode: ble.ScanDuty.SCAN_MODE_LOW_LATENCY, matchMode: ble.MatchMode.MATCH_MODE_AGGRESSIVE
     };
-    await this.scanner.startScan([filter], options);
-    this.running = true;
+    const scanner: ble.BleScanner = this.scanner;
+    try {
+      await scanner.startScan([filter], options);
+    } catch (e) {
+      this.running = false;
+      throw e as Error;
+    }
+    if (!this.running) await this.stopQuietly(scanner);
   }
 
   async stop(): Promise<void> {
     if (!this.running || this.scanner === null) return;
     this.running = false;
+    await this.stopQuietly(this.scanner);
+  }
+
+  private async stopQuietly(scanner: ble.BleScanner): Promise<void> {
     try {
-      await this.scanner.stopScan();
+      await scanner.stopScan();
     } catch (e) {
       // radio already off - nothing is scanning
     }

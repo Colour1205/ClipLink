@@ -2,7 +2,8 @@
 // delivers DATA in sequence order, parks up to 8 early segments, and closes
 // on a gap over 2 s, a segment outside the window, more than 4 MiB unread or
 // a bad packet. No sockets or timers in here: the caller passes the time, and
-// calls tick on a timer of its own.
+// calls tick on a timer of its own. Bytes count as unread until the reader
+// above takes them in: the caller says how many it still holds (`unread`).
 
 import { CloseReason, SEQ_MODULO, Segment, decodeSegment } from './SegmentCodec';
 
@@ -27,10 +28,13 @@ export class ReorderBuffer {
   private deliveredBytes: number = 0;
   private ended: StreamClose | null = null;
   private limitBytes: number;
+  private unread: () => number;
 
-  constructor(next: number = 0, limitBytes: number = UNREAD_LIMIT_BYTES) {
+  // unread: the delivered bytes the reader above still holds unread.
+  constructor(next: number = 0, limitBytes: number = UNREAD_LIMIT_BYTES, unread: () => number = () => 0) {
     this.expected = next % SEQ_MODULO;
     this.limitBytes = limitBytes;
+    this.unread = unread;
   }
 
   get next(): number {
@@ -43,8 +47,9 @@ export class ReorderBuffer {
     return this.ended;
   }
 
+  // Delivered and not yet read, plus parked (docs/ble-wire.md §6, reason 3).
   get unreadBytes(): number {
-    return this.deliveredBytes + this.parkedBytes;
+    return this.deliveredBytes + this.unread() + this.parkedBytes;
   }
 
   // The bytes delivered in order since the last call. They stay readable

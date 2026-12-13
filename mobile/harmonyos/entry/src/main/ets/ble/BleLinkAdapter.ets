@@ -23,17 +23,24 @@ function messageInfo(bytes: Uint8Array): socket.SocketMessageInfo {
 export class BleLinkAdapter implements TcpLike {
   private stream: BleStream;
   private relay: MessageRelay = new MessageRelay();
+  private readerUnread: () => number = () => 0;
 
   // first: bytes that came behind Ident's last message, before this existed.
   constructor(stream: BleStream, first: Uint8Array[]) {
     this.stream = stream;
     for (const bytes of first) this.relay.message(messageInfo(bytes));
     stream.setSink((bytes: Uint8Array) => this.relay.message(messageInfo(bytes)));
+    stream.setUnread(() => this.relay.heldBytes + this.readerUnread());
     stream.onEnd(() => this.relay.close());
   }
 
   get endedBy(): StreamClose | null {
     return this.stream.endedBy;
+  }
+
+  // The bytes the reader on top (the line channel) holds unread.
+  countUnread(unread: () => number): void {
+    this.readerUnread = unread;
   }
 
   onMessage(callback: (info: socket.SocketMessageInfo) => void): void {

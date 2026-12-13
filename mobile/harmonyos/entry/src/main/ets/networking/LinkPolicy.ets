@@ -9,6 +9,11 @@
 import { ClipboardEntry } from '../crypto/Signing';
 import { LinkRate } from './LinkRate';
 import { newestFirst } from './SyncProtocol';
+import { utf8Length } from '../storage/FileNames';
+
+// A history_request answer on BLE holds text up to this much content (the
+// newest text always, whatever its size, as a live one would go).
+export const ANSWER_TEXT_BYTES: number = 16 * 1024;
 
 export type LinkTransport = 'tcp' | 'ble';
 
@@ -18,6 +23,9 @@ export interface LinkPolicy {
   allows(entry: ClipboardEntry): boolean;
   // The entries of `history` a head on this link lists, in their order.
   headEntries(history: ClipboardEntry[]): ClipboardEntry[];
+  // What one history_request answer holds, from the requested entries this
+  // link allows, newest first.
+  answerEntries(answer: ClipboardEntry[]): ClipboardEntry[];
 }
 
 class IpLinkPolicy implements LinkPolicy {
@@ -30,6 +38,10 @@ class IpLinkPolicy implements LinkPolicy {
 
   headEntries(history: ClipboardEntry[]): ClipboardEntry[] {
     return history;
+  }
+
+  answerEntries(answer: ClipboardEntry[]): ClipboardEntry[] {
+    return answer;
   }
 }
 
@@ -62,6 +74,28 @@ export class BleLinkPolicy implements LinkPolicy {
     const image: ClipboardEntry | undefined = newestFirst(history)
       .find((entry: ClipboardEntry) => entry.Type === 'image' && this.imageFits(entry));
     return history.filter((entry: ClipboardEntry) => entry.Type === 'text' || entry === image);
+  }
+
+  // Text up to ANSWER_TEXT_BYTES and only the newest picture, so one answer
+  // can't hold the link for minutes. The rest is left out, as keys this
+  // device lacks are; the asker gets it from the head of its next IP link.
+  answerEntries(answer: ClipboardEntry[]): ClipboardEntry[] {
+    const out: ClipboardEntry[] = [];
+    let imageTaken: boolean = false;
+    let textBytes: number = 0;
+    for (const entry of newestFirst(answer.filter((e: ClipboardEntry) => this.allows(e)))) {
+      if (entry.Type === 'image') {
+        if (imageTaken) continue;
+        imageTaken = true;
+        out.push(entry);
+        continue;
+      }
+      const size: number = utf8Length(entry.Content);
+      if (textBytes > 0 && textBytes + size > ANSWER_TEXT_BYTES) continue;
+      textBytes += Math.max(size, 1);
+      out.push(entry);
+    }
+    return out;
   }
 
   private imageFits(entry: ClipboardEntry): boolean {

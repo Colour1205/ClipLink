@@ -689,7 +689,8 @@ export class HistorySync {
       const history: ClipboardEntry[] = await this.host.getHistory();
       const allowed: ClipboardEntry[] = entriesFor(history, link.peer, 0)
         .filter((entry: ClipboardEntry) => link.policy.allows(entry));
-      const answer: ClipboardEntry[] = answerFor(allowed, keys, (entry: ClipboardEntry) => entryKey(entry));
+      const answer: ClipboardEntry[] =
+        link.policy.answerEntries(answerFor(allowed, keys, (entry: ClipboardEntry) => entryKey(entry)));
       await link.send(envelopeJson('history_batch', JSON.stringify(answer)), 'history');
     }).catch((e: Error) => { /* the link is gone: nobody to answer */ });
   }

@@ -5,7 +5,7 @@
 // above reconnects.
 
 import { PacketPipe } from './PacketPipe';
-import { ReorderBuffer, StreamClose } from './ReorderBuffer';
+import { ReorderBuffer, StreamClose, UNREAD_LIMIT_BYTES } from './ReorderBuffer';
 import { CloseReason, SegmentWriter, closePacket } from './SegmentCodec';
 
 // How often a parked gap is checked between packets (wire spec: "on a timer").
@@ -15,10 +15,12 @@ export class BleStream {
   private pipe: PacketPipe;
   private now: () => number;
   private writer: SegmentWriter = new SegmentWriter();
-  private reorder: ReorderBuffer = new ReorderBuffer();
+  private reorder: ReorderBuffer;
   private writeChain: Promise<void> = Promise.resolve();
   private sink: ((bytes: Uint8Array) => void) | null = null;
   private held: Uint8Array[] = [];
+  private heldBytes: number = 0;
+  private readerUnread: () => number = () => 0;
   private endCallbacks: Array<(close: StreamClose) => void> = [];
   private ended: StreamClose | null = null;
   private gapTimer: number = -1;
@@ -26,6 +28,7 @@ export class BleStream {
   constructor(pipe: PacketPipe, now: () => number = Date.now) {
     this.pipe = pipe;
     this.now = now;
+    this.reorder = new ReorderBuffer(0, UNREAD_LIMIT_BYTES, () => this.heldBytes + this.readerUnread());
     pipe.onPacket((packet: Uint8Array) => this.receive(packet));
     pipe.onDrop(() => this.finish({ by: 'peer', reason: CloseReason.Normal }));
     this.gapTimer = setInterval(() => this.checkGap(), GAP_CHECK_MS);
@@ -44,7 +47,14 @@ export class BleStream {
     this.sink = sink;
     const held: Uint8Array[] = this.held;
     this.held = [];
+    this.heldBytes = 0;
     for (const bytes of held) sink(bytes);
+  }
+
+  // How many delivered bytes the reader still holds unread: counted against
+  // the 4 MiB limit (docs/ble-wire.md §6).
+  setUnread(unread: () => number): void {
+    this.readerUnread = unread;
   }
 
   onEnd(callback: (close: StreamClose) => void): void {
@@ -95,7 +105,12 @@ export class BleStream {
 
   private deliver(): void {
     for (const bytes of this.reorder.take()) {
-      if (this.sink !== null) this.sink(bytes); else this.held.push(bytes);
+      if (this.sink !== null) {
+        this.sink(bytes);
+      } else {
+        this.held.push(bytes);
+        this.heldBytes += bytes.length;
+      }
     }
   }
 
