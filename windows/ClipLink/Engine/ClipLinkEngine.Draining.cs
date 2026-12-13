@@ -16,6 +16,10 @@ public sealed partial class ClipLinkEngine
 
     private static bool OverBle(PeerConnection conn) => conn.Link.Transport == LinkTransport.Ble;
 
+    // Whether the peer has a link that isn't BLE. One on BLE only is still
+    // dialled over IP, which then takes its place.
+    private bool HasIpLink(string peer) => connectionsByDeviceId.TryGetValue(peer, out var conn) && !OverBle(conn);
+
     // previous was replaced by conn: drained if it is BLE and conn IP, else closed.
     private void Retire(PeerConnection previous, PeerConnection conn)
     {
@@ -61,6 +65,11 @@ public sealed partial class ClipLinkEngine
         string peer = ip.PeerDeviceId;
         if (!drainingBle.TryGetValue(peer, out var draining) || draining.Ip != ip) return false;
         if (!drainingBle.TryRemove(new KeyValuePair<string, DrainingLink>(peer, draining))) return false;
+        if (stopping.IsCancellationRequested)
+        {
+            draining.Ble.Close(); // the engine is stopping: nothing takes it back
+            return false;
+        }
         if (draining.Ble.Closed.IsCancellationRequested) return false;
         if (!connectionsByDeviceId.TryAdd(peer, draining.Ble))
         {

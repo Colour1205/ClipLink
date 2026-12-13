@@ -61,13 +61,17 @@ daemon process, so the iOS interop harness and old notes still line up.
   to a cap from its measured rate (`Networking/LinkRate.cs`) and no files, and
   writes through a two-lane outbox (`Networking/LinkOutbox.cs`). The BLE wire
   pieces (UUIDs, advert token, Ident, segments) are in `Ble/`, checked against
-  `docs/ble-vectors.json`. The fallback itself, central only on Windows, is
+  `docs/ble-vectors.json`. The BLE keys are swapped over proven sessions with
+  peers that name the `ble` cap (`ClipLinkEngine.BleKeys.cs`), kept by
+  `Identity/BleKeyStore.cs` (DPAPI) under the rules of `Identity/BleKeyRing.cs`.
+  The fallback itself, central only on Windows, is
   `ClipLinkEngine.Ble.cs`: a trusted device with BLE keys and no link for 20 s
   is scanned for, dialled through the platform's `IBleCentral` (the app's
   `Bluetooth/WinBleCentral.cs`), identified (`Ble/CentralIdent.cs`) and handed
   to `PeerConnection` as a byte stream (`Ble/BleStream.cs` behind
   `Networking/ILinkTransport.cs`), so the handshake and lines are unchanged.
-  An IP link replaces a BLE one (`Networking/LinkPrecedence.cs`), which drains
+  A device on BLE is still dialled over IP, and an IP link replaces the BLE
+  one (`Networking/LinkPrecedence.cs`), which drains
   and comes back if IP goes (`ClipLinkEngine.Draining.cs`). The user's switch
   (`ClipLinkEngine.BleSwitch.cs`, the app's Settings > Bluetooth) turns it all
   off and closes the BLE links. What just arrived is listed on top, whatever its time, with the

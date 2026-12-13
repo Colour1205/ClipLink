@@ -8,10 +8,12 @@ public sealed record PeerKey(string PeerId, byte[] Key);
 // with this device's key in use, then P2. Each answer has StepTimeout.
 // Returns the peer whose key signed P1, or null when Ident failed (a wrong
 // message, no key matched, or a step timed out); the caller closes the
-// stream with reason Ident then.
+// stream with reason Ident then. p1Matched is told when P1 was signed by
+// one of keys: a failure after that is the peer's, while one before it may be
+// a stranger replaying a token.
 public static class CentralIdent
 {
-    public static async Task<string?> RunAsync(Stream stream, byte[] ownKey, IReadOnlyList<PeerKey> keys, CancellationToken cancellationToken)
+    public static async Task<string?> RunAsync(Stream stream, byte[] ownKey, IReadOnlyList<PeerKey> keys, CancellationToken cancellationToken, Action<string>? p1Matched = null)
     {
         try
         {
@@ -20,6 +22,7 @@ public static class CentralIdent
             byte[] p1 = await ReadStep(stream, BleIdent.P1Length, cancellationToken);
             int match = BleIdent.MatchP1(p1, nc, keys.Select(key => key.Key).ToList());
             if (match < 0) return null;
+            p1Matched?.Invoke(keys[match].PeerId);
             byte[] np = BleIdent.ReadP1Nonce(p1)!;
             await stream.WriteAsync(BleIdent.C2(ownKey, nc, np), cancellationToken);
             byte[] p2 = await ReadStep(stream, BleIdent.P2Length, cancellationToken);

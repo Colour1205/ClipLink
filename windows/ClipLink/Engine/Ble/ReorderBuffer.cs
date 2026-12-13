@@ -9,8 +9,8 @@ public readonly record struct StreamClose(bool ByPeer, byte Reason);
 // d = (seq - next) mod 64: d = 0 is delivered, followed by whatever was
 // parked behind it; 1..8 not yet parked is parked; anything else closes the
 // stream (Window). A gap that stays open over 2000 ms closes it (Gap), as do
-// a zero-length packet (BadPacket) and more than 4 MiB unread (Overflow). A
-// CLOSE from the peer ends it. After a close every packet is ignored.
+// a zero-length packet or a DATA one with no payload (BadPacket) and more
+// than 4 MiB unread (Overflow). A CLOSE from the peer ends it. After a close every packet is ignored.
 //
 // Not thread-safe: one receive loop calls it. Times are any millisecond clock.
 // Payloads are slices of the pushed packets, which must not be reused.
@@ -54,6 +54,11 @@ public sealed class ReorderBuffer
                 Closed = new StreamClose(ByPeer: true, segment.Reason);
                 Drop();
                 return;
+        }
+        if (segment.Payload.IsEmpty)
+        {
+            CloseSelf(CloseReason.BadPacket); // a DATA header with no payload
+            return;
         }
         int distance = (segment.Seq - Next + SegmentCodec.SeqModulus) % SegmentCodec.SeqModulus;
         if (distance == 0)

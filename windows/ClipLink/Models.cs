@@ -524,11 +524,13 @@ public sealed class DeviceRow : Observable
     // Every address it is known at, and which one is in use.
     public IReadOnlyList<string> Addresses => Listing.Addresses;
     public string? ConnectedAddress => Listing.ConnectedAddress;
+    // Linked over Bluetooth: the row shows an icon where the address goes.
+    public bool OverBluetooth => Listing.Connected && Listing.OverBluetooth;
 
     // Its fingerprint: what that device shows for itself (never its full id).
     public string FingerprintToolTip => $"Fingerprint: {DeviceLabel.Fingerprint(Listing.PublicKey)}";
 
-    public string AutomationName => $"{Title}, {Details}";
+    public string AutomationName => OverBluetooth ? $"{Title}, {Details}, Bluetooth" : $"{Title}, {Details}";
 
     public string RemoveLabel => $"Remove {Title}";
     public string TrustLabel => $"Trust {Title}";
@@ -541,7 +543,7 @@ public sealed class DeviceRow : Observable
     public void Update(DeviceListing listing)
     {
         if (listing.PublicKey == Listing.PublicKey && listing.Name == Listing.Name && listing.Trusted == Listing.Trusted
-            && listing.Connected == Listing.Connected
+            && listing.Connected == Listing.Connected && listing.OverBluetooth == Listing.OverBluetooth
             && listing.Blocked == Listing.Blocked && listing.ConnectedAddress == Listing.ConnectedAddress
             && listing.Addresses.SequenceEqual(Listing.Addresses))
         {
@@ -549,7 +551,7 @@ public sealed class DeviceRow : Observable
         }
         Listing = listing;
         Raise(nameof(Listing), nameof(Trusted), nameof(Connected), nameof(Blocked), nameof(CanTrust), nameof(CardTheme), nameof(Title),
-            nameof(Status), nameof(Details), nameof(Addresses), nameof(ConnectedAddress), nameof(AutomationName),
+            nameof(Status), nameof(Details), nameof(Addresses), nameof(ConnectedAddress), nameof(OverBluetooth), nameof(AutomationName),
             nameof(FingerprintToolTip), nameof(RemoveLabel), nameof(TrustLabel), nameof(PairLabel), nameof(MoreLabel), nameof(OpenLabel));
     }
 }

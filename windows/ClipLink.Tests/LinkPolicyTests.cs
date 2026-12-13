@@ -84,6 +84,29 @@ public class LinkPolicyTests
     }
 
     [Fact]
+    public void A_ble_answer_holds_text_up_to_16_kb_and_only_the_newest_picture()
+    {
+        ClipboardEntry Big(int n) => new(new string('x', 6 * 1024), "text", "PEER", Start.AddMinutes(n), $"sig-{n}");
+        var asked = new[] { Big(1), Big(2), Big(3), Big(4), Image(5, 100), Image(6, 100), Image(7, 100), File(8) };
+        var answer = Ble().ForAnswer(asked).Select(entry => entry.Key());
+        Assert.Equal(new[] { "sig-7", "sig-4", "sig-3" }, answer);
+    }
+
+    [Fact]
+    public void A_ble_answer_sends_the_newest_text_even_over_16_kb()
+    {
+        var huge = new ClipboardEntry(new string('x', 40 * 1024), "text", "PEER", Start.AddMinutes(2), "sig-2");
+        Assert.Equal(new[] { "sig-2" }, Ble().ForAnswer(new[] { Text(1), huge }).Select(entry => entry.Key()));
+    }
+
+    [Fact]
+    public void A_tcp_answer_holds_everything_requested_newest_first()
+    {
+        var asked = new[] { Text(1), Image(2, 100), Image(3, 100), File(4) };
+        Assert.Equal(new[] { "sig-4", "sig-3", "sig-2", "sig-1" }, LinkPolicy.Tcp.ForAnswer(asked).Select(entry => entry.Key()));
+    }
+
+    [Fact]
     public void A_tcp_head_lists_everything_newest_first()
     {
         var history = new[] { Text(1), Image(2, 100), File(3) };

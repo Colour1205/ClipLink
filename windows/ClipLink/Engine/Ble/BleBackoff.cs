@@ -1,8 +1,9 @@
 namespace ClipboardDaemon.Ble;
 
 // How long a peer is left alone after BLE attempts fail (design section 1).
-// Only Ident and handshake failures count, and a connect error that failed
-// again on its one immediate retry. Every Threshold counted failures the peer
+// Only Ident failures after the peer's key signed P1 count (a token alone
+// may be a stranger's replay), handshake failures, and a connect error that
+// failed again on its one immediate retry. Every Threshold counted failures the peer
 // waits: First the first time, Then after that, until a link succeeds.
 // Thread-safe.
 public sealed class BleBackoff

@@ -56,6 +56,38 @@ public sealed class LinkPolicy
         }).ToList();
     }
 
+    // What one history_request answer over this link holds, from the
+    // requested entries it takes, newest first. On BLE: text up to
+    // AnswerTextBytes (the newest text always, whatever its size, as a live
+    // one would go), and only the newest picture, so one answer can't hold
+    // the link for minutes. The rest is left out, as keys this device lacks
+    // are; the asker gets it from the head of its next IP link.
+    public const int AnswerTextBytes = 16 * 1024;
+
+    public IEnumerable<ClipboardEntry> ForAnswer(IEnumerable<ClipboardEntry> entries)
+    {
+        var newestFirst = entries.Where(Takes).OrderByDescending(entry => HistoryHead.UnixMs(entry.Timestamp));
+        if (Rate is null) return newestFirst.ToList();
+        var answer = new List<ClipboardEntry>();
+        bool imageTaken = false;
+        long textBytes = 0;
+        foreach (var entry in newestFirst)
+        {
+            if (entry.Type == "image")
+            {
+                if (imageTaken) continue;
+                imageTaken = true;
+                answer.Add(entry);
+                continue;
+            }
+            long size = System.Text.Encoding.UTF8.GetByteCount(entry.Content ?? "");
+            if (textBytes > 0 && textBytes + size > AnswerTextBytes) continue;
+            textBytes += Math.Max(size, 1);
+            answer.Add(entry);
+        }
+        return answer;
+    }
+
     // A picture's size before Base64, from its Content's length.
     public static long RawImageBytes(string? base64)
     {

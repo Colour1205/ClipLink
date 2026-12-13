@@ -134,7 +134,7 @@ public sealed partial class ClipLinkEngine
         {
             HandleUnpair(conn);
         }
-        else
+        else if (!HandleBleKeyEnvelope(envelope, conn))
         {
             Console.WriteLine("Received message with unknown type from peer.");
         }
@@ -424,7 +424,8 @@ public sealed partial class ClipLinkEngine
 
     // "history_request": the entries for these keys go back in ONE history_batch,
     // newest first, the keys this PC no longer has skipped - an empty batch when
-    // it has none, so the asker stops waiting. Written here, on the connection's
+    // it has none, so the asker stops waiting. Over BLE the answer is bounded
+    // (LinkPolicy.ForAnswer). Written here, on the connection's
     // read loop, so answers leave in the order the requests came.
     private void HandleHistoryRequest(string payload, PeerConnection conn)
     {
@@ -435,9 +436,8 @@ public sealed partial class ClipLinkEngine
         }
         var keys = KeysMessage.Parse(payload).ToHashSet();
         var peer = SyncFor(conn);
-        var answer = historyAccess.GetHistory()
-            .Where(entry => keys.Contains(entry.Key()) && peer.Takes(entry))
-            .OrderByDescending(entry => HistoryHead.UnixMs(entry.Timestamp))
+        var answer = conn.Link.ForAnswer(historyAccess.GetHistory()
+            .Where(entry => keys.Contains(entry.Key()) && peer.Takes(entry)))
             .ToList();
         Console.WriteLine($"[sync] {DeviceLabel.ShortId(conn.PeerDeviceId)} asked for {keys.Count} item(s), sending {answer.Count}");
         SendEnvelope(conn, "history_batch", Wire.Envelope("history_batch", answer), OutboxLane.History);
@@ -518,6 +518,7 @@ public sealed partial class ClipLinkEngine
         historyFloors.Drop(peer);
         connectionsByDeviceId.TryRemove(new KeyValuePair<string, PeerConnection>(peer, conn));
         conn.Close();
+        BleKeysPeerRemoved(peer);
         NotifyDevicesChanged();
     }
 
@@ -1313,6 +1314,7 @@ public sealed partial class ClipLinkEngine
             {
                 DropFloorIfUpdated(conn);
                 RememberProvenName(conn);
+                BleKeysProven(conn);
                 if (provenAddress != null) RememberProvenAddress(conn, provenAddress);
             });
             NotifyDevicesChanged(); // waiting becomes connected

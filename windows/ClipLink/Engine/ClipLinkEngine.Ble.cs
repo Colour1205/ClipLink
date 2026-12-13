@@ -17,6 +17,7 @@ public sealed partial class ClipLinkEngine
     private static readonly TimeSpan BleTickEvery = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan BleConnectTimeout = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan FreshAdvert = TimeSpan.FromSeconds(10);
+    private const int MaxBleDials = 2;
 
     // Replaced when the engine runs (TryRun), so the count starts then.
     private BleFallbackClock bleClock = new(DateTime.UtcNow);
@@ -24,15 +25,15 @@ public sealed partial class ClipLinkEngine
     private readonly ScanDuty scanDuty = new();
     private readonly object scanDutyGate = new();
     private readonly AddressCooldown bleCooldown = new();
-    // Advertising addresses being dialled now.
-    private readonly ConcurrentDictionary<ulong, byte> bleDialing = new();
+    // Advertising addresses being dialled now, each with whether a token
+    // matched (else it holds the tokenless budget).
+    private readonly ConcurrentDictionary<ulong, bool> bleDialing = new();
+    private readonly TokenlessBudget tokenlessBudget = new();
     // The last rate measured on a BLE link per peer in this run: a new link's
     // picture cap starts from it.
     private readonly ConcurrentDictionary<string, double> bleRates = new();
     // Released to run the loop at once (an IP dial just failed).
     private readonly SemaphoreSlim bleWake = new(0, 1);
-
-    private IBleKeys BleKeys => options.BleKeys ?? NoBleKeys.Instance;
 
     private async Task BleLoop(CancellationToken token)
     {
@@ -120,18 +121,10 @@ public sealed partial class ClipLinkEngine
                 // Not a candidate's: a stranger's, or a device already linked.
                 target = candidates.FirstOrDefault(id => BleKeys.KeysOf(id).Any(key => AdvertToken.Matches(key, advert.Token)));
                 if (target == null) return;
+                tokenlessBudget.TokenMatched(now);
             }
-            else if (!bleCooldown.TryUse(advert.Address, now))
-            {
-                return;
-            }
+            if (!TryReserveBleDial(advert, target, now)) return;
             lock (scanDutyGate) scanDuty.Hit(now);
-            if (!bleDialing.TryAdd(advert.Address, 0)) return;
-            if (target != null && !connectingTo.TryAdd(target, 0))
-            {
-                bleDialing.TryRemove(advert.Address, out _);
-                return;
-            }
             _ = Task.Run(() => DialBle(advert, target));
         }
         catch (Exception ex)
@@ -140,23 +133,61 @@ public sealed partial class ClipLinkEngine
         }
     }
 
+    // A dial slot for advert: at most MaxBleDials at once, one per address,
+    // the token's candidate not being dialled already, and a tokenless one
+    // within TokenlessBudget and AddressCooldown. ReleaseBleDial gives it back.
+    private bool TryReserveBleDial(BleAdvert advert, string? target, DateTime now)
+    {
+        lock (bleDialing)
+        {
+            if (bleDialing.Count >= MaxBleDials || bleDialing.ContainsKey(advert.Address)) return false;
+            if (target != null)
+            {
+                if (!connectingTo.TryAdd(target, 0)) return false;
+            }
+            else
+            {
+                if (bleCooldown.IsCooling(advert.Address, now) || !tokenlessBudget.TryStart(now)) return false;
+                bleCooldown.TryUse(advert.Address, now);
+            }
+            bleDialing[advert.Address] = target != null;
+            return true;
+        }
+    }
+
+    private void ReleaseBleDial(BleAdvert advert)
+    {
+        lock (bleDialing)
+        {
+            if (bleDialing.TryRemove(advert.Address, out bool tokened) && !tokened) tokenlessBudget.Done();
+        }
+    }
+
     // target: the candidate the token matched, already reserved in
     // connectingTo; null for a tokenless advert, whose device is known only
-    // after Ident.
+    // after Ident. Whatever goes wrong, the link is closed unless the
+    // handshake handed it on.
     private async Task DialBle(BleAdvert advert, string? target)
     {
         string? reserved = target;
+        IBlePacketLink? link = null;
+        BleStream? stream = null;
+        bool handedOff = false;
         try
         {
-            if (await ConnectBle(advert, target) is not { } link) return;
-            var stream = new BleStream(link);
-            string? peer = await IdentBle(stream, target);
+            link = await ConnectBle(advert, target);
+            if (link == null) return;
+            stream = new BleStream(link);
+            string? signer = null;
+            string? peer = await IdentBle(stream, target, id => signer = id);
             if (peer == null)
             {
                 Console.WriteLine($"[ble] Ident failed with {advert.Address:x12}");
                 stream.Close(CloseReason.Ident);
                 bleCooldown.Skip(advert.Address, DateTime.UtcNow);
-                if (target != null) bleBackoff.Failed(target, DateTime.UtcNow);
+                // Only a failure after a valid P1 is the peer's: a token alone
+                // may be a stranger's replay of its advert.
+                if (signer != null) bleBackoff.Failed(signer, DateTime.UtcNow);
                 return;
             }
             if (peer != reserved)
@@ -170,7 +201,7 @@ public sealed partial class ClipLinkEngine
                 reserved = peer;
             }
             link.Identified();
-            await HandshakeBle(stream, peer);
+            handedOff = await HandshakeBle(stream, peer);
         }
         catch (Exception ex)
         {
@@ -178,8 +209,13 @@ public sealed partial class ClipLinkEngine
         }
         finally
         {
+            if (!handedOff)
+            {
+                if (stream != null) stream.Close(CloseReason.Normal);
+                else link?.Dispose();
+            }
             if (reserved != null) connectingTo.TryRemove(reserved, out _);
-            bleDialing.TryRemove(advert.Address, out _);
+            ReleaseBleDial(advert);
         }
     }
 
@@ -206,7 +242,8 @@ public sealed partial class ClipLinkEngine
     }
 
     // Ident against every trusted device's keys, the token's device first.
-    private async Task<string?> IdentBle(BleStream stream, string? target)
+    // p1Matched: told whose key signed P1.
+    private async Task<string?> IdentBle(BleStream stream, string? target, Action<string> p1Matched)
     {
         var keys = BleKeys;
         if (keys.KeyInUse is not { } ownKey) return null;
@@ -217,12 +254,14 @@ public sealed partial class ClipLinkEngine
             .SelectMany(id => keys.KeysOf(id).Select(key => new PeerKey(id, key)))
             .ToList();
         if (peerKeys.Count == 0) return null;
-        return await CentralIdent.RunAsync(stream, ownKey, peerKeys, stopping.Token);
+        return await CentralIdent.RunAsync(stream, ownKey, peerKeys, stopping.Token, p1Matched);
     }
 
     // The ClipLink handshake over the identified stream. Kept only when the
     // answer is the trusted device Ident found; strangers never get a request.
-    private async Task HandshakeBle(BleStream stream, string peer)
+    // True once the stream is dealt with: handed on, or closed here. False
+    // only when it throws.
+    private async Task<bool> HandshakeBle(BleStream stream, string peer)
     {
         var link = LinkPolicy.Ble(new LinkRate(bleRates.TryGetValue(peer, out double rate) ? rate : null));
         PeerConnection? conn = null;
@@ -234,7 +273,7 @@ public sealed partial class ClipLinkEngine
                 isBlocked: blockStore.IsBlocked, protocol: options.Protocol, caps: options.Caps, cancellationToken: timeout.Token,
                 acceptsStrangers: () => false, link: link);
         }
-        catch (Exception ex) when (ex is OperationCanceledException or IOException)
+        catch (Exception ex)
         {
             Console.WriteLine($"[ble] handshake with {DeviceLabel.ShortId(peer)} didn't finish: {ex.GetType().Name}");
         }
@@ -245,13 +284,13 @@ public sealed partial class ClipLinkEngine
             if (conn != null) conn.Close();
             else stream.Close(CloseReason.Normal);
             bleBackoff.Failed(peer, DateTime.UtcNow);
-            return;
+            return true;
         }
         bleBackoff.Succeeded(peer);
         if (!bleOn)
         {
             conn.Close(); // switched off while it was being dialled
-            return;
+            return true;
         }
         conn.Disconnected += () =>
         {
@@ -259,5 +298,6 @@ public sealed partial class ClipLinkEngine
         };
         Console.WriteLine($"[ble] linked to {DeviceLabel.ShortId(peer)} over Bluetooth");
         HandleNewConnection(conn, null);
+        return true;
     }
 }

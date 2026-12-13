@@ -235,6 +235,7 @@ public sealed partial class ClipLinkEngine : IDisposable
             historyFloors = HistoryFloors.ForLabel(label);
             blockStore = new BlockStore(label);
             passphraseKeyStore = new PassphraseKeyStore(label);
+            bleKeyStore = new BleKeyStore(label);
             // Before anything starts, discovery included: a hidden PC sends no first beacon.
             discoverabilityStore = new DiscoverabilityStore(label);
             deviceName = new DeviceNameStore(label);
@@ -307,11 +308,13 @@ public sealed partial class ClipLinkEngine : IDisposable
                     RaisePairingResolved(abandoned.Value.conn.PeerDeviceId, PairingDecision.Abandoned);
                 }
                 clipboardSync.Stop();
+                // Drained links first: an IP link closing below can't bring
+                // one back then (PromoteDrained checks stopping too).
+                CloseDrainingLinks();
                 foreach (var conn in connectionsByDeviceId.Values)
                 {
                     conn.Close();
                 }
-                CloseDrainingLinks();
             }
             localCopies.Writer.TryComplete();
             // History is written in the background (see HistoryAccess.saveHistory):
@@ -520,8 +523,9 @@ public sealed partial class ClipLinkEngine : IDisposable
 
             // connect only if the other device is in the trust store, and when its key
             // sorts first or it is due the dial fallback: see DialDecision
-            if (connectionsByDeviceId.ContainsKey(other_device_id)) dialFallback.Connected(other_device_id);
-            if (DialDecision.ShouldDial(blocked, connectionsByDeviceId.ContainsKey(other_device_id), isTrusted,
+            // A device on BLE only is still dialled: IP takes over (design section 1).
+            if (HasIpLink(other_device_id)) dialFallback.Connected(other_device_id);
+            if (DialDecision.ShouldDial(blocked, HasIpLink(other_device_id), isTrusted,
                     other_device_id, ownId,
                     () => dialFallback.Due(other_device_id),
                     () => connectingTo.TryAdd(other_device_id, 0)))
@@ -560,7 +564,7 @@ public sealed partial class ClipLinkEngine : IDisposable
             try
             {
                 var attempts = trustStore.GetTrustedDevicesWithAddress()
-                    .Where(device => !connectionsByDeviceId.ContainsKey(device.PublicKey)
+                    .Where(device => !HasIpLink(device.PublicKey)
                         && string.CompareOrdinal(device.PublicKey, ownId) < 0
                         && connectingTo.TryAdd(device.PublicKey, 0))
                     .Select(async device =>

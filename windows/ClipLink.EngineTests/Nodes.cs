@@ -223,6 +223,20 @@ internal sealed class RawPeer : IDisposable
         var client = new TcpClient();
         await client.ConnectAsync(IPAddress.Loopback, port ?? node.Port);
         conn = await PeerConnection.CreateAsync(client, Identity, new TrustStore(label), new PassphraseKeyStore(label), "raw peer", protocol: protocol, caps: caps);
+        Listen();
+    }
+
+    // Takes the node's dial on listener instead (the node must trust this
+    // peer at that address).
+    public async Task AcceptAsync(TcpListener listener)
+    {
+        var client = await listener.AcceptTcpClientAsync();
+        conn = await PeerConnection.CreateAsync(client, Identity, new TrustStore(label), new PassphraseKeyStore(label), "raw peer");
+        Listen();
+    }
+
+    private void Listen()
+    {
         Assert.NotNull(conn);
         conn!.MessageReceived += msg =>
         {
