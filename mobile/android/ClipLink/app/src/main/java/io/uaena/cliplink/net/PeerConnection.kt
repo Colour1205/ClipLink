@@ -274,6 +274,29 @@ class PeerConnection private constructor(
     override fun close(reason: String) = finish(reason)
 
     /**
+     * For a connection nothing reads yet - a pairing request waiting for an
+     * answer: whether the peer has hung up. Waits at most a moment, and any
+     * bytes the peer sent stay for the read loop. Never call it once the read
+     * loop runs, nor from two threads at once.
+     */
+    fun peerHungUpWhileWaiting(): Boolean {
+        if (closed.get()) return true
+        return try {
+            socket.soTimeout = HANG_UP_CHECK_MS
+            !reader.hasMore()
+        } catch (e: SocketTimeoutException) {
+            false // still there, saying nothing
+        } catch (e: Exception) {
+            true // reset, or closed under us
+        } finally {
+            try {
+                socket.soTimeout = 0
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    /**
      * Idempotent and safe from either side of the race - the read loop's
      * `finally` and an explicit [close] routinely both land here. Firing
      * onDisconnected twice would make the sync manager evict a connection it
@@ -315,6 +338,9 @@ class PeerConnection private constructor(
          */
         private const val HEARTBEAT_INTERVAL_MS = 3000L
         private const val HEARTBEAT_TIMEOUT_MS = 9000L
+
+        /** How long [peerHungUpWhileWaiting] waits for the socket to say anything. */
+        private const val HANG_UP_CHECK_MS = 1
 
         /**
          * How long the read loop may sit waiting for its handler - say, while

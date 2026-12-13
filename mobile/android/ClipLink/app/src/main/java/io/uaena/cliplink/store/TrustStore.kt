@@ -112,6 +112,15 @@ class TrustStore(context: Context) : TrustCheck {
         return true
     }
 
+    /**
+     * Drops [publicKey]'s cached address if it is still [address]: another
+     * device answered there, so it is no longer this one's. Trust and name stay.
+     */
+    @Synchronized
+    fun forgetAddress(publicKey: String, address: String) {
+        all().withoutAddress(publicKey, address)?.let(::save)
+    }
+
     @Synchronized
     fun untrust(publicKey: String) = save(all().filterNot { it.publicKey == publicKey })
 
@@ -156,4 +165,14 @@ internal fun List<TrustedDevice>.withName(publicKey: String, name: String?): Lis
     val index = indexOfFirst { it.publicKey == publicKey }
     if (index < 0 || this[index].name == name) return null
     return toMutableList().also { it[index] = it[index].copy(name = name) }
+}
+
+/**
+ * [TrustStore.forgetAddress]'s change: the list without [publicKey]'s cached
+ * address, or null when it has a different one, none, or isn't trusted.
+ */
+internal fun List<TrustedDevice>.withoutAddress(publicKey: String, address: String): List<TrustedDevice>? {
+    val index = indexOfFirst { it.publicKey == publicKey }
+    if (index < 0 || this[index].address != address) return null
+    return toMutableList().also { it[index] = it[index].copy(address = null) }
 }

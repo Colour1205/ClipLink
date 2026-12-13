@@ -433,6 +433,7 @@ class ClipLinkEngine(context: Context) {
                     refreshDevices()
                     syncManager.tidyTransfers()
                     expireStalePairingRequest()
+                    dropHungUpPairingRequest()
                 }
             }
         }
@@ -740,7 +741,7 @@ class ClipLinkEngine(context: Context) {
             // The other device should dial; if it has not after a while it does not trust
             // this one, and the dial from here is what asks it (see DialFallback).
             if (losesTieBreaker(beacon.deviceId) && !dialFallback.due(beacon.deviceId)) return
-            connectToAddress(beacon.senderIp, beacon.tcpPort)
+            connectToAddress(beacon.senderIp, beacon.tcpPort, DialOrigin.Automatic(beacon.deviceId))
         } finally {
             connectingTo.remove(beacon.deviceId)
         }
@@ -921,9 +922,10 @@ class ClipLinkEngine(context: Context) {
      * (its Activity recreated during pairing, say): the connect and the
      * handshake block in socket calls a cancellation can't interrupt, and a
      * connection finished after its caller was cancelled would be dropped
-     * with its socket still open.
+     * with its socket still open. [origin] says who asked for the dial: an
+     * automatic one answered by a stranger ends quietly (see [DialOrigin]).
      */
-    private suspend fun connectToAddress(address: String, port: Int): Boolean =
+    private suspend fun connectToAddress(address: String, port: Int, origin: DialOrigin): Boolean =
         withContext(Dispatchers.IO + NonCancellable) {
             val socket = Socket()
             try {
@@ -949,9 +951,37 @@ class ClipLinkEngine(context: Context) {
                 closeQuietly(socket)
                 null
             } ?: return@withContext false
+            if (!keepsAnswer(conn, address, origin)) return@withContext false
             handleNewConnection(conn, address, inbound = false)
             true
         }
+
+    /**
+     * False when a stranger answered an automatic dial meant for another
+     * device - an address DHCP has handed on - and was closed: it never asked
+     * to pair, so no request, prompt or notification. Either way a wrong
+     * answer means the expected device's cached address is no longer its own.
+     */
+    private fun keepsAnswer(conn: PeerConnection, address: String, origin: DialOrigin): Boolean {
+        if (origin !is DialOrigin.Automatic || !origin.wrongAnswer(conn.peerDeviceId)) return true
+        return try {
+            trustStore.forgetAddress(origin.expectedId, address)
+            val answer = origin.judge(conn.peerDeviceId, trustStore.isTrusted(conn.peerDeviceId))
+            val who = "$address answered as ${shortIdOf(conn.peerDeviceId)}, not ${shortIdOf(origin.expectedId)}"
+            if (answer == DialAnswer.Keep) {
+                log("$who - a trusted device, kept")
+                true
+            } else {
+                conn.close("not the device dialled")
+                log("$who - closed it and cleared that stale address")
+                false
+            }
+        } catch (e: Throwable) {
+            conn.close("couldn't be checked")
+            log("couldn't check who answered at $address: ${describeError(e)}")
+            false
+        }
+    }
 
     /**
      * The single funnel for every freshly created connection, whichever of
@@ -1185,6 +1215,20 @@ class ClipLinkEngine(context: Context) {
         rejectPairing(expired = true)
     }
 
+    /**
+     * Drops a request whose device has hung up - one that dialled this
+     * device by mistake and closed on finding it a stranger - so its prompt
+     * and notification don't outlive it. Checked under the pairing lock: no
+     * Trust can start the read loop on that socket mid-check.
+     */
+    private fun dropHungUpPairingRequest() {
+        val gone = synchronized(pairingLock) {
+            pendingPairingConnection?.takeIf { it.peerHungUpWhileWaiting() }?.peerDeviceId
+        } ?: return
+        log("a pairing request was dropped - ${shortIdOf(gone)} hung up")
+        rejectPairing(expecting = gone, expired = true)
+    }
+
     /** Runs [action] on the alerts, if any: a notification that can't be posted must never break pairing. */
     private fun alert(action: PairingAlerts.() -> Unit) {
         val alerts = pairingAlerts ?: return
@@ -1215,7 +1259,7 @@ class ClipLinkEngine(context: Context) {
                 // actually heard a beacon from is both likelier to work and
                 // cheaper, so it goes first.
                 for (candidate in addressCandidatesFor(device.publicKey, address)) {
-                    if (connectToAddress(candidate, Protocol.TCP_PORT)) break
+                    if (connectToAddress(candidate, Protocol.TCP_PORT, DialOrigin.Automatic(device.publicKey))) break
                 }
             } finally {
                 connectingTo.remove(device.publicKey)
@@ -1324,7 +1368,7 @@ class ClipLinkEngine(context: Context) {
                 return "$who has no address. Trust it in Devices if it's on this network."
             }
             for (candidate in candidates) {
-                if (connectToAddress(candidate, Protocol.TCP_PORT)) {
+                if (connectToAddress(candidate, Protocol.TCP_PORT, DialOrigin.User)) {
                     return "Reached $candidate. Accept on both devices."
                 }
             }
@@ -1335,7 +1379,7 @@ class ClipLinkEngine(context: Context) {
         // address if it's reachable", so treat the raw input AS that
         // address directly rather than (as this used to) silently
         // misreading it as a bare device key with nowhere to dial.
-        if (connectToAddress(trimmed, Protocol.TCP_PORT)) {
+        if (connectToAddress(trimmed, Protocol.TCP_PORT, DialOrigin.User)) {
             return "Reached $trimmed. Accept on both devices."
         }
         return "Couldn't reach $trimmed."
@@ -1475,7 +1519,7 @@ class ClipLinkEngine(context: Context) {
         // Nameless until a connection to it proves its session.
         trustStore.trust(deviceId, beacon?.senderIp)
         refreshDevices()
-        scope.launch { beacon?.let { connectToAddress(it.senderIp, it.tcpPort) } }
+        scope.launch { beacon?.let { connectToAddress(it.senderIp, it.tcpPort, DialOrigin.User) } }
     }
 
     /** No longer paired: its trust goes, and what it deleted while it kept 25 items with it. */
