@@ -54,6 +54,9 @@ const DISCOVERABILITY_KEY = 'discoverability';
 // onboarding/OnboardingSheet.ets). Until it is, the app reads no clipboard,
 // asks for no permission and starts no networking.
 const PRIVACY_AGREED_KEY = 'privacy_agreed';
+// The Bluetooth LE fallback (ble/BleController.ets). On by default: it runs
+// once ACCESS_BLUETOOTH is granted too (see ble/BleGate.ets).
+const BLE_FALLBACK_KEY = 'ble_fallback';
 
 function fileThere(path: string): boolean {
   try {
@@ -281,6 +284,16 @@ export class DeviceSettings {
     const prefs = await this.getPrefs(context);
     prefs.putSync(DISCOVERABILITY_KEY, mode);
     await prefs.flush();
+  }
+
+  // Synchronous so the first start after the page shows already follows it.
+  getBleFallbackSync(context: common.UIAbilityContext): boolean {
+    const prefs = preferences.getPreferencesSync(context, { name: PREFERENCES_NAME });
+    return prefs.getSync(BLE_FALLBACK_KEY, true) as boolean;
+  }
+
+  setBleFallback(context: common.UIAbilityContext, value: boolean): Promise<void> {
+    return this.setBool(context, BLE_FALLBACK_KEY, value);
   }
 
   async getTailscaleIp(context: common.UIAbilityContext): Promise<string> {

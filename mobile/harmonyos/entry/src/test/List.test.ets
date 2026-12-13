@@ -37,6 +37,7 @@ import bleSegmentsTest from './BleSegments.test';
 import linkPolicyTest from './LinkPolicy.test';
 import bleLinkTest from './BleLink.test';
 import bleFallbackTest from './BleFallback.test';
+import bleGateTest from './BleGate.test';
 
 export default function testsuite() {
   localUnitTest();
@@ -78,4 +79,5 @@ export default function testsuite() {
   linkPolicyTest();
   bleLinkTest();
   bleFallbackTest();
+  bleGateTest();
 }

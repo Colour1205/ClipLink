@@ -743,6 +743,18 @@
     {
       "name": "privacy_url",
       "value": "https://cliplink.uaena.io/zh/privacy.html"
+    },
+    {
+      "name": "ACCESS_BLUETOOTH_reason",
+      "value": "没有共同网络时，ClipLink 通过蓝牙与你信任的设备保持同步。"
+    },
+    {
+      "name": "onb_bluetooth",
+      "value": "蓝牙"
+    },
+    {
+      "name": "me_bluetooth_title",
+      "value": "蓝牙"
     }
   ]
 }

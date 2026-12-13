@@ -8,6 +8,7 @@
 import { access } from '@kit.ConnectivityKit';
 import { PeerBleKey } from './BleBytes';
 import { BleHost } from './BleHost';
+import { Startable } from './BleGate';
 import { BleRadio } from './BleRadio';
 import { BleSighting } from './BleScanner';
 import { ServerPipe } from './BleGattServer';
@@ -31,7 +32,7 @@ function keysFor(ring: BleKeyRing, own: Uint8Array, first: string | null): Ident
   return { own: own, peers: front.concat(rest) };
 }
 
-export class BleController {
+export class BleController implements Startable {
   private host: BleHost;
   private ring: () => BleKeyRing;
   private random: RandomBytes;

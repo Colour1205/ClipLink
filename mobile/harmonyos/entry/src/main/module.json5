@@ -44,6 +44,19 @@
         }
       },
       {
+        // user_grant, asked for by the first-launch sheet or the Me switch
+        // (ble/BluetoothPermission.ets). The BLE fallback runs only while
+        // ClipLink is in front, so "inuse".
+        "name": "ohos.permission.ACCESS_BLUETOOTH",
+        "reason": "$string:ACCESS_BLUETOOTH_reason",
+        "usedScene": {
+          "when": "inuse",
+          "abilities": [
+            "EntryAbility"
+          ]
+        }
+      },
+      {
         "name": "ohos.permission.INTERNET"
       },
       {

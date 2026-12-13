@@ -743,6 +743,18 @@
     {
       "name": "privacy_url",
       "value": "https://cliplink.uaena.io/privacy.html"
+    },
+    {
+      "name": "ACCESS_BLUETOOTH_reason",
+      "value": "ClipLink uses Bluetooth to keep your trusted devices in sync when there is no network between them."
+    },
+    {
+      "name": "onb_bluetooth",
+      "value": "Bluetooth"
+    },
+    {
+      "name": "me_bluetooth_title",
+      "value": "Bluetooth"
     }
   ]
 }

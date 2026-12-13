@@ -11,7 +11,7 @@ interface PillState {
   onTap: () => void;
 }
 
-// Step 3: the two things ClipLink can ask for, each with its own Allow. Both
+// Step 3: the three things ClipLink can ask for, each with its own Allow. All
 // can be left off; Me has the same switches.
 @Component
 export struct PermissionsStep {
@@ -20,8 +20,10 @@ export struct PermissionsStep {
   @Prop accentTint: ResourceColor = Color.Gray;
   @Prop clipboardAllowed: boolean = false;
   @Prop notifyAllowed: boolean = false;
+  @Prop bluetoothAllowed: boolean = false;
   onAllowClipboard: () => void = () => {};
   onAllowNotify: () => void = () => {};
+  onAllowBluetooth: () => void = () => {};
   onDone: () => void = () => {};
   @State private shown: boolean = false;
 
@@ -70,6 +72,12 @@ export struct PermissionsStep {
         Row({ space: 14 }) {
           onbRowLead($r('app.media.ic_onb_bell'), $r('app.string.me_notify_received_title'), $r('app.string.onb_notify_sub'))
           this.pill({ allowed: this.notifyAllowed, onTap: () => { this.onAllowNotify(); } })
+        }
+        .width('100%').constraintSize({ minHeight: 56 }).padding({ left: 16, right: 14, top: 12, bottom: 12 })
+        onbDivider()
+        Row({ space: 14 }) {
+          onbRowLead($r('app.media.ic_onb_bluetooth'), $r('app.string.onb_bluetooth'), '')
+          this.pill({ allowed: this.bluetoothAllowed, onTap: () => { this.onAllowBluetooth(); } })
         }
         .width('100%').constraintSize({ minHeight: 56 }).padding({ left: 16, right: 14, top: 12, bottom: 12 })
       }

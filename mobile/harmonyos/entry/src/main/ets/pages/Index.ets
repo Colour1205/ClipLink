@@ -110,6 +110,8 @@ import { AutoConnectPage } from '../ui/AutoConnectPage';
 import socket from '@ohos.net.socket';
 import { BleController } from '../ble/BleController';
 import { makeBleController } from '../ble/BleAppWiring';
+import { BleGate } from '../ble/BleGate';
+import { isBluetoothGranted, requestBluetooth } from '../ble/BluetoothPermission';
 import { BleKeyStore } from '../identity/BleKeyStore';
 import { BleKeyExchange } from '../networking/BleKeyExchange';
 
@@ -1068,6 +1070,9 @@ struct Index {
   private bleKeys: BleKeyStore = new BleKeyStore();
   private bleKeyExchange: BleKeyExchange = new BleKeyExchange(this.bleKeys);
   private bleController: BleController | null = null;
+  // Starts and stops it: the Me switch, the permission and the page in view.
+  private bleGate: BleGate = new BleGate();
+  @State bleSwitchOn: boolean = false;
   private fileStore: FileStore | null = null;
   // "Share to ClipLink" (see drainPendingShares): true while a batch is
   // being synced, and the eventHub listener EntryAbility's shares wake.
@@ -1164,6 +1169,7 @@ struct Index {
   @State onboardingStep: number = ONB_WELCOME;
   @State onbClipboardAllowed: boolean = false;
   @State onbNotifyAllowed: boolean = false;
+  @State onbBluetoothAllowed: boolean = false;
 
   aboutToAppear(): void {
     this.immersiveSupported = uiMaterial.isImmersiveMaterialSupported();
@@ -1647,6 +1653,9 @@ struct Index {
   // stop(), and a failed bind is retried once rather than swallowed.
   onPageShow(): void {
     this.strangers.change(() => { this.appVisible = true; });
+    // The permission can have been given or taken away in Settings meanwhile.
+    if (this.privacyAgreed) this.refreshBleGate();
+    this.bleGate.setVisible(true);
     // Back in view with a request waiting that only got a notification: the
     // dialog takes over, and the notification goes.
     this.cancelPairingNotification();
@@ -1656,7 +1665,6 @@ struct Index {
     if (!this.privacyAgreed) return;
     void this.restartDiscovery();
     void this.reconnectOffLanPeers();
-    this.bleController?.start();
     this.refreshLocalAddresses();
     // The phone may have been renamed in Settings while ClipLink was in the
     // background - with no override set, that's the name to go by now.
@@ -1682,7 +1690,7 @@ struct Index {
   // so say so with a notification.
   onPageHide(): void {
     this.strangers.change(() => { this.appVisible = false; });
-    this.bleController?.stop();
+    this.bleGate.setVisible(false);
     if (this.pendingPairingConn !== null) void this.postPairingNotification();
   }
 
@@ -2386,6 +2394,7 @@ struct Index {
     this.privacyAgreed = true;
     this.autoCapture = this.autoCaptureWanted && isPasteboardReadGranted();
     this.onbClipboardAllowed = this.autoCapture;
+    this.onbBluetoothAllowed = this.deviceSettings.getBleFallbackSync(context) && isBluetoothGranted();
     this.onboardingStep = ONB_PERMISSIONS;
     try {
       await this.deviceSettings.setPrivacyAgreed(context, true);
@@ -2433,6 +2442,10 @@ struct Index {
     await this.deviceSettings.setNotifyReceived(getContext(this) as common.UIAbilityContext, true);
   }
 
+  private async allowBluetoothFromOnboarding(): Promise<void> {
+    this.onbBluetoothAllowed = await this.setBleFallback(true);
+  }
+
   private async notificationsEnabled(): Promise<boolean> {
     try {
       return await notificationManager.isNotificationEnabled();
@@ -2457,12 +2470,14 @@ struct Index {
       accentTint: this.accentTint(),
       clipboardAllowed: this.onbClipboardAllowed,
       notifyAllowed: this.onbNotifyAllowed,
+      bluetoothAllowed: this.onbBluetoothAllowed,
       onWebsite: () => { this.openWebsite(); },
       onPolicy: () => { this.openPrivacyPolicy(); },
       onAgree: () => { void this.agreeToPrivacy(); },
       onDisagree: () => { this.declinePrivacy(); },
       onAllowClipboard: () => { void this.allowClipboardFromOnboarding(); },
       onAllowNotify: () => { void this.allowNotifyFromOnboarding(); },
+      onAllowBluetooth: () => { void this.allowBluetoothFromOnboarding(); },
       onDone: () => { this.onboardingShown = false; },
     })
   }
@@ -2682,7 +2697,27 @@ struct Index {
       connectingTo: this.connectingTo,
       log: (message: string) => { netLog(message); },
     });
-    if (this.appVisible) this.bleController.start();
+    this.refreshBleGate();
+    this.bleGate.attach(this.bleController);
+  }
+
+  // The Me switch and the permission, read again. Never asks.
+  private refreshBleGate(): void {
+    const context = getContext(this) as common.UIAbilityContext;
+    this.bleGate.setChoice(this.deviceSettings.getBleFallbackSync(context), isBluetoothGranted());
+    this.bleSwitchOn = this.bleGate.switchedOn;
+  }
+
+  // The Me switch, and the first-launch sheet's Allow. Turning it on asks for
+  // the permission if it is not held; a refusal puts the switch back.
+  private async setBleFallback(value: boolean): Promise<boolean> {
+    const context = getContext(this) as common.UIAbilityContext;
+    this.bleSwitchOn = value;
+    this.bleGate.setWanted(value);
+    await this.deviceSettings.setBleFallback(context, value);
+    if (value) this.bleGate.setGranted(isBluetoothGranted() || (await requestBluetooth(context)));
+    this.bleSwitchOn = this.bleGate.switchedOn;
+    return this.bleSwitchOn;
   }
 
   // Off-LAN reconnect: for trusted peers whose only known address is a
@@ -8747,6 +8782,13 @@ struct Index {
           isOn: this.notifyReceived,
           icon: $r('app.media.ic_settings_bell'),
           onChange: (isOn: boolean) => { void this.setNotifyReceived(isOn); },
+        })
+        Divider().color($r('sys.color.comp_divider'))
+        this.settingsSwitchRow({
+          title: $r('app.string.me_bluetooth_title'),
+          isOn: this.bleSwitchOn,
+          icon: $r('app.media.ic_settings_bluetooth'),
+          onChange: (isOn: boolean) => { void this.setBleFallback(isOn); },
         })
         // No "Keep syncing in the background" (Android's keepAlive): the
         // only continuous-task mode open to apps, multiDeviceConnection,

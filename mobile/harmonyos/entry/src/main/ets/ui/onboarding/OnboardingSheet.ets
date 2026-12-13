@@ -51,12 +51,14 @@ export struct OnboardingSheet {
   @Prop accentTint: ResourceColor = Color.Gray;
   @Prop clipboardAllowed: boolean = false;
   @Prop notifyAllowed: boolean = false;
+  @Prop bluetoothAllowed: boolean = false;
   onWebsite: () => void = () => {};
   onPolicy: () => void = () => {};
   onAgree: () => void = () => {};
   onDisagree: () => void = () => {};
   onAllowClipboard: () => void = () => {};
   onAllowNotify: () => void = () => {};
+  onAllowBluetooth: () => void = () => {};
   onDone: () => void = () => {};
 
   // A new step comes in from the right while the old one leaves to the left.
@@ -110,8 +112,10 @@ export struct OnboardingSheet {
             accentTint: this.accentTint,
             clipboardAllowed: this.clipboardAllowed,
             notifyAllowed: this.notifyAllowed,
+            bluetoothAllowed: this.bluetoothAllowed,
             onAllowClipboard: () => { this.onAllowClipboard(); },
             onAllowNotify: () => { this.onAllowNotify(); },
+            onAllowBluetooth: () => { this.onAllowBluetooth(); },
             onDone: () => { this.onDone(); },
           })
             .transition(this.stepEffect())
