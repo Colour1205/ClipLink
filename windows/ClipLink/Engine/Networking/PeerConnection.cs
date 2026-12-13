@@ -25,7 +25,7 @@ public class PeerConnection
     private const int HeartbeatIntervalMs = 5000;
     private const int HeartbeatTimeoutMs = 15000;
 
-    private readonly TcpClient client;
+    private readonly ILinkTransport transport;
     private readonly LineReader reader;
     // Lines are written straight to the stream (see Send) - the handshake's
     // StreamWriter flushes every write, so it never holds anything back.
@@ -39,6 +39,10 @@ public class PeerConnection
     private readonly AesGcm decryptor;
     private readonly object encryptGate = new();
     private DateTime lastActivityAt = DateTime.UtcNow;
+    // reader.BytesRead at the last heartbeat: any bytes read since count as
+    // activity, so a long line arriving slowly (a picture over BLE) isn't
+    // taken for a dead peer.
+    private long bytesReadAtTick;
     private System.Threading.Timer? heartbeatTimer;
     // Writes aren't safe for concurrent calls - without this, the
     // heartbeat timer's own Send(ping) can race a real Send() from, say,
@@ -109,7 +113,7 @@ public class PeerConnection
     // The address this connection runs over, read when it was created (the
     // socket may be closed by the time anyone asks): what the Devices list
     // shows for a connected device. Null if it couldn't be read.
-    public string? RemoteAddress { get; }
+    public string? RemoteAddress => transport.RemoteAddress;
 
     // What this link carries (see LinkPolicy): TCP everything, BLE text and
     // pictures under its cap.
@@ -118,6 +122,10 @@ public class PeerConnection
     // A BLE link's lines wait here, in two lanes (see LinkOutbox); null on TCP,
     // whose lines are written as they come.
     private readonly LinkOutbox? outbox;
+
+    // Whether a BLE line is being written or waits: a draining link closes
+    // only once this is false.
+    public bool OutboxBusy => outbox?.Busy == true;
 
     // Each decrypted message, as text. For whoever only wants strings (the
     // tests' scripted peers); the engine uses MessageHandler.
@@ -163,11 +171,11 @@ public class PeerConnection
     private HashSet<string>? sentNonces = new();
     private readonly object sentNoncesGate = new(); // Send runs off the read loop
 
-    private PeerConnection(TcpClient client, LineReader reader, Stream stream, byte[] sessionKey, string peerDeviceId, bool wasAlreadyTrusted, bool newlyTrustedViaPassphrase, string? peerDeviceName, int peerProtocol, int ownProtocol, IReadOnlyList<string>? peerCaps, IReadOnlyList<string> ownCaps, LinkPolicy link)
+    private PeerConnection(ILinkTransport transport, LineReader reader, Stream stream, byte[] sessionKey, string peerDeviceId, bool wasAlreadyTrusted, bool newlyTrustedViaPassphrase, string? peerDeviceName, int peerProtocol, int ownProtocol, IReadOnlyList<string>? peerCaps, IReadOnlyList<string> ownCaps, LinkPolicy link)
     {
         Link = link;
         if (link.Transport == LinkTransport.Ble) outbox = new LinkOutbox(WriteLine, link.Rate);
-        this.client = client;
+        this.transport = transport;
         this.reader = reader;
         this.stream = stream;
         encryptor = new AesGcm(sessionKey, TagSize);
@@ -180,14 +188,6 @@ public class PeerConnection
         this.ownProtocol = ownProtocol;
         PeerCaps = peerCaps ?? Array.Empty<string>();
         this.ownCaps = ownCaps;
-        try
-        {
-            RemoteAddress = (client.Client.RemoteEndPoint as System.Net.IPEndPoint)?.Address.ToString();
-        }
-        catch (Exception)
-        {
-            // already closed or disposed - no address to show
-        }
     }
 
     // Performs the authenticated ECDH handshake described in HandshakeMessage.cs.
@@ -232,10 +232,15 @@ public class PeerConnection
     // accepts TCP and never answers.
     //
     // link: what the link carries (see LinkPolicy); TCP when not given.
-    public static async Task<PeerConnection?> CreateAsync(TcpClient client, DeviceIdentity myIdentity, TrustStore trustStore, PassphraseKeyStore passphraseKeyStore, string? myDeviceName = null, Action? answeredAsSelf = null, Func<string, bool>? isBlocked = null, int protocol = HandshakeMessage.CurrentProtocol, CancellationToken cancellationToken = default, IReadOnlyList<string>? caps = null, Func<bool>? acceptsStrangers = null, LinkPolicy? link = null)
+    public static Task<PeerConnection?> CreateAsync(TcpClient client, DeviceIdentity myIdentity, TrustStore trustStore, PassphraseKeyStore passphraseKeyStore, string? myDeviceName = null, Action? answeredAsSelf = null, Func<string, bool>? isBlocked = null, int protocol = HandshakeMessage.CurrentProtocol, CancellationToken cancellationToken = default, IReadOnlyList<string>? caps = null, Func<bool>? acceptsStrangers = null, LinkPolicy? link = null) =>
+        CreateAsync(new TcpLinkTransport(client), myIdentity, trustStore, passphraseKeyStore, myDeviceName, answeredAsSelf, isBlocked, protocol, cancellationToken, caps, acceptsStrangers, link);
+
+    // The same over any transport (a BLE link, say): the handshake and lines
+    // don't change.
+    public static async Task<PeerConnection?> CreateAsync(ILinkTransport transport, DeviceIdentity myIdentity, TrustStore trustStore, PassphraseKeyStore passphraseKeyStore, string? myDeviceName = null, Action? answeredAsSelf = null, Func<string, bool>? isBlocked = null, int protocol = HandshakeMessage.CurrentProtocol, CancellationToken cancellationToken = default, IReadOnlyList<string>? caps = null, Func<bool>? acceptsStrangers = null, LinkPolicy? link = null)
     {
         caps ??= HandshakeMessage.CurrentCaps;
-        Stream stream = client.GetStream();
+        Stream stream = transport.Stream;
         // Bytes, not a StreamReader, from the first line on: whatever the
         // peer sends straight after its handshake is already in this
         // reader's buffer, and Listen goes on from there.
@@ -331,7 +336,7 @@ public class PeerConnection
 
         byte[] sessionKey = ecdh.DeriveKeyFromHash(theirEcdh.PublicKey, HashAlgorithmName.SHA256);
 
-        return new PeerConnection(client, reader, stream, sessionKey, theirHandshake.IdentityPublicKey, effectivelyTrusted, passphraseVerified, DeviceNameStore.Normalize(theirHandshake.DeviceName),
+        return new PeerConnection(transport, reader, stream, sessionKey, theirHandshake.IdentityPublicKey, effectivelyTrusted, passphraseVerified, DeviceNameStore.Normalize(theirHandshake.DeviceName),
             HandshakeMessage.Normalize(theirHandshake.Protocol), protocol, theirHandshake.Caps, caps, link ?? LinkPolicy.Tcp);
     }
 
@@ -444,6 +449,9 @@ public class PeerConnection
         {
             StopHeartbeat();
             outbox?.Close();
+            // The link goes with its read loop: a BLE connection the OS keeps
+            // would otherwise stay up with nothing reading it.
+            transport.Close();
             CancelClosed();
             decryptor.Dispose(); // only ever used by this loop
             reader.Dispose();    // and so is this
@@ -456,9 +464,15 @@ public class PeerConnection
         heartbeatTimer = new System.Threading.Timer(_ =>
         {
             // Fire-and-forget - a send failure also surfaces via Listen()'s read
-            // loop dying. Not behind a BLE line being written: the outbox
-            // would only queue it.
-            if (outbox?.Busy != true) _ = Send(PingSentinel);
+            // loop dying. Not behind a line being written: on BLE the outbox
+            // would only queue it, on TCP it would wait for the write lock.
+            if (!SendBusy()) _ = Send(PingSentinel);
+            long bytesRead = reader.BytesRead;
+            if (bytesRead != bytesReadAtTick)
+            {
+                bytesReadAtTick = bytesRead;
+                lastActivityAt = DateTime.UtcNow;
+            }
             if ((DateTime.UtcNow - lastActivityAt).TotalMilliseconds > HeartbeatTimeoutMs)
             {
                 // Nothing at all (ping or real data) for HeartbeatTimeoutMs -
@@ -480,6 +494,15 @@ public class PeerConnection
         }, null, HeartbeatIntervalMs, HeartbeatIntervalMs);
     }
 
+    // Whether a line is being written now (or, on BLE, waits to be).
+    private bool SendBusy()
+    {
+        if (outbox != null) return outbox.Busy;
+        if (!writeLock.Wait(0)) return true;
+        writeLock.Release();
+        return false;
+    }
+
     private void StopHeartbeat()
     {
         heartbeatTimer?.Dispose();
@@ -489,18 +512,7 @@ public class PeerConnection
     // Whether the other end has closed the connection, found without reading
     // from it: a pending pairing request isn't read until it's accepted, so
     // nothing else notices its dialler hanging up.
-    public bool PeerHungUp()
-    {
-        try
-        {
-            var socket = client.Client;
-            return socket.Poll(0, SelectMode.SelectRead) && socket.Available == 0;
-        }
-        catch (Exception ex) when (ex is ObjectDisposedException or SocketException or NullReferenceException)
-        {
-            return true; // closed here already
-        }
-    }
+    public bool PeerHungUp() => transport.PeerHungUp();
 
     // Actively tears down the connection — used when a device gets untrusted
     // while still connected.
@@ -508,7 +520,7 @@ public class PeerConnection
     {
         StopHeartbeat();
         outbox?.Close();
-        client.Close();
+        transport.Close();
         CancelClosed();
     }
 

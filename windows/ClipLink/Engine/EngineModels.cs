@@ -60,6 +60,18 @@ public sealed record EngineOptions
     // For tests and tools only: how long a received batch waits with no new
     // member before the ones here go on the clipboard (see ReceivedBatches).
     public TimeSpan BatchQuiet { get; init; } = TimeSpan.FromSeconds(10);
+
+    // The BLE central the fallback dials with (the app's WinBleCentral; a
+    // fake in tests). Null: no BLE fallback.
+    public Ble.IBleCentral? BleCentral { get; init; }
+
+    // The BLE keys (see IBleKeys). Null: none, so no device is ever a BLE
+    // candidate.
+    public Ble.IBleKeys? BleKeys { get; init; }
+
+    // For tests only: how long a device goes without a link before it is a
+    // BLE candidate (see BleFallbackClock.Wait).
+    public TimeSpan BleFallbackWait { get; init; } = Ble.BleFallbackClock.Wait;
 }
 
 // A device's pairing payload - what the QR code and "copy pairing info" carry,
@@ -81,7 +93,9 @@ public record PairingInfo(string PublicKey, string? Address = null, string? Name
 // and even when silent, so it can be unblocked. ConnectedAddress: the address
 // the live connection runs over, only while there is one - the one address a
 // device card shows (Addresses is the full list, for the detail view).
-public record DeviceListing(string PublicKey, string? Name, bool Trusted, bool Connected, IReadOnlyList<string> Addresses, bool Blocked = false, string? ConnectedAddress = null, bool Waiting = false);
+// OverBluetooth: the live connection is the BLE fallback (ConnectedAddress is
+// then null; the card shows a Bluetooth icon).
+public record DeviceListing(string PublicKey, string? Name, bool Trusted, bool Connected, IReadOnlyList<string> Addresses, bool Blocked = false, string? ConnectedAddress = null, bool Waiting = false, bool OverBluetooth = false);
 
 // A pairing request waiting for Accept/Reject: the peer's (signature-
 // verified) device id, the display name its handshake or beacon carried

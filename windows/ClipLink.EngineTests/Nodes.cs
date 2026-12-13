@@ -148,11 +148,13 @@ internal sealed class TestNode : IDisposable
     // long a paced file stream waits for an ack (30 seconds in the app).
     // batchQuiet: how long a received batch waits for a missing member (10
     // seconds in the app).
-    public ClipLinkEngine Start(int protocol = HandshakeMessage.CurrentProtocol, IReadOnlyList<string>? caps = null, TimeSpan? fileAckTimeout = null, TimeSpan? batchQuiet = null)
+    // more: anything else (the BLE fallback's, say).
+    public ClipLinkEngine Start(int protocol = HandshakeMessage.CurrentProtocol, IReadOnlyList<string>? caps = null, TimeSpan? fileAckTimeout = null, TimeSpan? batchQuiet = null, Func<EngineOptions, EngineOptions>? more = null)
     {
         Engine?.Dispose();
         Engine = new ClipLinkEngine();
-        Assert.True(Engine.Start(Label, Port, new EngineOptions
+        more ??= options => options;
+        Assert.True(Engine.Start(Label, Port, more(new EngineOptions
         {
             WatchClipboard = false,
             LoopbackOnly = true,
@@ -160,7 +162,7 @@ internal sealed class TestNode : IDisposable
             Caps = caps ?? HandshakeMessage.CurrentCaps,
             FileAckTimeout = fileAckTimeout ?? SendWindow.AckTimeout,
             BatchQuiet = batchQuiet ?? TimeSpan.FromSeconds(10),
-        }));
+        })));
         return Engine;
     }
 

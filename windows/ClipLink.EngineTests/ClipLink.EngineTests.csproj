@@ -32,6 +32,8 @@
 
   <ItemGroup>
     <Compile Include="..\ClipLink\Engine\**\*.cs" Exclude="..\ClipLink\Engine\Clipboard\ClipboardSync.cs;..\ClipLink\Engine\**\obj\**;..\ClipLink\Engine\**\bin\**" Link="Engine\%(RecursiveDir)%(Filename)%(Extension)" />
+    <!-- The in-memory GATT link of the BLE tests. -->
+    <Compile Include="..\ClipLink.Tests\BleLinkPair.cs" Link="BleLinkPair.cs" />
   </ItemGroup>
 
 </Project>

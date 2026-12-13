@@ -25,6 +25,11 @@ public sealed class LineReader : IDisposable
     // The last line ended at "\r": a "\n" straight after it is part of that
     // ending, not an empty line (StreamReader's rule).
     private bool skipLf;
+    private long bytesRead;
+
+    // Every byte read from the stream so far, lines finished or not. Safe to
+    // read from another thread (the heartbeat's).
+    public long BytesRead => Interlocked.Read(ref bytesRead);
 
     public LineReader(Stream stream, int initialSize = InitialSize)
     {
@@ -140,6 +145,7 @@ public sealed class LineReader : IDisposable
             end = pending;
         }
         int read = await stream.ReadAsync(buffer.AsMemory(end), cancellationToken);
+        Interlocked.Add(ref bytesRead, read);
         end += read;
         return read;
     }

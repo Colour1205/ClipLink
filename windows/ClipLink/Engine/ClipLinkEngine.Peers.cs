@@ -1268,11 +1268,25 @@ public sealed partial class ClipLinkEngine
     // replayer can never manage; until then the proven one stays in use.
     // provenAddress: an address to store for the device once it has proven
     // itself (a replay mustn't overwrite its stored one).
+    //
+    // Which link wins is LinkPrecedence: a BLE link never replaces an IP one
+    // (it is closed here), and an IP link that replaces a BLE one sends it to
+    // the draining slot instead of closing it (see Retire).
     private void RegisterConnection(PeerConnection conn, string? provenAddress = null)
     {
         connectionsByDeviceId.TryGetValue(conn.PeerDeviceId, out var previous);
-        bool deferred = previous != null && previous != conn && previous.IsSessionProven;
+        var precedence = previous == null || previous == conn
+            ? Precedence.Take
+            : LinkPrecedence.Decide(conn.Link.Transport, previous.Link.Transport, previous.IsSessionProven);
+        if (precedence == Precedence.Refuse)
+        {
+            Console.WriteLine($"[ble] {DeviceLabel.ShortId(conn.PeerDeviceId)} has an IP link - the BLE link is closed");
+            conn.Close();
+            return;
+        }
+        bool deferred = precedence == Precedence.Defer;
         if (!deferred) connectionsByDeviceId[conn.PeerDeviceId] = conn;
+        bleClock.Connected(conn.PeerDeviceId);
         Console.WriteLine(deferred
             ? $"[conn] connecting again: {DeviceLabel.ShortId(conn.PeerDeviceId)} - the live connection stays until the new one proves itself"
             : $"[conn] connected: {DeviceLabel.ShortId(conn.PeerDeviceId)} ({connectionsByDeviceId.Count} total)");
@@ -1317,10 +1331,16 @@ public sealed partial class ClipLinkEngine
             // the entry if it still points at this exact connection.
             bool removed = connectionsByDeviceId.TryRemove(
                 new KeyValuePair<string, PeerConnection>(conn.PeerDeviceId, conn));
-            if (removed)
+            bool wasDraining = EndDraining(conn);
+            if (removed && !PromoteDrained(conn))
             {
                 Console.WriteLine($"[conn] disconnected: {DeviceLabel.ShortId(conn.PeerDeviceId)} ({connectionsByDeviceId.Count} total)");
+                bleClock.Disconnected(conn.PeerDeviceId, DateTime.UtcNow);
                 NotifyDevicesChanged();
+            }
+            else if (wasDraining)
+            {
+                Console.WriteLine($"[ble] the drained BLE link to {DeviceLabel.ShortId(conn.PeerDeviceId)} closed");
             }
             else
             {
@@ -1364,7 +1384,7 @@ public sealed partial class ClipLinkEngine
             // immediately - instead of waiting for its own heartbeat to
             // eventually notice - means there is only ever one live socket
             // per peer, on both ends.
-            previous.Close();
+            Retire(previous, conn);
         }
         NotifyDevicesChanged();
         if (stopping.IsCancellationRequested)
@@ -1385,7 +1405,7 @@ public sealed partial class ClipLinkEngine
         if (connectionsByDeviceId.TryUpdate(conn.PeerDeviceId, conn, previous) || connectionsByDeviceId.TryAdd(conn.PeerDeviceId, conn))
         {
             Console.WriteLine($"[conn] connected: {DeviceLabel.ShortId(conn.PeerDeviceId)} ({connectionsByDeviceId.Count} total)");
-            previous.Close();
+            Retire(previous, conn);
         }
         else
         {
@@ -1850,8 +1870,9 @@ public sealed partial class ClipLinkEngine
                 Connected: conn != null && conn.IsSessionProven,
                 DistinctAddresses(seen?.LanAddress, seen?.AdvertisedAddress, device.Address),
                 Blocked: false,
-                ConnectedAddress: conn?.RemoteAddress ?? (conn != null ? seen?.LanAddress : null),
-                Waiting: conn != null && !conn.IsSessionProven));
+                ConnectedAddress: conn?.RemoteAddress ?? (conn != null && !OverBle(conn) ? seen?.LanAddress : null),
+                Waiting: conn != null && !conn.IsSessionProven,
+                OverBluetooth: conn != null && OverBle(conn)));
         }
         // Blocked devices are listed even when silent: that is where they get
         // unblocked. A blocked device is never also a trusted one.

@@ -61,7 +61,14 @@ daemon process, so the iOS interop harness and old notes still line up.
   to a cap from its measured rate (`Networking/LinkRate.cs`) and no files, and
   writes through a two-lane outbox (`Networking/LinkOutbox.cs`). The BLE wire
   pieces (UUIDs, advert token, Ident, segments) are in `Ble/`, checked against
-  `docs/ble-vectors.json`. What just arrived is listed on top, whatever its time, with the
+  `docs/ble-vectors.json`. The fallback itself, central only on Windows, is
+  `ClipLinkEngine.Ble.cs`: a trusted device with BLE keys and no link for 20 s
+  is scanned for, dialled through the platform's `IBleCentral` (the app's
+  `Bluetooth/WinBleCentral.cs`), identified (`Ble/CentralIdent.cs`) and handed
+  to `PeerConnection` as a byte stream (`Ble/BleStream.cs` behind
+  `Networking/ILinkTransport.cs`), so the handshake and lines are unchanged.
+  An IP link replaces a BLE one (`Networking/LinkPrecedence.cs`), which drains
+  and comes back if IP goes (`ClipLinkEngine.Draining.cs`). What just arrived is listed on top, whatever its time, with the
   convenience item first and kept by the trim (`BatchGroups.Order`) - but only
   a sync whose newest item is newer than everything this PC already has puts
   anything on the clipboard or on top; an older one is stored quietly, by time.

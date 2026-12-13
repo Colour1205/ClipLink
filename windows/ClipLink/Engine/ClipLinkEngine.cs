@@ -310,6 +310,7 @@ public sealed partial class ClipLinkEngine : IDisposable
                 {
                     conn.Close();
                 }
+                CloseDrainingLinks();
             }
             localCopies.Writer.TryComplete();
             // History is written in the background (see HistoryAccess.saveHistory):
@@ -367,6 +368,8 @@ public sealed partial class ClipLinkEngine : IDisposable
         _ = Task.Run(() => RunDiscovery(token));
         _ = Task.Run(() => OffLanReconnectLoop(token));
         _ = Task.Run(() => DevicesRefreshLoop(token));
+        bleClock = new Ble.BleFallbackClock(DateTime.UtcNow, options.BleFallbackWait);
+        _ = Task.Run(() => BleLoop(token));
         return true;
     }
 
@@ -530,6 +533,7 @@ public sealed partial class ClipLinkEngine : IDisposable
                 catch (Exception)
                 {
                     // peer wasn't actually reachable — ignore, we'll hear its next beacon
+                    BleIpFailed(other_device_id);
                 }
                 finally
                 {
@@ -568,6 +572,7 @@ public sealed partial class ClipLinkEngine : IDisposable
                         catch (Exception)
                         {
                             // not reachable via this address right now — retry next cycle
+                            BleIpFailed(device.PublicKey);
                         }
                         finally
                         {

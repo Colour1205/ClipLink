@@ -63,6 +63,8 @@ public sealed record AppOptions
         DiscoveryPort = DiscoveryPort,
         WatchClipboard = !NoClipboard,
         LoopbackOnly = LoopbackOnly,
+        // Read once, by EngineHost.Start. Idle until a device has BLE keys.
+        BleCentral = LoopbackOnly ? null : new Bluetooth.WinBleCentral(),
     };
 
     // The label ends up in file names, a mutex name and a pipe name.

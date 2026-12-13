@@ -17,7 +17,8 @@
        DropPayload.cs, CurrentClip.cs), and what uninstalling removes
        (Uninstall\), and the BLE fallback's wire pieces against
        docs\ble-vectors.json (Engine\Ble\, BleKeyMessage.cs) and what a link
-       carries (LinkPolicy.cs, LinkRate.cs, LinkOutbox.cs). Run with
+       carries (LinkPolicy.cs, LinkRate.cs, LinkOutbox.cs), which link wins
+       (LinkPrecedence.cs) and the fallback's stream and timing rules (Engine\Ble\). Run with
        `dotnet test windows\ClipLink.Tests`. ClipLink.csproj is a WinUI exe,
        which a test project can't sensibly reference, so the source files are
        linked in (not copied) instead - which is also why these files must stay
@@ -74,6 +75,8 @@
     <Compile Include="..\ClipLink\Engine\Networking\LinkPolicy.cs" Link="Engine\LinkPolicy.cs" />
     <Compile Include="..\ClipLink\Engine\Networking\LinkRate.cs" Link="Engine\LinkRate.cs" />
     <Compile Include="..\ClipLink\Engine\Networking\LinkOutbox.cs" Link="Engine\LinkOutbox.cs" />
+    <Compile Include="..\ClipLink\Engine\Networking\LinkPrecedence.cs" Link="Engine\LinkPrecedence.cs" />
+    <Compile Include="..\ClipLink\Engine\Networking\ILinkTransport.cs" Link="Engine\ILinkTransport.cs" />
     <Compile Include="..\ClipLink\Engine\Ble\*.cs" Link="Engine\Ble\%(Filename)%(Extension)" />
     <Compile Include="..\ClipLink\BatchGrouping.cs" Link="BatchGrouping.cs" />
     <Compile Include="..\ClipLink\ZoomMorph.cs" Link="ZoomMorph.cs" />
