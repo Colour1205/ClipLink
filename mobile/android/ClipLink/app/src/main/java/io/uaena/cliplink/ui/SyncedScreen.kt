@@ -301,7 +301,6 @@ internal fun SyncedCard(
         null
     }
     val style = typeStyleOf(item, showsPicture = thumbnail != null)
-    var confirmingDelete by remember { mutableStateOf(false) }
 
     val haptics = LocalHapticFeedback.current
     val view = LocalView.current
@@ -453,7 +452,7 @@ internal fun SyncedCard(
                 add(CardMenuItem("Open", Icons.AutoMirrored.Outlined.OpenInNew, act { actions.onOpenFile(item) }))
                 add(CardMenuItem("Save", Icons.Outlined.SaveAlt, act { actions.onSaveFile(item) }))
             }
-            add(CardMenuItem("Delete", Icons.Outlined.DeleteOutline, act { confirmingDelete = true }))
+            add(CardMenuItem("Delete", Icons.Outlined.DeleteOutline, act { actions.onDelete(item) }))
         }
         CardMenu(
             snapshot = shown.snapshot,
@@ -462,16 +461,6 @@ internal fun SyncedCard(
             open = shown.open,
             onClosed = { if (menu === shown || menu?.open == false) menu = null },
             onDismissRequest = { menu = menu?.copy(open = false) },
-        )
-    }
-
-    if (confirmingDelete) {
-        ConfirmDeleteItemDialog(
-            onConfirm = {
-                confirmingDelete = false
-                actions.onDelete(item)
-            },
-            onDismiss = { confirmingDelete = false },
         )
     }
 }

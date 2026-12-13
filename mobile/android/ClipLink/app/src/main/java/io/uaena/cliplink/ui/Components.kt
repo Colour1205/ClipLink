@@ -310,9 +310,3 @@ fun ConfirmDialog(
         dismissButton = { CancelTextButton(onDismiss) },
     )
 }
-
-/** Asks before one synced item is deleted - the delete has no undo, and it sticks. */
-@Composable
-fun ConfirmDeleteItemDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
-    ConfirmDialog("Delete this item?", DeleteWording.ITEM_BODY, "Delete", onConfirm, onDismiss)
-}

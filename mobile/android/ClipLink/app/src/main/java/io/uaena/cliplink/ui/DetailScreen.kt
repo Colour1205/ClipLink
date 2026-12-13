@@ -84,7 +84,6 @@ fun DetailScreen(
     // An image file wears the image glyph once its picture is up, as on its card.
     val style = typeStyleOf(item, showsPicture = picture != null)
     var menuOpen by remember { mutableStateOf(false) }
-    var confirmingDelete by remember { mutableStateOf(false) }
 
     // Drawn on the page the card it was opened from zooms into (see
     // ZoomOverlay), which is also what gives it its background.
@@ -127,7 +126,7 @@ fun DetailScreen(
                         leadingIcon = { Icon(Icons.Outlined.DeleteOutline, null) },
                         onClick = {
                             menuOpen = false
-                            confirmingDelete = true
+                            onDelete()
                         },
                     )
                 }
@@ -324,16 +323,6 @@ fun DetailScreen(
                 Text("Share")
             }
         }
-    }
-
-    if (confirmingDelete) {
-        ConfirmDeleteItemDialog(
-            onConfirm = {
-                confirmingDelete = false
-                onDelete()
-            },
-            onDismiss = { confirmingDelete = false },
-        )
     }
 }
 
