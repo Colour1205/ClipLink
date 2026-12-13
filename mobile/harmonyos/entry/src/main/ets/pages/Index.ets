@@ -61,6 +61,7 @@ import { PAIRING_ACTION_EVENT, PAIRING_ACTION_OPEN, PAIRING_ACTION_PARAM, PAIRIN
 import { PAIRING_LINK_EVENT, takePendingPairingLink, unwrapPairingLink, wrapPairingLink } from '../networking/PairingLink';
 import { QUIET_AFTER_IGNORED_MS, QUIET_AFTER_REMOVED_MS, QuietState, RequestQuiet } from '../networking/RequestQuiet';
 import { DialFallback } from '../networking/DialFallback';
+import { dialAnswer } from '../networking/DialAnswer';
 import { SyncManager } from '../networking/SyncManager';
 import { unixMillis } from '../networking/SyncProtocol';
 import { BatchApplied, HeadApplied, SyncApplied } from '../networking/HistorySync';
@@ -2191,7 +2192,12 @@ struct Index {
       peerConn.close();
       return;
     }
+    if (peerConn.isClosed) return; // gone before it was asked about
     this.pendingPairingConn = peerConn;
+    // A dialler that hangs up takes its request with it: no dialog or
+    // notification left for a connection that no longer exists (a device
+    // that dialled here by mistake, say, and dropped the answer).
+    peerConn.onClosed(() => { this.dropClosedRequest(peerConn); });
     this.pendingPairingInbound = inbound;
     this.pendingPairingPeerId = peerConn.peerDeviceId;
     this.pendingPairingAddress = address ?? '';
@@ -2229,6 +2235,13 @@ struct Index {
       cancel: () => { this.rejectPairing(requester); },
     });
     this.pairingDialog.open();
+  }
+
+  // The waiting request's connection closed: the request goes with it.
+  private dropClosedRequest(conn: PeerConnection): void {
+    if (this.pendingPairingConn !== conn) return; // answered since
+    netLog(`pairing request from ${deviceFingerprint(conn.peerDeviceId)} withdrawn: its connection closed`);
+    this.clearPendingPairing();
   }
 
   // Ignores a request nobody answered in time - if it is still the one waiting.
@@ -2611,7 +2624,7 @@ struct Index {
       // device with an address of its own. What answered must be the device
       // that was dialled - anything else is dropped, never turned into a
       // pairing prompt that looks as if this phone had asked for it.
-      if (!sameIdentityKey(conn.peerDeviceId, beacon.deviceId)) {
+      if (dialAnswer(beacon.deviceId, conn.peerDeviceId) === 'drop') {
         netLog(`dial ${beacon.senderIp}:${beacon.tcpPort}: answered by ${deviceFingerprint(conn.peerDeviceId)}, not ${deviceFingerprint(beacon.deviceId)} - dropped`);
         conn.close();
         return;
@@ -2687,7 +2700,8 @@ struct Index {
   // side only.
   // `expected`: the device this dial is for (the off-LAN redial of a trusted
   // one) - whatever else answers at its old address is dropped, as for a
-  // beacon's dial (see connectToBeacon).
+  // beacon's dial (see connectToBeacon and DialAnswer), and that address is
+  // forgotten so it is not dialled again every 30 s.
   private async connectToAddress(address: string, port: number, forPairing: boolean = false,
     expected: string | null = null): Promise<DialOutcome> {
     let client: TcpSocketAdapter;
@@ -2707,9 +2721,12 @@ struct Index {
         client.close().catch(() => { /* already closed - fine */ });
         return report.timedOut ? 'silent' : 'refused';
       }
-      if (expected !== null && !sameIdentityKey(conn.peerDeviceId, expected)) {
-        netLog(`connectToAddress ${address}:${port}: answered by ${deviceFingerprint(conn.peerDeviceId)}, not the device dialled - dropped`);
+      if (expected !== null && dialAnswer(expected, conn.peerDeviceId) === 'drop') {
+        netLog(`connectToAddress ${address}:${port}: answered by ${deviceFingerprint(conn.peerDeviceId)}, not ${deviceFingerprint(expected)} - dropped, and that stale address forgotten`);
         conn.close();
+        void this.trustStore.forgetAddress(context, expected, address).then((forgot: boolean) => {
+          if (forgot) void this.refreshTrustedDevices();
+        });
         return 'refused';
       }
       let verdict: PeerVerdict | null = null;

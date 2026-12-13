@@ -31,6 +31,7 @@ import entryBatchTest from './EntryBatch.test';
 import peerCapsTest from './PeerCaps.test';
 import discoverabilityTest from './Discoverability.test';
 import strangerVisibilityTest from './StrangerVisibility.test';
+import dialAnswerTest from './DialAnswer.test';
 
 export default function testsuite() {
   localUnitTest();
@@ -66,4 +67,5 @@ export default function testsuite() {
   peerCapsTest();
   discoverabilityTest();
   strangerVisibilityTest();
+  dialAnswerTest();
 }

@@ -522,6 +522,23 @@ export class TcpLineChannel {
     for (const listener of listeners) listener();
   }
 
+  // Called once, when the channel closes from either end - right away if it
+  // already has.
+  whenClosed(callback: () => void): void {
+    if (this.closed) {
+      callback();
+      return;
+    }
+    const watch = (): void => {
+      if (this.closed) {
+        callback();
+      } else {
+        this.activityListeners.push(watch);
+      }
+    };
+    this.activityListeners.push(watch);
+  }
+
   async readLine(): Promise<Uint8Array | null> {
     if (this.pendingLines.length > 0) {
       return this.takePending();
@@ -1024,6 +1041,12 @@ export class PeerConnection {
   // rejected or gave up while this side's Accept prompt was still showing.
   get isClosed(): boolean {
     return this.channel.isClosed;
+  }
+
+  // Called once, when the socket closes - right away if it has. For a held
+  // pairing request, whose read loop has not started (see listen).
+  onClosed(callback: () => void): void {
+    this.channel.whenClosed(callback);
   }
 
   // A pairing request that brought more than UNREAD_MAX_BYTES while it waited:
