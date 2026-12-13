@@ -45,10 +45,11 @@ internal sealed class AppSettings
 
     private string path = "";
 
+    public static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ClipLink");
+
     public static AppSettings Load(AppOptions options)
     {
-        string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ClipLink");
-        string path = Path.Combine(folder, options.IsDefaultLabel ? "settings.json" : $"settings-{options.Label}.json");
+        string path = Path.Combine(Folder, options.IsDefaultLabel ? "settings.json" : $"settings-{options.Label}.json");
         AppSettings? settings = null;
         try
         {

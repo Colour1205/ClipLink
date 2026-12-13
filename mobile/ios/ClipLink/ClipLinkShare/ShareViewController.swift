@@ -98,7 +98,11 @@ final class ShareModel: ObservableObject {
     private static let maxStoreWait: TimeInterval = 30
 
     func start(providers: [NSItemProvider]) {
-        guard SharedContainer.isAvailable else {
+        // Before the app has cleared what an earlier install left in the
+        // Keychain, loading the identity here would bring the old one back.
+        // An upgrade from before the marker has nothing to clear.
+        FreshInstall.markIfUpgrade()
+        guard SharedContainer.isAvailable, FreshInstall.isSettled else {
             phase = .failed("Open ClipLink once, then try again.")
             return
         }

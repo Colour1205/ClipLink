@@ -15,17 +15,41 @@ enum SharedContainer {
 
     static var isAvailable: Bool { groupURL != nil }
 
+    private static var applicationSupport: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    }
+
+    /// Where the engine kept its files before the App Group existed.
+    private static var legacyDirectory: URL {
+        applicationSupport.appendingPathComponent("ClipLink", isDirectory: true)
+    }
+
+    private static var groupDirectory: URL? {
+        groupURL?.appendingPathComponent("ClipLink", isDirectory: true)
+    }
+
+    /// An earlier run of this install, or of a version from before the
+    /// install marker, has made the engine's storage folder.
+    static var hasStoredData: Bool {
+        [groupDirectory, legacyDirectory].compactMap { $0 }
+            .contains { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
+    /// Present once this install has cleared what an earlier one left in the
+    /// Keychain (see FreshInstall). Deleted with the app, like the rest.
+    static var installMarker: URL {
+        (groupURL ?? applicationSupport).appendingPathComponent("install_marker")
+    }
+
     /// Where the engine keeps its files. The app migrates anything it stored
     /// before the App Group existed (Application Support/ClipLink) on first use.
     static func storageDirectory(migrateLegacy: Bool) -> URL {
         let fm = FileManager.default
-        let legacy = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("ClipLink", isDirectory: true)
-        guard let group = groupURL else {
+        let legacy = legacyDirectory
+        guard let dir = groupDirectory else {
             prepare(legacy)
             return legacy
         }
-        let dir = group.appendingPathComponent("ClipLink", isDirectory: true)
         prepare(dir)
         if migrateLegacy, fm.fileExists(atPath: legacy.path),
            !fm.fileExists(atPath: dir.appendingPathComponent("history.json").path),

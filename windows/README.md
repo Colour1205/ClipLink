@@ -67,10 +67,16 @@ powershell -ExecutionPolicy Bypass -File windows\publish.ps1        # -> windows
   desktop shortcut) and an uninstall entry, and asks a running ClipLink to
   quit before replacing or removing its files, so installing over an older
   version just updates it. Your settings, pairings and history are kept when
-  updating and uninstalling. Uninstalling also removes "Share to ClipLink"
-  from File Explorer (and turns that setting off, so it's on again only once
-  you switch it back on in Settings), and the "start when I sign in" entry —
-  but only if that entry starts the installed copy.
+  updating. Uninstalling removes everything ClipLink made for you
+  (`ClipLink.exe --purge`): its folders — `%APPDATA%\ClipboardDaemon`,
+  `%LOCALAPPDATA%\ClipLink`, `%TEMP%\ClipLink`, `%TEMP%\ClipLink-update` —
+  whole, every test copy's files included; "Share to ClipLink" in File
+  Explorer; the notification, tray icon and Task Manager startup entries; and
+  the "start when I sign in" entry if it starts the installed copy. A link
+  inside those folders is removed, never followed. The clipboard isn't
+  touched: a file copied from ClipLink's folders just can't be pasted any
+  more. An all-users uninstall, which runs as administrator, also removes
+  the Windows Firewall rules for the installed `ClipLink.exe`.
 
 `publish.ps1 -SkipInstaller` only does the app folder. The installer is built
 with Inno Setup's compiler, fetched once from NuGet into `windows\.tools`
@@ -259,6 +265,7 @@ dot. Nothing is downloaded or installed without that click.
 | `--share <path>...` | Share these files (what File Explorer's "Share to ClipLink" and Send To run; everything after it is a path). Handed to the running copy, or — if none is running — this one starts in the tray and shares them. |
 | `--unregister` | Remove "Share to ClipLink" and Send To > ClipLink from File Explorer, turn that setting off (a running copy is told), and exit. No window. |
 | `--quit` | Ask the running copy to quit (what the installer does before replacing files), and exit. |
+| `--purge` | Delete everything ClipLink keeps for this user — all its folders, every label's data, its registry entries — and exit (what the uninstaller runs). Takes no other option. |
 
 For testing, a second, separate ClipLink can run next to the real one —
 it touches none of the real one's data, and with `--loopback-only` and
