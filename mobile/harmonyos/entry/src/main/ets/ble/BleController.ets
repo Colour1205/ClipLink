@@ -1,0 +1,241 @@
+// Runs the BLE fallback while the app is in the foreground
+// (docs/ble-fallback-design.md §1, §2): counts candidates, switches the
+// advert, server and scan to match, dials what the scan finds, identifies
+// the centrals that come in, and hands each identified link to the app.
+// Stopped in the background like TCP; Bluetooth switching off and on
+// rebuilds the radio parts.
+
+import { access } from '@kit.ConnectivityKit';
+import { PeerBleKey } from './BleBytes';
+import { BleHost } from './BleHost';
+import { BleRadio } from './BleRadio';
+import { BleSighting } from './BleScanner';
+import { ServerPipe } from './BleGattServer';
+import { IdentKeys, RandomBytes } from './IdentExchange';
+import { IdentifiedLink, SetupResult, acceptAndIdent, dialAndIdent } from './BleLinkSetup';
+import { BleStream } from './BleStream';
+import { tokenOwner } from './AdvertToken';
+import { BleKeyRing } from '../identity/BleKeyRing';
+import { BleFallback } from '../networking/BleFallback';
+import { BleBackoff } from '../networking/BleBackoff';
+import { BleScanDuty } from '../networking/BleScanDuty';
+import { DialFallback } from '../networking/DialFallback';
+
+const EVALUATE_EVERY_MS: number = 2000;
+
+// The likely peer's keys first, then everyone else's.
+function keysFor(ring: BleKeyRing, own: Uint8Array, first: string | null): IdentKeys {
+  const all: PeerBleKey[] = ring.peerKeys();
+  const front: PeerBleKey[] = all.filter((k: PeerBleKey) => k.deviceId === first);
+  const rest: PeerBleKey[] = all.filter((k: PeerBleKey) => k.deviceId !== first);
+  return { own: own, peers: front.concat(rest) };
+}
+
+export class BleController {
+  private host: BleHost;
+  private ring: () => BleKeyRing;
+  private random: RandomBytes;
+  private radio: BleRadio;
+  private fallback: BleFallback = new BleFallback();
+  private backoff: BleBackoff = new BleBackoff();
+  private duty: BleScanDuty = new BleScanDuty();
+  private dialFallback: DialFallback = new DialFallback();
+  private candidates: string[] = [];
+  private started: boolean = false;
+  private dialing: boolean = false;
+  private evaluating: boolean = false;
+  private timer: number = -1;
+  private setups: Set<SetupResult> = new Set<SetupResult>();
+  private onRadioState = (state: access.BluetoothState): void => { this.radioChanged(state); };
+
+  constructor(host: BleHost, ring: () => BleKeyRing, random: RandomBytes) {
+    this.host = host;
+    this.ring = ring;
+    this.random = random;
+    this.radio = new BleRadio(random, (what: string, e: Error) => host.log(`ble ${what}: ${e.message}`));
+    this.radio.scanner.onSighting((s: BleSighting) => { void this.sighted(s); });
+    this.radio.server.onCentral((pipe: ServerPipe) => { void this.accept(pipe); });
+  }
+
+  start(): void {
+    if (this.started) return;
+    this.started = true;
+    this.fallback.start();
+    try {
+      access.on('stateChange', this.onRadioState);
+    } catch (e) {
+      // no Bluetooth here: evaluate finds the radio off every time
+    }
+    this.timer = setInterval(() => { void this.evaluate(); }, EVALUATE_EVERY_MS);
+    void this.evaluate();
+  }
+
+  stop(): void {
+    if (!this.started) return;
+    this.started = false;
+    clearInterval(this.timer);
+    this.timer = -1;
+    try {
+      access.off('stateChange', this.onRadioState);
+    } catch (e) {
+      // never subscribed
+    }
+    this.endLinks();
+    void this.radio.stop();
+  }
+
+  // From SyncManager: the peer's first link came up, or its last went.
+  linkChanged(deviceId: string, up: boolean, ble: boolean): void {
+    if (up) {
+      this.fallback.linkUp(deviceId);
+      this.dialFallback.connected(deviceId);
+    } else {
+      this.fallback.linkDown(deviceId, ble);
+    }
+  }
+
+  // A BLE link to the peer closed, active or draining.
+  bleLinkClosed(deviceId: string): void {
+    this.fallback.bleClosed(deviceId);
+  }
+
+  // An IP dial to a trusted peer found nobody there.
+  ipFailed(deviceId: string): void {
+    this.fallback.ipFailed(deviceId);
+  }
+
+  private radioOn(): boolean {
+    try {
+      return access.getState() === access.BluetoothState.STATE_ON;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  private radioChanged(state: access.BluetoothState): void {
+    if (state === access.BluetoothState.STATE_ON) {
+      void this.evaluate();
+    } else if (state === access.BluetoothState.STATE_TURNING_OFF || state === access.BluetoothState.STATE_OFF) {
+      this.endLinks();
+      void this.radio.stop(true);
+    }
+  }
+
+  private async evaluate(): Promise<void> {
+    if (!this.started || this.evaluating || !this.radioOn()) return;
+    this.evaluating = true;
+    try {
+      await this.match();
+    } finally {
+      this.evaluating = false;
+    }
+  }
+
+  // Counts candidates and sets the advert and the scan to match.
+  private async match(): Promise<void> {
+    const ring: BleKeyRing = this.ring();
+    const trusted: string[] = await this.host.trustedPeers();
+    this.candidates = trusted.filter((id: string) => ring.hasBothKeys(id) && this.fallback.isQuiet(id)
+      && !this.backoff.isBackedOff(id) && !this.host.hasLink(id));
+    if (!this.started) return;
+    const own: Uint8Array | null = ring.ownInUse();
+    await this.radio.advertise(this.candidates.length > 0 ? own : null, this.dialing);
+    await this.radio.scan(this.duty.wanted(this.candidates.length > 0) && !this.dialing);
+  }
+
+  private async sighted(sighting: BleSighting): Promise<void> {
+    if (!this.started || this.dialing || this.candidates.length === 0) return;
+    if (this.backoff.isAddressQuiet(sighting.deviceId)) return;
+    const ring: BleKeyRing = this.ring();
+    const keys: PeerBleKey[] = ring.peerKeys().filter((k: PeerBleKey) => this.candidates.includes(k.deviceId));
+    if (sighting.token === null) {
+      // Tokenless: who it is shows only in Ident, once per 2 min per address.
+      this.duty.hit();
+      this.backoff.quietAddress(sighting.deviceId);
+      await this.dial(sighting.deviceId, null);
+      return;
+    }
+    const owner: string | null = tokenOwner(sighting.token, keys);
+    if (owner === null) return;
+    this.duty.hit();
+    // The larger key dials, as on IP; the other waits for the dial fallback.
+    if (owner >= this.host.ownDeviceId() && !this.dialFallback.due(owner)) return;
+    await this.dial(sighting.deviceId, owner);
+  }
+
+  private async dial(address: string, expected: string | null): Promise<void> {
+    const own: Uint8Array | null = this.ring().ownInUse();
+    if (own === null || (expected !== null && !this.host.reserve(expected))) return;
+    this.dialing = true;
+    await this.radio.scan(false);
+    try {
+      let result: SetupResult = await this.setUp(dialAndIdent, address, keysFor(this.ring(), own, expected));
+      if (result.failure === 'connect' && expected !== null && this.backoff.connectFailed(expected)) {
+        // One retry at once; a second failure in a row counts.
+        result = await this.setUp(dialAndIdent, address, keysFor(this.ring(), own, expected));
+        if (result.failure === 'connect') this.backoff.connectFailed(expected);
+      }
+      if (result.failure === 'connect') return;
+      if (expected !== null) this.backoff.connectWorked(expected);
+      const link: IdentifiedLink | null = result.link;
+      if (link === null) {
+        this.backoff.quietAddress(address);
+        if (expected !== null) this.backoff.countFailure(expected);
+        return;
+      }
+      const reserved: boolean = link.deviceId === expected || this.host.reserve(link.deviceId);
+      if (!reserved || this.host.hasLink(link.deviceId)) {
+        link.adapter.close();
+        if (reserved && link.deviceId !== expected) this.host.release(link.deviceId);
+        return;
+      }
+      await this.handOver(result, link, true);
+      if (link.deviceId !== expected) this.host.release(link.deviceId);
+    } finally {
+      if (expected !== null) this.host.release(expected);
+      this.dialing = false;
+    }
+  }
+
+  private async accept(pipe: ServerPipe): Promise<void> {
+    const own: Uint8Array | null = this.ring().ownInUse();
+    if (!this.started || own === null) {
+      pipe.drop();
+      return;
+    }
+    const result: SetupResult = await this.setUp(
+      (_: string, keys: IdentKeys, random: RandomBytes, r: SetupResult) => acceptAndIdent(pipe, keys, random, r),
+      pipe.deviceId, keysFor(this.ring(), own, null));
+    if (result.link !== null) await this.handOver(result, result.link, false);
+  }
+
+  private async setUp(run: (address: string, keys: IdentKeys, random: RandomBytes, result: SetupResult) => Promise<SetupResult>,
+    address: string, keys: IdentKeys): Promise<SetupResult> {
+    const result: SetupResult = new SetupResult();
+    this.setups.add(result);
+    try {
+      return await run(address, keys, this.random, result);
+    } finally {
+      if (result.link === null) this.setups.delete(result);
+    }
+  }
+
+  // The handshake runs; the stream stays tracked until it ends, so a stop
+  // ends it with the rest.
+  private async handOver(result: SetupResult, link: IdentifiedLink, dialer: boolean): Promise<void> {
+    const stream: BleStream | null = result.stream;
+    stream?.onEnd(() => { this.setups.delete(result); });
+    const ok: boolean = await this.host.openLink(link.adapter, link.deviceId, dialer);
+    if (ok) {
+      this.backoff.succeeded(link.deviceId);
+    } else {
+      link.adapter.close();
+      this.backoff.countFailure(link.deviceId);
+    }
+  }
+
+  private endLinks(): void {
+    this.setups.forEach((setup: SetupResult) => setup.stream?.close());
+    this.setups.clear();
+  }
+}

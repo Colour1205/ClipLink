@@ -27,6 +27,7 @@ import { PeerTraits, traitsOf } from './PeerCaps';
 import { BleLinkPolicy, IP_LINK_POLICY, LinkPolicy } from './LinkPolicy';
 import { LinkOutbox, OutboxLane } from './LinkOutbox';
 import { LinkRate } from './LinkRate';
+import { DrainingLink } from './LinkDrain';
 
 const base64Helper = new util.Base64Helper();
 const decoder = util.TextDecoder.create('utf-8');
@@ -717,7 +718,7 @@ function releaseOpened(opened: OpenedLine): void {
   if (opened.data !== null) releaseBuffer(opened.data.buffer as ArrayBuffer);
 }
 
-export class PeerConnection {
+export class PeerConnection implements DrainingLink {
   private messageCallback: ((message: string, data: Uint8Array | null) => void) | null = null;
   private disconnectedCallback: (() => void) | null = null;
   private tickCallback: (() => void) | null = null;
@@ -822,6 +823,16 @@ export class PeerConnection {
   useBleLink(rate: LinkRate): void {
     this.policy = new BleLinkPolicy(rate);
     this.outbox = new LinkOutbox((bytes: number, ms: number) => rate.add(bytes, ms));
+  }
+
+  // A BLE link (see useBleLink): an IP link takes over from it (see LinkDrain).
+  get isBleLink(): boolean {
+    return this.outbox !== null;
+  }
+
+  // No line waiting or in flight. Always true on TCP, which has no outbox.
+  get isIdle(): boolean {
+    return this.outbox === null || this.outbox.idle;
   }
 
   // An untrusted peer's handshake completes once its signature verifies, so

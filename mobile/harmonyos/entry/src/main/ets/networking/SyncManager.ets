@@ -12,6 +12,9 @@ import { PeerConnection, exactBuffer } from './PeerConnection';
 import { ProgressThrottle, TransferPhase, TransferUpdate } from './TransferProgress';
 import { BatchApplied, HeadApplied, HistorySync, SyncApplied, SyncLink } from './HistorySync';
 import { OutboxLane } from './LinkOutbox';
+import { LinkDrain } from './LinkDrain';
+import { BleKeyExchange, isBleKeyEnvelope } from './BleKeyExchange';
+import { BLE_CAP } from './BleKeyEnvelopes';
 import { ChunkPlace, placeChunk } from './ChunkOrder';
 import { joinFileChunk } from './ChunkSplit';
 import { decodeBase64 } from '../crypto/Base64Bytes';
@@ -323,6 +326,12 @@ export class SyncManager {
   private linkSerial: number = 0;
   // Each legacy-25 peer's floor (see PeerCaps.ets).
   private floors: HistoryFloors;
+  // BLE links an IP link took over from, until they close (see LinkDrain).
+  private draining: LinkDrain<PeerConnection> = new LinkDrain<PeerConnection>();
+  // Moves BLE keys over proven sessions; null until Index hands it over.
+  private bleKeys: BleKeyExchange | null = null;
+  // Told when a peer gets its first link in the map, or loses its last.
+  private peerLinkCallback: ((deviceId: string, up: boolean, ble: boolean) => void) | null = null;
 
   constructor(fileStore: FileStore, trustStore: TrustStore, context: common.UIAbilityContext) {
     this.history = new HistoryAccess(fileStore);
@@ -470,6 +479,30 @@ export class SyncManager {
     this.connectionsChangedCallback = callback;
   }
 
+  useBleKeys(exchange: BleKeyExchange): void {
+    this.bleKeys = exchange;
+  }
+
+  // up: the peer now has a link in the map; down: it has none. ble: of what kind.
+  onPeerLink(callback: (deviceId: string, up: boolean, ble: boolean) => void): void {
+    this.peerLinkCallback = callback;
+  }
+
+  // An IP link (TCP) to it is in the map: a BLE one does not stop IP dials.
+  hasIpLink(deviceId: string): boolean {
+    const conn: PeerConnection | undefined = this.connections.get(deviceId);
+    return conn !== undefined && !conn.isBleLink;
+  }
+
+  // Sends to every linked peer that takes BLE keys (see BleKeyExchange.peerRemoved).
+  bleKeySenders(): Array<(json: string) => Promise<void>> {
+    const out: Array<(json: string) => Promise<void>> = [];
+    this.connections.forEach((conn: PeerConnection) => {
+      if (conn.peerCaps.includes(BLE_CAP)) out.push((json: string) => conn.send(json));
+    });
+    return out;
+  }
+
   setAutoApply(value: boolean): void {
     this.autoApply = value;
   }
@@ -578,10 +611,19 @@ export class SyncManager {
   // Program.cs runs right after both the accept loop and ConnectToPeer
   // complete a handshake. With a peer that speaks sync v2 that is a head and
   // nothing else; the peer asks for what it is missing (see HistorySync).
+  //
+  // Precedence (docs/ble-fallback-design.md §1): a BLE link never replaces a
+  // live IP link - it is closed instead - and an IP link replacing a BLE one
+  // leaves it draining rather than closing it (see LinkDrain).
   registerConnection(conn: PeerConnection): void {
     const previous = this.connections.get(conn.peerDeviceId);
+    if (conn.isBleLink && previous !== undefined && !previous.isBleLink && !previous.isClosed) {
+      conn.close();
+      return;
+    }
     this.connections.set(conn.peerDeviceId, conn);
     this.connectionsChangedCallback?.(this.connections.size);
+    if (previous === undefined) this.peerLinkCallback?.(conn.peerDeviceId, true, conn.isBleLink);
     this.linkSerial++;
     const link: SyncLink = new SyncLink(`link-${this.linkSerial}`, shortDeviceId(conn.peerDeviceId), conn.protocol,
       (json: string, lane: OutboxLane) => conn.send(json, lane));
@@ -591,7 +633,12 @@ export class SyncManager {
     if (conn.peerCaps.includes(HISTORY_100_CAP)) void this.floors.drop(conn.peerDeviceId);
     this.sync.open(link);
     // The peer answering changes what the Devices tab shows (waiting -> connected).
-    conn.onSessionProven(() => { this.connectionsChangedCallback?.(this.connections.size); });
+    conn.onSessionProven(() => {
+      this.connectionsChangedCallback?.(this.connections.size);
+      if (!conn.isBleLink) this.draining.ipProven(conn.peerDeviceId);
+      void this.bleKeys?.sessionProven(conn.peerDeviceId, conn.peerCaps, (json: string) => conn.send(json))
+        .catch(() => { /* sent again at the next session */ });
+    });
     // Caught here: anything that throws in handling a message (a history
     // that won't save, a payload that isn't what it says) was an unhandled
     // rejection that never reached the activity log.
@@ -633,8 +680,11 @@ export class SyncManager {
       // keeps the loop alive.
       if (this.connections.get(conn.peerDeviceId) === conn) {
         this.connections.delete(conn.peerDeviceId);
-        this.connectionsChangedCallback?.(this.connections.size);
         this.logCallback?.(`peer disconnected: ${shortDeviceId(conn.peerDeviceId)}`);
+        this.promoteDraining(conn);
+        this.connectionsChangedCallback?.(this.connections.size);
+      } else if (conn.isBleLink) {
+        this.draining.forget(conn);
       }
       // Nobody resumes a broken stream on their own, so a file still wanted
       // is asked for again - here from whoever's left, and from the next
@@ -649,7 +699,10 @@ export class SyncManager {
       this.logCallback?.(`could not tell ${shortDeviceId(conn.peerDeviceId)} what this device has (${e})`);
     });
     this.requestMissingFiles(conn).catch((e: Error) => { this.logCallback?.(`could not ask for missing files (${e})`); });
-    if (previous !== undefined && previous !== conn) {
+    if (previous !== undefined && previous !== conn && previous.isBleLink && !conn.isBleLink) {
+      this.draining.drain(conn.peerDeviceId, previous);
+      if (conn.isSessionProven) this.draining.ipProven(conn.peerDeviceId);
+    } else if (previous !== undefined && previous !== conn) {
       // A second connection to this same peer just replaced the first one
       // in the map (duplicate connections happen when a beacon-triggered
       // dial races one already in flight - see the connectingTo guards in
@@ -670,16 +723,31 @@ export class SyncManager {
     }
   }
 
+  // The IP link that had replaced a BLE link died: the BLE link, if still
+  // draining and up, is the active one again with no reconnect. Otherwise
+  // the peer has no link left.
+  private promoteDraining(gone: PeerConnection): void {
+    const back: PeerConnection | null = gone.isBleLink ? null : this.draining.takeBack(gone.peerDeviceId);
+    if (back !== null) {
+      this.connections.set(gone.peerDeviceId, back);
+      this.logCallback?.(`back on Bluetooth: ${shortDeviceId(gone.peerDeviceId)}`);
+      return;
+    }
+    this.peerLinkCallback?.(gone.peerDeviceId, false, gone.isBleLink);
+  }
+
   // Closes the connection to a device that's just been removed (see Index's
   // untrustDevice), as Windows' UntrustDevice does - left open, the
   // heartbeat kept it up, and it went on receiving everything this device
   // sent and could still ask for any stored file. Off the map first, so the
   // count updates now and its teardown (onDisconnected) leaves the map be.
   disconnect(deviceId: string): void {
+    this.draining.takeBack(deviceId)?.close();
     const conn: PeerConnection | undefined = this.connections.get(deviceId);
     if (conn === undefined) return;
     this.connections.delete(deviceId);
     this.connectionsChangedCallback?.(this.connections.size);
+    this.peerLinkCallback?.(deviceId, false, conn.isBleLink);
     conn.close();
   }
 
@@ -688,10 +756,12 @@ export class SyncManager {
   // (its onUnpaired). Best effort - a peer that is gone, or a build that does not
   // know the message, is left to Index's RequestQuiet.
   unpair(deviceId: string): void {
+    this.draining.takeBack(deviceId)?.close();
     const conn: PeerConnection | undefined = this.connections.get(deviceId);
     if (conn === undefined) return;
     this.connections.delete(deviceId);
     this.connectionsChangedCallback?.(this.connections.size);
+    this.peerLinkCallback?.(deviceId, false, conn.isBleLink);
     void this.unpairAndClose(conn);
   }
 
@@ -1661,6 +1731,8 @@ export class SyncManager {
       this.handleFileRequest(envelope.Payload, conn);
     } else if (envelope.Type === FILE_ACK_TYPE) {
       this.handleFileAck(envelope.Payload, conn);
+    } else if (isBleKeyEnvelope(envelope.Type)) {
+      await this.bleKeys?.handle(envelope.Type, envelope.Payload, conn.peerDeviceId, (json: string) => conn.send(json));
     } else if (envelope.Type === 'unpair') {
       // The peer removed this device, or ignored its request: it no longer trusts
       // it. Dropping it here too ends its redialling - trust on one side only never

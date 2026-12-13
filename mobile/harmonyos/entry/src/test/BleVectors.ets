@@ -86,10 +86,17 @@ export interface SegmentVectors {
   reorder: ReorderVector[];
 }
 
+export interface BleKeyVectors {
+  key: string;
+  envelope_payload: string;
+  ack_payload: string;
+}
+
 export interface BleVectors {
   uuids: UuidVectors;
   advert: AdvertVectors;
   ident: IdentVectors;
+  ble_key: BleKeyVectors;
   segments: SegmentVectors;
 }
 

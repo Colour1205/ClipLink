@@ -108,6 +108,10 @@ import { StrangerVisibility } from '../networking/StrangerVisibility';
 import { PairingRequestDialog } from '../ui/pairing/PairingRequestDialog';
 import { AutoConnectPage } from '../ui/AutoConnectPage';
 import socket from '@ohos.net.socket';
+import { BleController } from '../ble/BleController';
+import { makeBleController } from '../ble/BleAppWiring';
+import { BleKeyStore } from '../identity/BleKeyStore';
+import { BleKeyExchange } from '../networking/BleKeyExchange';
 
 const base64Helper = new util.Base64Helper();
 
@@ -1060,6 +1064,10 @@ struct Index {
     this.followPairingLayout();
   };
   private syncManager: SyncManager | null = null;
+  // The Bluetooth LE fallback (see ble/BleController.ets): foreground only, like TCP.
+  private bleKeys: BleKeyStore = new BleKeyStore();
+  private bleKeyExchange: BleKeyExchange = new BleKeyExchange(this.bleKeys);
+  private bleController: BleController | null = null;
   private fileStore: FileStore | null = null;
   // "Share to ClipLink" (see drainPendingShares): true while a batch is
   // being synced, and the eventHub listener EntryAbility's shares wake.
@@ -1480,6 +1488,14 @@ struct Index {
       netLog(`connections=${count} proven=${this.connectedCount}`);
     });
     this.syncManager = syncManager;
+    syncManager.useBleKeys(this.bleKeyExchange);
+    syncManager.onPeerLink((deviceId: string, up: boolean, ble: boolean) => {
+      this.bleController?.linkChanged(deviceId, up, ble);
+    });
+    // Removed or blocked: its BLE keys go, and the rest get a new key from here.
+    this.trustStore.onUntrusted((deviceId: string) => {
+      void this.bleKeyExchange.peerRemoved(deviceId, syncManager.bleKeySenders());
+    });
     // Shares arriving from now on; one that came before this page existed
     // (a cold start from the share panel) is drained once ownDeviceId is
     // known, below.
@@ -1589,6 +1605,7 @@ struct Index {
       // reconnect attempt and sit waiting for the next 30s interval tick
       // instead, even though this call was already here.
       void this.reconnectOffLanPeers();
+      void this.startBle();
     });
 
     if (!firstRun) void this.ensureNotificationPermission();
@@ -1639,6 +1656,7 @@ struct Index {
     if (!this.privacyAgreed) return;
     void this.restartDiscovery();
     void this.reconnectOffLanPeers();
+    this.bleController?.start();
     this.refreshLocalAddresses();
     // The phone may have been renamed in Settings while ClipLink was in the
     // background - with no override set, that's the name to go by now.
@@ -1664,6 +1682,7 @@ struct Index {
   // so say so with a notification.
   onPageHide(): void {
     this.strangers.change(() => { this.appVisible = false; });
+    this.bleController?.stop();
     if (this.pendingPairingConn !== null) void this.postPairingNotification();
   }
 
@@ -1766,6 +1785,7 @@ struct Index {
     }
     void this.discovery.stop();
     this.tcpServer.stop();
+    this.bleController?.stop();
     if (this.offLanReconnectTimerId !== -1) {
       clearInterval(this.offLanReconnectTimerId);
       this.offLanReconnectTimerId = -1;
@@ -2074,7 +2094,7 @@ struct Index {
   private async maybeAutoConnect(beacon: PeerBeacon): Promise<void> {
     if (beacon.deviceId === this.ownDeviceId) return;
     if (this.isBlockedNow(beacon.deviceId)) return;
-    if (this.syncManager?.isConnected(beacon.deviceId)) {
+    if (this.syncManager?.hasIpLink(beacon.deviceId)) {
       this.dialFallback.connected(beacon.deviceId);
       return;
     }
@@ -2637,6 +2657,34 @@ struct Index {
     }
   }
 
+  // The BLE fallback, once the keys are read and ownDeviceId is known. Runs
+  // only while the page is in view (onPageShow/onPageHide).
+  private async startBle(): Promise<void> {
+    if (this.bleController !== null) return;
+    const context = getContext(this) as common.UIAbilityContext;
+    try {
+      await this.bleKeys.load(context);
+    } catch (e) {
+      netLog(`ble: keys unreadable - ${JSON.stringify(e)}`);
+      return;
+    }
+    this.bleController = makeBleController({
+      opener: {
+        context: context, trustStore: this.trustStore, passphraseKeyStore: this.passphraseKeyStore,
+        isBlocked: this.blockCheck(), ownName: () => this.ownDeviceName(),
+        register: (conn: PeerConnection) => { this.handleNewConnection(conn, null); },
+        closed: () => {},
+      },
+      keys: this.bleKeys,
+      syncManager: () => this.syncManager,
+      ownDeviceId: () => this.ownDeviceId,
+      isBlockedNow: (deviceId: string) => this.isBlockedNow(deviceId),
+      connectingTo: this.connectingTo,
+      log: (message: string) => { netLog(message); },
+    });
+    if (this.appVisible) this.bleController.start();
+  }
+
   // Off-LAN reconnect: for trusted peers whose only known address is a
   // cached one (e.g. a Tailscale IP, learned at pairing time or seen in a
   // beacon) rather than something LAN discovery can actually hear, dial out
@@ -2660,7 +2708,7 @@ struct Index {
     for (const device of devices) {
       const shortId = deviceFingerprint(device.publicKey);
       if (device.publicKey === this.ownDeviceId) continue;
-      if (this.syncManager?.isConnected(device.publicKey)) {
+      if (this.syncManager?.hasIpLink(device.publicKey)) {
         netLog(`  ${shortId}: already connected, skipping`);
         continue;
       }
@@ -2684,6 +2732,7 @@ struct Index {
       try {
         const outcome = await this.connectToAddress(device.address, TCP_PORT, false, device.publicKey);
         netLog(`  ${shortId}: dial ${outcome}`);
+        if (outcome === 'unreachable' || outcome === 'silent') this.bleController?.ipFailed(device.publicKey);
       } finally {
         this.connectingTo.delete(device.publicKey);
       }

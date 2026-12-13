@@ -35,6 +35,8 @@ import dialAnswerTest from './DialAnswer.test';
 import bleCryptoTest from './BleCrypto.test';
 import bleSegmentsTest from './BleSegments.test';
 import linkPolicyTest from './LinkPolicy.test';
+import bleLinkTest from './BleLink.test';
+import bleFallbackTest from './BleFallback.test';
 
 export default function testsuite() {
   localUnitTest();
@@ -74,4 +76,6 @@ export default function testsuite() {
   bleCryptoTest();
   bleSegmentsTest();
   linkPolicyTest();
+  bleLinkTest();
+  bleFallbackTest();
 }

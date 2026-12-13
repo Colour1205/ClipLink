@@ -1,0 +1,140 @@
+// The central's side of one link (docs/ble-wire.md §7): connect to a fresh
+// scan result, discover the ClipLink service, ask for MTU 517, subscribe to
+// Tx, then write Rx without response, one operation at a time.
+
+import { ble, constant } from '@kit.ConnectivityKit';
+import { RX_UUID, SERVICE_UUID, TX_UUID, sameUuid } from './BleUuids';
+import { GattOpQueue } from './GattOpQueue';
+import { PacketPipe } from './PacketPipe';
+import { DEFAULT_VALUE_BYTES } from './SegmentCodec';
+
+export const CONNECT_TIMEOUT_MS: number = 10000;
+const WANTED_MTU: number = 517;
+const MTU_OVERHEAD: number = 5;
+
+export class BleGattClient implements PacketPipe {
+  private device: ble.GattClientDevice;
+  private ops: GattOpQueue = new GattOpQueue();
+  private rx: ble.BLECharacteristic | null = null;
+  private valueSize: number = DEFAULT_VALUE_BYTES;
+  private packetCallback: ((packet: Uint8Array) => void) | null = null;
+  private dropCallback: (() => void) | null = null;
+  private connectedCallback: (() => void) | null = null;
+  private gone: boolean = false;
+
+  private onState = (change: ble.BLEConnectionChangeState): void => {
+    if (change.state === constant.ProfileConnectionState.STATE_CONNECTED) {
+      this.connectedCallback?.();
+    } else if (change.state === constant.ProfileConnectionState.STATE_DISCONNECTED) {
+      this.ended();
+    }
+  };
+
+  private onChange = (characteristic: ble.BLECharacteristic): void => {
+    if (!sameUuid(characteristic.characteristicUuid, TX_UUID)) return;
+    this.packetCallback?.(new Uint8Array(characteristic.characteristicValue.slice(0)));
+  };
+
+  private onMtu = (mtu: number): void => {
+    this.valueSize = Math.max(DEFAULT_VALUE_BYTES, mtu - MTU_OVERHEAD);
+  };
+
+  constructor(deviceId: string) {
+    this.device = ble.createGattClientDevice(deviceId);
+    this.device.on('BLEConnectionStateChange', this.onState);
+    this.device.on('BLECharacteristicChange', this.onChange);
+    this.device.on('BLEMtuChange', this.onMtu);
+  }
+
+  // Connects and gets the link ready for C1. Throws, with the link closed, on
+  // any failure.
+  async open(): Promise<void> {
+    try {
+      await this.connect();
+      const service: ble.GattService | undefined = (await this.device.getServices())
+        .find((s: ble.GattService) => sameUuid(s.serviceUuid, SERVICE_UUID));
+      if (service === undefined) throw new Error('no ClipLink service');
+      const rx: ble.BLECharacteristic | undefined = service.characteristics.find((c: ble.BLECharacteristic) => sameUuid(c.characteristicUuid, RX_UUID));
+      const tx: ble.BLECharacteristic | undefined = service.characteristics.find((c: ble.BLECharacteristic) => sameUuid(c.characteristicUuid, TX_UUID));
+      if (rx === undefined || tx === undefined) throw new Error('ClipLink service incomplete');
+      this.rx = rx;
+      await this.askMtu();
+      await this.ops.run(() => this.device.setCharacteristicChangeNotification(tx, true));
+    } catch (e) {
+      this.drop();
+      throw e as Error;
+    }
+  }
+
+  send(packet: Uint8Array): Promise<void> {
+    const rx: ble.BLECharacteristic | null = this.rx;
+    if (rx === null || this.gone) return Promise.reject(new Error('link not open'));
+    const value: ble.BLECharacteristic = {
+      serviceUuid: rx.serviceUuid, characteristicUuid: rx.characteristicUuid,
+      characteristicValue: packet.slice().buffer as ArrayBuffer, descriptors: []
+    };
+    return this.ops.run(() => this.device.writeCharacteristicValue(value, ble.GattWriteType.WRITE_NO_RESPONSE));
+  }
+
+  valueBytes(): number {
+    return this.valueSize;
+  }
+
+  onPacket(callback: (packet: Uint8Array) => void): void {
+    this.packetCallback = callback;
+  }
+
+  onDrop(callback: () => void): void {
+    this.dropCallback = callback;
+    if (this.gone) callback();
+  }
+
+  drop(): void {
+    try {
+      this.device.disconnect();
+    } catch (e) {
+      // not connected
+    }
+    this.ended();
+  }
+
+  private connect(): Promise<void> {
+    return new Promise<void>((resolve: () => void, reject: (e: Error) => void) => {
+      const timer: number = setTimeout(() => reject(new Error('connect timed out')), CONNECT_TIMEOUT_MS);
+      this.connectedCallback = () => {
+        clearTimeout(timer);
+        this.connectedCallback = null;
+        resolve();
+      };
+      try {
+        this.device.connect();
+      } catch (e) {
+        clearTimeout(timer);
+        reject(e as Error);
+      }
+    });
+  }
+
+  // A refused MTU leaves V at 20; the link still works.
+  private async askMtu(): Promise<void> {
+    try {
+      this.onMtu(await this.device.setBLEMtu(WANTED_MTU));
+    } catch (e) {
+      // keep the default
+    }
+  }
+
+  private ended(): void {
+    if (this.gone) return;
+    this.gone = true;
+    try {
+      this.device.off('BLEConnectionStateChange', this.onState);
+      this.device.off('BLECharacteristicChange', this.onChange);
+      this.device.off('BLEMtuChange', this.onMtu);
+      this.device.close();
+    } catch (e) {
+      // closed already
+    }
+    this.dropCallback?.();
+  }
+}

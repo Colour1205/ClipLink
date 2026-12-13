@@ -32,6 +32,11 @@ export class LinkOutbox {
     return this.live.length + this.history.length;
   }
 
+  // Nothing waiting and no line in flight.
+  get idle(): boolean {
+    return !this.busy && this.waiting === 0;
+  }
+
   push(lane: OutboxLane, job: OutboxJob): Promise<void> {
     if (this.closed) return Promise.reject(new Error('link closed'));
     return new Promise<void>((resolve: () => void, reject: (e: Error) => void) => {
