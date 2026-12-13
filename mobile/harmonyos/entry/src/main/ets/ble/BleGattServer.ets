@@ -20,6 +20,8 @@ const READ_NOT_PERMITTED: number = 0x02;
 // An MTU exchange this recent, before the central touched the service, is
 // taken as its own: a central exchanges MTU before it subscribes.
 const MTU_FRESH_MS: number = 5000;
+// Bounds what a central can queue before Ident attaches its reader.
+const MAX_EARLY_PACKETS: number = 16;
 // A connection that has not touched the service yet counts as a central still
 // setting up (uncached discovery can take seconds) for this long; after that
 // it is someone else's (a watch, say) and no longer holds the advert still.
@@ -55,6 +57,7 @@ export class ServerPipe implements PacketPipe {
   private resolveSubscribed: (yes: boolean) => void = () => {};
   private server: BleGattServer;
   private packetCallback: ((packet: Uint8Array) => void) | null = null;
+  private early: Uint8Array[] = [];
   private dropCallback: (() => void) | null = null;
   private gone: boolean = false;
 
@@ -73,8 +76,12 @@ export class ServerPipe implements PacketPipe {
     return this.valueSize;
   }
 
+  // Packets that came before the reader attached are handed over in order.
   onPacket(callback: (packet: Uint8Array) => void): void {
     this.packetCallback = callback;
+    const early: Uint8Array[] = this.early;
+    this.early = [];
+    early.forEach((packet: Uint8Array) => callback(packet));
   }
 
   onDrop(callback: () => void): void {
@@ -87,7 +94,11 @@ export class ServerPipe implements PacketPipe {
   }
 
   received(packet: Uint8Array): void {
-    this.packetCallback?.(packet);
+    if (this.packetCallback === null) {
+      if (this.early.length < MAX_EARLY_PACKETS) this.early.push(packet);
+      return;
+    }
+    this.packetCallback(packet);
   }
 
   subscribe(yes: boolean): void {

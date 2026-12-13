@@ -44,7 +44,7 @@ export class BleKeyExchange {
 
   // A session with the peer proved itself. caps: what its handshake named.
   async sessionProven(deviceId: string, caps: string[], send: SendLine): Promise<void> {
-    if (!(await this.store.ready())) return;
+    if (!(await this.store.ready()) || !(await this.isTrusted(deviceId))) return;
     const hasCap: boolean = caps.includes(BLE_CAP);
     if (await this.store.change((ring: BleKeyRing) => ring.noteCap(deviceId, hasCap))) this.changed();
     if (hasCap && this.store.ring.needsSend(deviceId)) await this.sendNewest(send);

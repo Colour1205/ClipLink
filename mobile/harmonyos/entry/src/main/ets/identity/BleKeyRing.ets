@@ -12,6 +12,7 @@ import { BLE_KEY_BYTES } from '../networking/BleKeyEnvelopes';
 
 export const SWITCH_AFTER_MS: number = 7 * 24 * 3600 * 1000;
 export const PREVIOUS_KEPT_MS: number = 8 * 24 * 3600 * 1000;
+const MAX_GEN: number = 4294967295;
 
 export interface SelfKey {
   key: number[];
@@ -83,7 +84,8 @@ export class BleKeyRing {
 
   // A new key at Gen + 1, kept beside the one before it.
   rotate(random: (count: number) => Uint8Array): void {
-    const gen: number = (this.newest?.gen ?? 0) + 1;
+    const prev: number = this.newest?.gen ?? 0;
+    const gen: number = prev >= MAX_GEN ? 1 : prev + 1;
     this.state.self.push({ key: listOf(random(BLE_KEY_BYTES)), gen: gen, madeAt: this.now() });
     if (this.state.self.length > 2) this.state.self = this.state.self.slice(-2);
   }
