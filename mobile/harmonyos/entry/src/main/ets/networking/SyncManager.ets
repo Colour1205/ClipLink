@@ -11,6 +11,7 @@ import { cryptoFramework } from '@kit.CryptoArchitectureKit';
 import { PeerConnection, exactBuffer } from './PeerConnection';
 import { ProgressThrottle, TransferPhase, TransferUpdate } from './TransferProgress';
 import { BatchApplied, HeadApplied, HistorySync, SyncApplied, SyncLink } from './HistorySync';
+import { OutboxLane } from './LinkOutbox';
 import { ChunkPlace, placeChunk } from './ChunkOrder';
 import { joinFileChunk } from './ChunkSplit';
 import { decodeBase64 } from '../crypto/Base64Bytes';
@@ -86,6 +87,19 @@ interface Envelope {
 // read loop ending is what reports the link gone.
 function sendQuietly(conn: PeerConnection, json: string): void {
   conn.send(json).catch(() => { /* the read loop reports the link gone */ });
+}
+
+// Whether the entry may go to this peer over this connection: not a file over
+// 1 GiB to a peer that refuses one (PeerCaps.ets), and only what the link
+// carries (LinkPolicy.ets: no files and no image over the cap on BLE).
+function mayOffer(entry: ClipboardEntry, conn: PeerConnection): boolean {
+  return offerable(entry, conn.peerTraits) && conn.linkPolicy.allows(entry);
+}
+
+// Files never go over BLE: no file_request, no file_chunk. They come through
+// the v2 history sync once an IP link is back.
+function carriesFiles(conn: PeerConnection): boolean {
+  return conn.linkPolicy.carriesFiles;
 }
 
 // What JSON.parse gave is an object, not null, a number or a string - what a
@@ -570,8 +584,9 @@ export class SyncManager {
     this.connectionsChangedCallback?.(this.connections.size);
     this.linkSerial++;
     const link: SyncLink = new SyncLink(`link-${this.linkSerial}`, shortDeviceId(conn.peerDeviceId), conn.protocol,
-      (json: string) => conn.send(json));
+      (json: string, lane: OutboxLane) => conn.send(json, lane));
     link.peer = conn.peerTraits;
+    link.policy = conn.linkPolicy;
     // It keeps 100 items now: a floor it set while it kept 25 no longer applies.
     if (conn.peerCaps.includes(HISTORY_100_CAP)) void this.floors.drop(conn.peerDeviceId);
     this.sync.open(link);
@@ -704,9 +719,8 @@ export class SyncManager {
   async broadcastEntry(entry: ClipboardEntry): Promise<void> {
     const envelope: Envelope = { Type: 'entry', Payload: JSON.stringify(entry) };
     const json = JSON.stringify(envelope);
-    // A file over 1 GiB is not offered to a peer that refuses it (see PeerCaps.ets).
     for (const conn of this.connections.values()) {
-      if (offerable(entry, conn.peerTraits)) sendQuietly(conn, json);
+      if (mayOffer(entry, conn)) sendQuietly(conn, json);
     }
     await this.history.addToHistory(this.context, entry);
 
@@ -835,7 +849,7 @@ export class SyncManager {
   private broadcastFileRequest(fileHash: string): void {
     const json = this.fileRequestJson(fileHash);
     for (const conn of this.connections.values()) {
-      sendQuietly(conn, json);
+      if (carriesFiles(conn)) sendQuietly(conn, json);
     }
   }
 
@@ -892,7 +906,7 @@ export class SyncManager {
       if (!this.fileStore.exists(fileHash) && !this.isReceiving(fileHash) && !this.tooBigToTake(fileHash)) {
         // There may be room now: its chunk 0 is checked again.
         this.noRoom.forget(fileHash);
-        sendQuietly(conn, this.fileRequestJson(fileHash));
+        if (carriesFiles(conn)) sendQuietly(conn, this.fileRequestJson(fileHash));
       }
     });
   }
@@ -961,7 +975,7 @@ export class SyncManager {
     }
     const json: string = this.fileRequestJson(fileHash);
     for (const c of live) {
-      sendQuietly(c, json);
+      if (carriesFiles(c)) sendQuietly(c, json);
     }
     return 'asked';
   }
@@ -1046,6 +1060,7 @@ export class SyncManager {
       // and over: it is never streamed one (see PeerCaps.ets). This covers the
       // push on copy and every file_request.
       if (isBigFile(totalSize) && !conn.peerTraits.bigFiles) return;
+      if (!carriesFiles(conn)) return;
       if (totalSize === 0) {
         // Still one chunk - empty, and the last - as every other platform
         // sends: an older receiver only finishes an empty file on it.

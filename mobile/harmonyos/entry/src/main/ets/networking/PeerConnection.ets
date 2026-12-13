@@ -24,6 +24,9 @@ import { OpenedLine, nonceKey, openLine } from './LineOpener';
 import { PROTOCOL_VERSION, negotiatedProtocol, peerProtocolOf } from './SyncProtocol';
 import { OWN_CAPS, acksFiles, peerCapsOf } from './FileFlow';
 import { PeerTraits, traitsOf } from './PeerCaps';
+import { BleLinkPolicy, IP_LINK_POLICY, LinkPolicy } from './LinkPolicy';
+import { LinkOutbox, OutboxLane } from './LinkOutbox';
+import { LinkRate } from './LinkRate';
 
 const base64Helper = new util.Base64Helper();
 const decoder = util.TextDecoder.create('utf-8');
@@ -770,6 +773,13 @@ export class PeerConnection {
   // isReceiving).
   private ahead: Promise<OpenedLine>[] = [];
   private lineInHand: boolean = false;
+  // A BLE link's two lanes (see useBleLink); null on TCP, where lines go
+  // straight to the channel in the order they were sent.
+  private outbox: LinkOutbox | null = null;
+  private policy: LinkPolicy = IP_LINK_POLICY;
+  // A BLE ping is waiting in the outbox: the next one is skipped rather than
+  // queued behind a long line.
+  private pingWaiting: boolean = false;
 
   private constructor(channel: TcpLineChannel, sessionKey: Uint8Array, symKey: cryptoFramework.SymKey, peerDeviceId: string, wasAlreadyTrusted: boolean, newlyTrustedViaPassphrase: boolean, peerName: string | null, peerProtocol: number, peerCaps: string[]) {
     this.channel = channel;
@@ -799,6 +809,19 @@ export class PeerConnection {
   // whether it accepts files over 1 GiB.
   get peerTraits(): PeerTraits {
     return traitsOf(this.peerDeviceId, this.peerProtocol, this.peerCaps);
+  }
+
+  // What may go on this link (see LinkPolicy.ets): everything on TCP.
+  get linkPolicy(): LinkPolicy {
+    return this.policy;
+  }
+
+  // Makes this connection a BLE link, before listen(): what it carries follows
+  // BleLinkPolicy, and its lines go through a two-lane outbox, one at a time,
+  // each timed for `rate`.
+  useBleLink(rate: LinkRate): void {
+    this.policy = new BleLinkPolicy(rate);
+    this.outbox = new LinkOutbox((bytes: number, ms: number) => rate.add(bytes, ms));
   }
 
   // An untrusted peer's handshake completes once its signature verifies, so
@@ -939,8 +962,22 @@ export class PeerConnection {
   // is tens of MB of it. Lines leave in the order send is called, even when
   // several are being made at once (see TcpLineChannel.writeLineBytes); the
   // bytes are the same Base64 line, ending in '\n', as before.
-  send(message: string): Promise<void> {
-    return this.channel.writeLineBytes(this.sealLine(message), true, true);
+  //
+  // lane: on a BLE link, history replies go on the 'history' lane, behind
+  // everything live (see LinkOutbox). TCP has no lanes.
+  send(message: string, lane: OutboxLane = 'live'): Promise<void> {
+    if (this.outbox === null) return this.channel.writeLineBytes(this.sealLine(message), true, true);
+    return this.outbox.push(lane, () => this.writeTimedLine(message));
+  }
+
+  // One line through the channel, giving the bytes it took (with its '\n').
+  private writeTimedLine(message: string | Uint8Array): Promise<number> {
+    let length: number = 0;
+    const line: Promise<Uint8Array> = this.sealLine(message).then((bytes: Uint8Array) => {
+      length = bytes.length + 1;
+      return bytes;
+    });
+    return this.channel.writeLineBytes(line, true, true).then((): number => length);
   }
 
   // send for a message that is UTF-8 bytes already: a file chunk, made
@@ -948,7 +985,8 @@ export class PeerConnection {
   // The message's bytes are freed once encrypted (see SpentBuffers): they
   // must be its own, and not be used again.
   sendBytes(message: Uint8Array): Promise<void> {
-    return this.channel.writeLineBytes(this.sealLine(message), true, true);
+    if (this.outbox === null) return this.channel.writeLineBytes(this.sealLine(message), true, true);
+    return this.outbox.push('live', () => this.writeTimedLine(message));
   }
 
   // The line's bytes are its own, for writeLineBytes to free once sent; so
@@ -1187,9 +1225,9 @@ export class PeerConnection {
   // few dozen bytes where the batch can be tens of MB and seconds in
   // transit. Every build filters pings out, so an early one costs nothing.
   private startHeartbeat(): void {
-    void this.send(PING_SENTINEL).catch(() => { /* as below */ });
+    this.ping();
     this.heartbeatTimerId = setInterval(() => {
-      void this.send(PING_SENTINEL).catch(() => { /* a send failure will also surface via the read loop dying */ });
+      this.ping();
       try {
         this.tickCallback?.();
       } catch (e) {
@@ -1225,8 +1263,20 @@ export class PeerConnection {
     }
   }
 
+  // A send failure also surfaces through the read loop dying.
+  private ping(): void {
+    if (this.outbox === null) {
+      void this.send(PING_SENTINEL).catch(() => { /* see above */ });
+      return;
+    }
+    if (this.pingWaiting) return;
+    this.pingWaiting = true;
+    this.send(PING_SENTINEL).catch(() => { /* see above */ }).finally(() => { this.pingWaiting = false; });
+  }
+
   close(): void {
     this.stopHeartbeat();
+    this.outbox?.close();
     this.channel.close();
   }
 }

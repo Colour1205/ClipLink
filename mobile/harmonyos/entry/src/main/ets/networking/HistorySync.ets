@@ -30,6 +30,8 @@ import { ClipboardEntry, canonicalTimestamp } from '../crypto/Signing';
 import { ApplyResult } from '../clipboard/ClipboardApply';
 import { entryKey } from '../storage/DeletedEntries';
 import { MAX_HISTORY_ITEMS } from '../storage/HistoryAccess';
+import { IP_LINK_POLICY, LinkPolicy } from './LinkPolicy';
+import { OutboxLane } from './LinkOutbox';
 import {
   GROUP_MIN_ITEMS, MergeResult, applyBatch, applyHead, buildHeadPayload, isFresh, newestOf, newestStamp, parseHead
 } from '../storage/HistoryBatch';
@@ -119,7 +121,10 @@ export class SyncLink {
   // keeps 25 items gets a shorter head, and one that refuses big files is
   // never offered one.
   peer: PeerTraits = NEW_PEER;
-  private sender: (json: string) => Promise<void>;
+  // What the link carries (see LinkPolicy.ets): a BLE link's head and answers
+  // leave out files and the images over its cap.
+  policy: LinkPolicy = IP_LINK_POLICY;
+  private sender: (json: string, lane: OutboxLane) => Promise<void>;
   // The requests sent on this connection and not answered yet, oldest first.
   queue: SentRequest[] = [];
   // The requests given up on (REQUEST_TIMEOUT_MS) whose answers have not come,
@@ -155,15 +160,16 @@ export class SyncLink {
   // Answers to the requests of the peer, one at a time, in the order they came.
   replies: Promise<void> = Promise.resolve();
 
-  constructor(id: string, label: string, protocol: number, sender: (json: string) => Promise<void>) {
+  constructor(id: string, label: string, protocol: number, sender: (json: string, lane: OutboxLane) => Promise<void>) {
     this.id = id;
     this.label = label;
     this.protocol = protocol;
     this.sender = sender;
   }
 
-  send(json: string): Promise<void> {
-    return this.sender(json);
+  // lane: 'history' for the answers to the peer's requests (see LinkOutbox).
+  send(json: string, lane: OutboxLane = 'live'): Promise<void> {
+    return this.sender(json, lane);
   }
 }
 
@@ -246,7 +252,7 @@ export class HistorySync {
   // LEGACY_HEAD_KEYS keys, none at or before its floor.
   async announce(link: SyncLink): Promise<void> {
     const floor: number = link.peer.legacy25 ? await this.host.floor(link.peer.id) : 0;
-    const history: ClipboardEntry[] = entriesFor(await this.host.getHistory(), link.peer, floor);
+    const history: ClipboardEntry[] = link.policy.headEntries(entriesFor(await this.host.getHistory(), link.peer, floor));
     if (link.protocol >= PROTOCOL_VERSION) {
       const deleted: string[] = await this.host.deletedKeys(MAX_HEAD_DELETED);
       const maxKeys: number = link.peer.legacy25 ? LEGACY_HEAD_KEYS : MAX_HEAD_KEYS_V2;
@@ -681,8 +687,10 @@ export class HistorySync {
     }
     link.replies = link.replies.then(async (): Promise<void> => {
       const history: ClipboardEntry[] = await this.host.getHistory();
-      const answer: ClipboardEntry[] = answerFor(entriesFor(history, link.peer, 0), keys, (entry: ClipboardEntry) => entryKey(entry));
-      await link.send(envelopeJson('history_batch', JSON.stringify(answer)));
+      const allowed: ClipboardEntry[] = entriesFor(history, link.peer, 0)
+        .filter((entry: ClipboardEntry) => link.policy.allows(entry));
+      const answer: ClipboardEntry[] = answerFor(allowed, keys, (entry: ClipboardEntry) => entryKey(entry));
+      await link.send(envelopeJson('history_batch', JSON.stringify(answer)), 'history');
     }).catch((e: Error) => { /* the link is gone: nobody to answer */ });
   }
 

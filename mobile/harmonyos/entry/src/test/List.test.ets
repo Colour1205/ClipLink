@@ -32,6 +32,9 @@ import peerCapsTest from './PeerCaps.test';
 import discoverabilityTest from './Discoverability.test';
 import strangerVisibilityTest from './StrangerVisibility.test';
 import dialAnswerTest from './DialAnswer.test';
+import bleCryptoTest from './BleCrypto.test';
+import bleSegmentsTest from './BleSegments.test';
+import linkPolicyTest from './LinkPolicy.test';
 
 export default function testsuite() {
   localUnitTest();
@@ -68,4 +71,7 @@ export default function testsuite() {
   discoverabilityTest();
   strangerVisibilityTest();
   dialAnswerTest();
+  bleCryptoTest();
+  bleSegmentsTest();
+  linkPolicyTest();
 }

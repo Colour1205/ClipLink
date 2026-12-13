@@ -8,6 +8,9 @@ import { MergeResult, buildHeadPayload, mergeBatch } from '../main/ets/storage/H
 import { ClipboardEntry } from '../main/ets/crypto/Signing';
 import { ApplyResult } from '../main/ets/clipboard/ClipboardApply';
 import { BIG_FILE_BYTES, PeerTraits } from '../main/ets/networking/PeerCaps';
+import { BleLinkPolicy } from '../main/ets/networking/LinkPolicy';
+import { LinkRate } from '../main/ets/networking/LinkRate';
+import { OutboxLane } from '../main/ets/networking/LinkOutbox';
 
 interface Envelope {
   Type: string;
@@ -138,15 +141,18 @@ class Port {
   sent: Sent[] = [];
   // The lines as they were sent, envelope and all.
   raw: string[] = [];
+  // The outbox lane each line was sent on.
+  lanes: OutboxLane[] = [];
   peer: Device | null = null;
   peerPort: Port | null = null;
 
   constructor(id: string, protocol: number) {
-    this.link = new SyncLink(id, id, protocol, (json: string) => this.send(json));
+    this.link = new SyncLink(id, id, protocol, (json: string, lane: OutboxLane) => this.send(json, lane));
   }
 
-  private send(json: string): Promise<void> {
+  private send(json: string, lane: OutboxLane): Promise<void> {
     const envelope: Envelope = JSON.parse(json) as Envelope;
+    this.lanes.push(lane);
     this.raw.push(json);
     this.sent.push(new Sent(envelope.Type, envelope.Payload));
     const peer: Device | null = this.peer;
@@ -1456,6 +1462,28 @@ export default function historySyncTest() {
       const fresh: Port = d.port('n', 2);
       await d.engine.announce(fresh.link);
       expect(headKeys(fresh.sent[0]).join(',')).assertEqual('edge,big,a');
+      done();
+    });
+
+    it('aBleLinkOffersTextAndOneImageUnderItsCapAndNoFiles', 0, async (done: Function) => {
+      const d: Device = new Device();
+      // Raw sizes: 'big' 3 MiB, over the 1 MiB starting cap; 'small' 3 KiB.
+      const big: ClipboardEntry = { Content: 'A'.repeat(4 * 1024 * 1024), Type: 'image', DeviceId: 'peer',
+        Timestamp: '2026-01-01T10:06:00.0000000Z', Signature: 'big' };
+      const small: ClipboardEntry = { Content: 'A'.repeat(4096), Type: 'image', DeviceId: 'peer',
+        Timestamp: '2026-01-01T10:04:00.0000000Z', Signature: 'small' };
+      const older: ClipboardEntry = { Content: 'A'.repeat(4096), Type: 'image', DeviceId: 'peer',
+        Timestamp: '2026-01-01T10:02:00.0000000Z', Signature: 'older' };
+      d.entries = [e('a', 1), older, small, big, fileEntry('f', 5), e('b', 7)];
+      const port: Port = d.port('ble', 2);
+      port.link.policy = new BleLinkPolicy(new LinkRate());
+      await d.engine.announce(port.link);
+      expect(headKeys(port.sent[0]).join(',')).assertEqual('b,small,a');
+      // Asked for by key anyway: only what the link carries, and on the history lane.
+      d.engine.onRequest(port.link, buildKeysPayload(['big', 'f', 'small', 'older', 'a']));
+      await flush();
+      expect(sigs(port.ofType('history_batch')[0].entries())).assertEqual('small,older,a');
+      expect(port.lanes.join(',')).assertEqual('live,history');
       done();
     });
   });
