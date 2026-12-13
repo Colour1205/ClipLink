@@ -116,7 +116,7 @@ public sealed partial class EngineHost : Observable
 
     public bool Start(AppOptions options)
     {
-        bool running = Engine.Start(options.Label, options.Port, options.EngineOptions);
+        bool running = Engine.Start(options.Label, options.Port, options.EngineOptions with { Bluetooth = App.Settings.Bluetooth });
         RefreshStatus();
         RefreshPasscode();
         ReloadHistory();

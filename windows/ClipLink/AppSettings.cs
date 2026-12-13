@@ -36,6 +36,9 @@ internal sealed class AppSettings
 
     public bool ExplorerShareMenuOn(AppOptions options) => ExplorerShareMenu ?? options.IsDefaultLabel;
 
+    // The Bluetooth fallback (Settings > Bluetooth): on until switched off.
+    public bool Bluetooth { get; set; } = true;
+
     // "Check for updates automatically" (UpdateService): on until switched off.
     public bool CheckForUpdates { get; set; } = true;
 

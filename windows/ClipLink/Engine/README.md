@@ -68,7 +68,9 @@ daemon process, so the iOS interop harness and old notes still line up.
   to `PeerConnection` as a byte stream (`Ble/BleStream.cs` behind
   `Networking/ILinkTransport.cs`), so the handshake and lines are unchanged.
   An IP link replaces a BLE one (`Networking/LinkPrecedence.cs`), which drains
-  and comes back if IP goes (`ClipLinkEngine.Draining.cs`). What just arrived is listed on top, whatever its time, with the
+  and comes back if IP goes (`ClipLinkEngine.Draining.cs`). The user's switch
+  (`ClipLinkEngine.BleSwitch.cs`, the app's Settings > Bluetooth) turns it all
+  off and closes the BLE links. What just arrived is listed on top, whatever its time, with the
   convenience item first and kept by the trim (`BatchGroups.Order`) - but only
   a sync whose newest item is newer than everything this PC already has puts
   anything on the clipboard or on top; an older one is stored quietly, by time.

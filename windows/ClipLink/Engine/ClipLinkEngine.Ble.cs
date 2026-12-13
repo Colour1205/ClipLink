@@ -85,13 +85,13 @@ public sealed partial class ClipLinkEngine
     {
         if (options.BleCentral == null) return;
         bleClock.IpFailed(peer, DateTime.UtcNow);
-        try { bleWake.Release(); } catch (SemaphoreFullException) { /* already woken */ }
+        WakeBle();
     }
 
     private List<string> BleCandidates(DateTime now)
     {
         var keys = BleKeys;
-        if (keys.KeyInUse == null) return new List<string>();
+        if (!bleOn || keys.KeyInUse == null) return new List<string>();
         return trustStore.GetAllTrustedDevices()
             .Select(device => device.PublicKey)
             .Where(id => !connectionsByDeviceId.ContainsKey(id)
@@ -248,6 +248,11 @@ public sealed partial class ClipLinkEngine
             return;
         }
         bleBackoff.Succeeded(peer);
+        if (!bleOn)
+        {
+            conn.Close(); // switched off while it was being dialled
+            return;
+        }
         conn.Disconnected += () =>
         {
             if (link.Rate?.BytesPerSecond is { } measured) bleRates[peer] = measured;

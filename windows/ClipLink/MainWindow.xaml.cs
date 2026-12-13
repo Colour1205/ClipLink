@@ -189,9 +189,9 @@ public sealed partial class MainWindow : Window, IItemFeedback
     // so the page is shown here too.
     public void Navigate(Type page)
     {
-        if (page == typeof(AutoConnectPage))
+        if (page == typeof(AutoConnectPage) || page == typeof(BluetoothPage))
         {
-            OpenAutoConnect();
+            OpenSettingsPage(page);
             return;
         }
         string tag = page == typeof(DevicesPage) ? "devices" : page == typeof(SettingsPage) ? "settings" : "synced";
@@ -239,10 +239,13 @@ public sealed partial class MainWindow : Window, IItemFeedback
     private bool GoBack() => ContentFrame.Content is IGoesBack page && page.GoBack();
 
     // Settings > Auto connect, from anywhere (the pairing view has a button for it).
-    public void OpenAutoConnect()
+    public void OpenAutoConnect() => OpenSettingsPage(typeof(AutoConnectPage));
+
+    // One of Settings' own pages (Auto connect, Bluetooth), under the Settings row.
+    public void OpenSettingsPage(Type page)
     {
         SelectTag("settings");
-        Show(typeof(AutoConnectPage));
+        Show(page);
     }
 
     private void SelectTag(string tag)

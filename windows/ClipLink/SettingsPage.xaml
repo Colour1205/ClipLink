@@ -60,6 +60,16 @@
                         </controls:SettingsCard.HeaderIcon>
                     </controls:SettingsCard>
 
+                    <!-- Bluetooth: its own page (the fallback's switch and the radio). -->
+                    <controls:SettingsCard x:Name="BluetoothCard" Header="Bluetooth"
+                                           IsClickEnabled="True"
+                                           AutomationProperties.Name="Bluetooth"
+                                           Click="Bluetooth_Click">
+                        <controls:SettingsCard.HeaderIcon>
+                            <FontIcon Glyph="&#xE702;" />
+                        </controls:SettingsCard.HeaderIcon>
+                    </controls:SettingsCard>
+
                     <!-- Network: only while Tailscale is up (UpdateTailscale) -->
                     <StackPanel x:Name="NetworkSection" Spacing="4" Visibility="Collapsed">
                         <TextBlock Text="Network" Style="{StaticResource SectionHeader}" />

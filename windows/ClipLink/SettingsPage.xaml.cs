@@ -11,7 +11,8 @@ using Windows.System;
 namespace ClipLink;
 
 // This PC (name and fingerprint), Discoverability, Auto connect (its own page,
-// AutoConnectPage: the switch and the passcode), Network (the Tailscale IP), General (sign-in, File Explorer, notifications), Data (clearing
+// AutoConnectPage: the switch and the passcode), Bluetooth (its own page,
+// BluetoothPage), Network (the Tailscale IP), General (sign-in, File Explorer, notifications), Data (clearing
 // the synced history), About (with the updater) - and Quit, the only way to
 // end ClipLink.
 public sealed partial class SettingsPage : Page
@@ -65,6 +66,7 @@ public sealed partial class SettingsPage : Page
         _ = RefreshTailscaleAsync();
         host.RefreshPasscode();
         AutoConnectCard.Description = host.AutoConnect ? "On" : "Off";
+        BluetoothCard.Description = App.Settings.Bluetooth ? "On" : "Off";
 
         loadingToggle = true;
         // The pairing view may have changed it since.
@@ -162,6 +164,8 @@ public sealed partial class SettingsPage : Page
     }
 
     private void AutoConnect_Click(object sender, RoutedEventArgs e) => App.MainAppWindow.OpenAutoConnect();
+
+    private void Bluetooth_Click(object sender, RoutedEventArgs e) => App.MainAppWindow.OpenSettingsPage(typeof(BluetoothPage));
 
     // ---- general -----------------------------------------------------------
 

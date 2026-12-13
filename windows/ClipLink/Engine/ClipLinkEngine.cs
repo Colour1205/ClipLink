@@ -223,6 +223,7 @@ public sealed partial class ClipLinkEngine : IDisposable
             this.label = label;
             this.port = port;
             this.options = options ?? new EngineOptions();
+            bleOn = this.options.Bluetooth;
 
             identity = new DeviceIdentity(label);
             fileStore = new FileStore(label);

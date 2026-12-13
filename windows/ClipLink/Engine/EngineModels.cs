@@ -69,6 +69,10 @@ public sealed record EngineOptions
     // candidate.
     public Ble.IBleKeys? BleKeys { get; init; }
 
+    // The user's Bluetooth switch as the engine starts (SetBluetooth changes
+    // it while running).
+    public bool Bluetooth { get; init; } = true;
+
     // For tests only: how long a device goes without a link before it is a
     // BLE candidate (see BleFallbackClock.Wait).
     public TimeSpan BleFallbackWait { get; init; } = Ble.BleFallbackClock.Wait;

@@ -225,4 +225,50 @@ public class BleFallbackEngineTests
         Assert.True(await Wait.Until(() => Row(node, device.Id) is { Connected: true, OverBluetooth: true }));
         Assert.Equal(1, central.Connects); // no new BLE link
     }
+
+    [Fact]
+    public async Task Switched_off_it_doesnt_scan_and_its_ble_link_closes()
+    {
+        var (node, device, phone, central) = Setup();
+        using var _node = node;
+        using var _device = device;
+        using var _phone = phone;
+        await LinkOverBle(node, device, phone, central);
+
+        node.Engine!.SetBluetooth(false);
+
+        Assert.True(await Wait.Until(() => phone.Stream!.HasEnded));
+        Assert.True(await Wait.Until(() => Row(node, device.Id) is { Connected: false }));
+        await Task.Delay(1500); // past the fallback wait and a loop tick
+        Assert.False(central.Scanning);
+        central.Advertise(AdvertToken.Make(PhoneKey, AdvertToken.NewSalt()));
+        await Wait.Quiet();
+        Assert.Equal(1, central.Connects);
+
+        node.Engine.SetBluetooth(true);
+        Assert.True(await Wait.Until(() => central.Scanning));
+    }
+
+    [Fact]
+    public async Task Started_switched_off_it_never_scans()
+    {
+        var node = new TestNode("bleoff");
+        var device = new RawPeer("bleoffb");
+        using var _node = node;
+        using var _device = device;
+        var central = new FakeCentral();
+        node.Start(more: options => options with
+        {
+            BleCentral = central,
+            BleKeys = new FixedKeys(device.Id),
+            BleFallbackWait = TimeSpan.FromMilliseconds(300),
+            Bluetooth = false,
+        });
+        node.Trust(device.Id);
+
+        await Task.Delay(1500); // past the fallback wait and a loop tick
+
+        Assert.False(node.Engine!.BluetoothOn);
+        Assert.False(central.Scanning);
+    }
 }
