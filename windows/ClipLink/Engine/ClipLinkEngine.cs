@@ -726,9 +726,10 @@ public sealed partial class ClipLinkEngine : IDisposable
         var signedEntry = SigningService.Sign(entry, identity);
         // Made once, as UTF-8, for every peer (see Wire.Envelope).
         var envelope = Wire.Envelope("entry", signedEntry);
-        // (A file over 1 GiB is not offered to a peer that refuses one.)
+        // (A file over 1 GiB is not offered to a peer that refuses one, nor
+        // anything to a link that can't carry it: see LinkPolicy.)
         bool big = PeerSync.IsBig(signedEntry);
-        foreach (var conn in connectionsByDeviceId.Values.Where(conn => !big || conn.BigFiles))
+        foreach (var conn in connectionsByDeviceId.Values.Where(conn => (!big || conn.BigFiles) && conn.Link.Takes(signedEntry)))
         {
             string peerShort = DeviceLabel.ShortId(conn.PeerDeviceId);
             _ = conn.Send(envelope).ContinueWith(t =>

@@ -5,12 +5,14 @@ namespace ClipboardDaemon.Engine;
 
 // What older peers are spared, from what their handshake named (see
 // PeerSync): a legacy-25 peer's heads are cut to 25 keys above its floor, and
-// a peer without "big-files" is never offered a file over 1 GiB.
+// a peer without "big-files" is never offered a file over 1 GiB. And what a
+// link can carry (see LinkPolicy): a BLE link takes no files and only
+// pictures under its cap.
 public sealed partial class ClipLinkEngine
 {
     // What conn may be sent of this PC's history.
     private PeerSync SyncFor(PeerConnection conn) =>
-        new(conn.Legacy25, conn.BigFiles, conn.Legacy25 ? historyFloors.Get(conn.PeerDeviceId) : null);
+        new(conn.Legacy25, conn.BigFiles, conn.Legacy25 ? historyFloors.Get(conn.PeerDeviceId) : null, conn.Link);
 
     // conn deleted these keys (a delete, or its head's tombstones), and their
     // entries are about to be removed here. From a legacy-25 peer that raises
@@ -40,9 +42,11 @@ public sealed partial class ClipLinkEngine
     // Whether the file at filePath may be streamed to conn: not one over
     // 1 GiB (by its entry's signed size, or by the bytes here) to a peer that
     // refuses it - it would throw the bytes away and ask again, over and over.
-    // Covers the push on copy and a file_request alike.
+    // Nor any file over a link that carries none (BLE). Covers the push on
+    // copy and a file_request alike.
     private bool MayStream(PeerConnection conn, string filePath, string fileHash)
     {
+        if (!conn.Link.CarriesFiles) return false;
         if (conn.BigFiles || !IsBigFile(filePath, fileHash)) return true;
         Console.WriteLine($"[file] not sending {fileHash[..12]}... to {DeviceLabel.ShortId(conn.PeerDeviceId)}: over 1 GiB, which it doesn't take");
         return false;

@@ -56,7 +56,12 @@ daemon process, so the iOS interop harness and old notes still line up.
   newest time among the entries it deleted here, kept per peer by
   `Storage/HistoryFloors.cs`). A peer whose `Caps` lack `big-files` is never
   offered a file over 1 GiB (no live entry, head, answer or stream). Both rules
-  are `Storage/PeerSync.cs`, wired in `ClipLinkEngine.Compat.cs`. What just arrived is listed on top, whatever its time, with the
+  are `Storage/PeerSync.cs`, wired in `ClipLinkEngine.Compat.cs`. So is what a
+  link carries (`Networking/LinkPolicy.cs`): a BLE link takes text, pictures up
+  to a cap from its measured rate (`Networking/LinkRate.cs`) and no files, and
+  writes through a two-lane outbox (`Networking/LinkOutbox.cs`). The BLE wire
+  pieces (UUIDs, advert token, Ident, segments) are in `Ble/`, checked against
+  `docs/ble-vectors.json`. What just arrived is listed on top, whatever its time, with the
   convenience item first and kept by the trim (`BatchGroups.Order`) - but only
   a sync whose newest item is newer than everything this PC already has puts
   anything on the clipboard or on top; an older one is stored quietly, by time.

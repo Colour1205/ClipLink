@@ -440,7 +440,7 @@ public sealed partial class ClipLinkEngine
             .OrderByDescending(entry => HistoryHead.UnixMs(entry.Timestamp))
             .ToList();
         Console.WriteLine($"[sync] {DeviceLabel.ShortId(conn.PeerDeviceId)} asked for {keys.Count} item(s), sending {answer.Count}");
-        SendEnvelope(conn, "history_batch", Wire.Envelope("history_batch", answer));
+        SendEnvelope(conn, "history_batch", Wire.Envelope("history_batch", answer), OutboxLane.History);
     }
 
     // Tells every connected version 2 peer the user deleted these entries here
@@ -492,12 +492,13 @@ public sealed partial class ClipLinkEngine
     }
 
     // One message to a peer (made by Wire.Envelope; type only names it in the
-    // log), in the order this is called. A failure is logged; the
-    // connection's read loop notices a dead link.
-    private static void SendEnvelope(PeerConnection conn, string type, ReadOnlyMemory<byte> envelope)
+    // log), in the order this is called (within its lane, on a BLE link: see
+    // LinkOutbox). A failure is logged; the connection's read loop notices a
+    // dead link.
+    private static void SendEnvelope(PeerConnection conn, string type, ReadOnlyMemory<byte> envelope, OutboxLane lane = OutboxLane.Live)
     {
         string peerShort = DeviceLabel.ShortId(conn.PeerDeviceId);
-        _ = conn.Send(envelope).ContinueWith(t =>
+        _ = conn.Send(envelope, lane).ContinueWith(t =>
         {
             Console.WriteLine($"[sync] failed sending {type} to {peerShort}: {t.Exception?.GetBaseException().Message}");
         }, TaskContinuationOptions.OnlyOnFaulted);
@@ -621,7 +622,7 @@ public sealed partial class ClipLinkEngine
     private static void SendFileRequest(string fileHash, IEnumerable<PeerConnection> to)
     {
         var envelope = Wire.Envelope("file_request", new FileRequestMessage(fileHash));
-        foreach (var conn in to)
+        foreach (var conn in to.Where(conn => conn.Link.CarriesFiles))
         {
             _ = conn.Send(envelope);
         }
@@ -635,6 +636,7 @@ public sealed partial class ClipLinkEngine
     // included.
     private void RequestMissingFiles(PeerConnection conn)
     {
+        if (!conn.Link.CarriesFiles) return; // (asked again once an IP link is back)
         var wanted = MissingFiles();
         foreach (var (hash, pending) in fileTransferState.PendingEntries)
         {
@@ -1248,7 +1250,7 @@ public sealed partial class ClipLinkEngine
         {
             _ = conn.Send(Wire.Envelope("history_head", head));
         }
-        _ = conn.Send(Wire.Envelope("history_batch", history));
+        _ = conn.Send(Wire.Envelope("history_batch", history), OutboxLane.History);
     }
 
     // Wires up a connection for actual use - history sync, message

@@ -111,6 +111,14 @@ public class PeerConnection
     // shows for a connected device. Null if it couldn't be read.
     public string? RemoteAddress { get; }
 
+    // What this link carries (see LinkPolicy): TCP everything, BLE text and
+    // pictures under its cap.
+    public LinkPolicy Link { get; }
+
+    // A BLE link's lines wait here, in two lanes (see LinkOutbox); null on TCP,
+    // whose lines are written as they come.
+    private readonly LinkOutbox? outbox;
+
     // Each decrypted message, as text. For whoever only wants strings (the
     // tests' scripted peers); the engine uses MessageHandler.
     public event Action<string>? MessageReceived;
@@ -155,8 +163,10 @@ public class PeerConnection
     private HashSet<string>? sentNonces = new();
     private readonly object sentNoncesGate = new(); // Send runs off the read loop
 
-    private PeerConnection(TcpClient client, LineReader reader, Stream stream, byte[] sessionKey, string peerDeviceId, bool wasAlreadyTrusted, bool newlyTrustedViaPassphrase, string? peerDeviceName, int peerProtocol, int ownProtocol, IReadOnlyList<string>? peerCaps, IReadOnlyList<string> ownCaps)
+    private PeerConnection(TcpClient client, LineReader reader, Stream stream, byte[] sessionKey, string peerDeviceId, bool wasAlreadyTrusted, bool newlyTrustedViaPassphrase, string? peerDeviceName, int peerProtocol, int ownProtocol, IReadOnlyList<string>? peerCaps, IReadOnlyList<string> ownCaps, LinkPolicy link)
     {
+        Link = link;
+        if (link.Transport == LinkTransport.Ble) outbox = new LinkOutbox(WriteLine, link.Rate);
         this.client = client;
         this.reader = reader;
         this.stream = stream;
@@ -220,7 +230,9 @@ public class PeerConnection
     // closed the socket, and that failure was then nobody's - logged as an
     // unobserved task error, stack and all, on every redial of a peer that
     // accepts TCP and never answers.
-    public static async Task<PeerConnection?> CreateAsync(TcpClient client, DeviceIdentity myIdentity, TrustStore trustStore, PassphraseKeyStore passphraseKeyStore, string? myDeviceName = null, Action? answeredAsSelf = null, Func<string, bool>? isBlocked = null, int protocol = HandshakeMessage.CurrentProtocol, CancellationToken cancellationToken = default, IReadOnlyList<string>? caps = null, Func<bool>? acceptsStrangers = null)
+    //
+    // link: what the link carries (see LinkPolicy); TCP when not given.
+    public static async Task<PeerConnection?> CreateAsync(TcpClient client, DeviceIdentity myIdentity, TrustStore trustStore, PassphraseKeyStore passphraseKeyStore, string? myDeviceName = null, Action? answeredAsSelf = null, Func<string, bool>? isBlocked = null, int protocol = HandshakeMessage.CurrentProtocol, CancellationToken cancellationToken = default, IReadOnlyList<string>? caps = null, Func<bool>? acceptsStrangers = null, LinkPolicy? link = null)
     {
         caps ??= HandshakeMessage.CurrentCaps;
         Stream stream = client.GetStream();
@@ -320,7 +332,7 @@ public class PeerConnection
         byte[] sessionKey = ecdh.DeriveKeyFromHash(theirEcdh.PublicKey, HashAlgorithmName.SHA256);
 
         return new PeerConnection(client, reader, stream, sessionKey, theirHandshake.IdentityPublicKey, effectivelyTrusted, passphraseVerified, DeviceNameStore.Normalize(theirHandshake.DeviceName),
-            HandshakeMessage.Normalize(theirHandshake.Protocol), protocol, theirHandshake.Caps, caps);
+            HandshakeMessage.Normalize(theirHandshake.Protocol), protocol, theirHandshake.Caps, caps, link ?? LinkPolicy.Tcp);
     }
 
     // The longest handshake line read (bytes, UTF-8). A real one is a few
@@ -350,33 +362,41 @@ public class PeerConnection
     // and written as one Base64 line - the same bytes as ever, with the
     // "\r\n" StreamWriter.WriteLine ended it with - but without the copies a
     // picture used to make on the way: its UTF-8, the ciphertext, the packed
-    // bytes and a Base64 string twice their size, for every peer.
-    public async Task Send(ReadOnlyMemory<byte> message)
+    // bytes and a Base64 string twice their size, for every peer. On a BLE
+    // link the line waits in lane of the outbox (TCP ignores lane).
+    public async Task Send(ReadOnlyMemory<byte> message, OutboxLane lane = OutboxLane.Live)
     {
         int packedLength = NonceSize + TagSize + message.Length;
+        int lineLength = Base64.GetMaxEncodedToUtf8Length(packedLength) + 2;
         byte[] packed = ArrayPool<byte>.Shared.Rent(packedLength);
-        byte[]? line = null;
+        // The outbox keeps a line until it is written, so a BLE line is its own array.
+        byte[] line = outbox != null ? new byte[lineLength] : ArrayPool<byte>.Shared.Rent(lineLength);
         try
         {
             Encrypt(message.Span, packed.AsSpan(0, packedLength));
-            line = ArrayPool<byte>.Shared.Rent(Base64.GetMaxEncodedToUtf8Length(packedLength) + 2);
             Base64.EncodeToUtf8(packed.AsSpan(0, packedLength), line, out _, out int written);
             line[written++] = (byte)'\r';
             line[written++] = (byte)'\n';
-            await writeLock.WaitAsync();
-            try
-            {
-                await stream.WriteAsync(line.AsMemory(0, written));
-            }
-            finally
-            {
-                writeLock.Release();
-            }
+            if (outbox != null) await outbox.Enqueue(line.AsMemory(0, written), lane);
+            else await WriteLine(line.AsMemory(0, written));
         }
         finally
         {
             ArrayPool<byte>.Shared.Return(packed);
-            if (line != null) ArrayPool<byte>.Shared.Return(line);
+            if (outbox == null) ArrayPool<byte>.Shared.Return(line);
+        }
+    }
+
+    private async Task WriteLine(ReadOnlyMemory<byte> line)
+    {
+        await writeLock.WaitAsync();
+        try
+        {
+            await stream.WriteAsync(line);
+        }
+        finally
+        {
+            writeLock.Release();
         }
     }
 
@@ -423,6 +443,7 @@ public class PeerConnection
         finally
         {
             StopHeartbeat();
+            outbox?.Close();
             CancelClosed();
             decryptor.Dispose(); // only ever used by this loop
             reader.Dispose();    // and so is this
@@ -434,7 +455,10 @@ public class PeerConnection
     {
         heartbeatTimer = new System.Threading.Timer(_ =>
         {
-            _ = Send(PingSentinel); // fire-and-forget - a send failure also surfaces via Listen()'s read loop dying
+            // Fire-and-forget - a send failure also surfaces via Listen()'s read
+            // loop dying. Not behind a BLE line being written: the outbox
+            // would only queue it.
+            if (outbox?.Busy != true) _ = Send(PingSentinel);
             if ((DateTime.UtcNow - lastActivityAt).TotalMilliseconds > HeartbeatTimeoutMs)
             {
                 // Nothing at all (ping or real data) for HeartbeatTimeoutMs -
@@ -483,6 +507,7 @@ public class PeerConnection
     public void Close()
     {
         StopHeartbeat();
+        outbox?.Close();
         client.Close();
         CancelClosed();
     }

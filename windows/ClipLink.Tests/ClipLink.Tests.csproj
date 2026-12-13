@@ -15,7 +15,9 @@
        arrow keys, what a drop sends and which item is the clipboard's
        (TrayClickGate.cs, FlyoutPlacement.cs, FlyoutDismiss.cs, FlyoutNavigation.cs,
        DropPayload.cs, CurrentClip.cs), and what uninstalling removes
-       (Uninstall\). Run with
+       (Uninstall\), and the BLE fallback's wire pieces against
+       docs\ble-vectors.json (Engine\Ble\, BleKeyMessage.cs) and what a link
+       carries (LinkPolicy.cs, LinkRate.cs, LinkOutbox.cs). Run with
        `dotnet test windows\ClipLink.Tests`. ClipLink.csproj is a WinUI exe,
        which a test project can't sensibly reference, so the source files are
        linked in (not copied) instead - which is also why these files must stay
@@ -68,6 +70,11 @@
     <Compile Include="..\ClipLink\Engine\Networking\KeysMessage.cs" Link="Engine\KeysMessage.cs" />
     <Compile Include="..\ClipLink\Engine\Networking\Wire.cs" Link="Engine\Wire.cs" />
     <Compile Include="..\ClipLink\Engine\Networking\FileChunkMessage.cs" Link="Engine\FileChunkMessage.cs" />
+    <Compile Include="..\ClipLink\Engine\Networking\BleKeyMessage.cs" Link="Engine\BleKeyMessage.cs" />
+    <Compile Include="..\ClipLink\Engine\Networking\LinkPolicy.cs" Link="Engine\LinkPolicy.cs" />
+    <Compile Include="..\ClipLink\Engine\Networking\LinkRate.cs" Link="Engine\LinkRate.cs" />
+    <Compile Include="..\ClipLink\Engine\Networking\LinkOutbox.cs" Link="Engine\LinkOutbox.cs" />
+    <Compile Include="..\ClipLink\Engine\Ble\*.cs" Link="Engine\Ble\%(Filename)%(Extension)" />
     <Compile Include="..\ClipLink\BatchGrouping.cs" Link="BatchGrouping.cs" />
     <Compile Include="..\ClipLink\ZoomMorph.cs" Link="ZoomMorph.cs" />
     <Compile Include="..\ClipLink\DeviceSources.cs" Link="DeviceSources.cs" />
@@ -85,6 +92,11 @@
     <Compile Include="..\ClipLink\CurrentClip.cs" Link="CurrentClip.cs" />
     <Compile Include="..\ClipLink\ToastIdentity.cs" Link="ToastIdentity.cs" />
     <Compile Include="..\ClipLink\Uninstall\*.cs" Exclude="..\ClipLink\Uninstall\UninstallPurge.cs" Link="Uninstall\%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The BLE wire vectors every app's tests check against (docs/ble-wire.md). -->
+    <None Include="..\..\docs\ble-vectors.json" Link="ble-vectors.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

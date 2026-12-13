@@ -1,4 +1,5 @@
 using System.Text.Json;
+using ClipboardDaemon.Networking;
 
 namespace ClipboardDaemon.Storage;
 
@@ -15,7 +16,10 @@ namespace ClipboardDaemon.Storage;
 // BigFiles: a peer that didn't name "big-files" refuses a file over 1 GiB (the
 // builds before it never sent one), so such a file is never offered to it: not
 // as a live entry, not in a head or a batch, and its bytes are never streamed.
-public sealed record PeerSync(bool Legacy25, bool BigFiles, long? Floor = null)
+//
+// Link: what the link to it carries (see LinkPolicy); none means TCP, which
+// carries everything.
+public sealed record PeerSync(bool Legacy25, bool BigFiles, long? Floor = null, LinkPolicy? Link = null)
 {
     // The biggest file a peer without "big-files" takes (exactly 1 GiB is fine).
     public const long LegacyMaxFileBytes = 1L << 30;
@@ -40,12 +44,12 @@ public sealed record PeerSync(bool Legacy25, bool BigFiles, long? Floor = null)
     }
 
     // Whether this peer may be offered entry at all.
-    public bool Takes(ClipboardEntry entry) => BigFiles || !IsBig(entry);
+    public bool Takes(ClipboardEntry entry) => (BigFiles || !IsBig(entry)) && (Link?.Takes(entry) ?? true);
 
     // The version 2 head for this peer.
     public HistoryHead.SyncHead Head(IEnumerable<ClipboardEntry> history, IEnumerable<string> deletedNewestFirst)
     {
-        var listed = history.Where(entry => Takes(entry) && AboveFloor(entry));
+        var listed = (Link ?? LinkPolicy.Tcp).ForHead(history.Where(entry => Takes(entry) && AboveFloor(entry)));
         return HistoryHead.ForSync(listed, deletedNewestFirst, Legacy25 ? LegacyMaxKeys : HistoryHead.MaxKeys);
     }
 
