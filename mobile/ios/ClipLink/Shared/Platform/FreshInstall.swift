@@ -2,7 +2,8 @@ import Foundation
 
 /// Clears what an earlier install of ClipLink left in the Keychain, before
 /// this install loads an identity (see `FreshInstallCheck`). Only the app runs
-/// it; the Share extension waits for `isSettled`.
+/// the wipe; the Share extension only marks a known upgrade (`markIfUpgrade`)
+/// and otherwise waits for `isSettled`.
 enum FreshInstall {
     struct NotYet: Error, CustomStringConvertible {
         var description: String { "Unlock your device to start ClipLink." }
@@ -32,6 +33,13 @@ enum FreshInstall {
         case .wait:
             throw NotYet()
         }
+    }
+
+    /// For the Share extension: an install from before the marker keeps its
+    /// identity, so its marker can be written without the app. Never clears
+    /// the Keychain; a fresh install still waits for the app.
+    static func markIfUpgrade() {
+        if !isSettled && SharedContainer.hasStoredData { writeMarker() }
     }
 
     /// A failed write is tried again at the next launch.
