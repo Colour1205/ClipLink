@@ -130,6 +130,36 @@ enum Keychain {
         ]
         SecItemDelete(query as CFDictionary)
     }
+
+    /// Whether the Keychain answers right now: it doesn't before the first
+    /// unlock after boot.
+    static var isReadable: Bool {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var result: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        return status == errSecSuccess || status == errSecItemNotFound
+    }
+
+    /// Deletes every ClipLink item (identity, passcode key, any other
+    /// secret), in the app's own access group and the App Group's.
+    static func deleteAll() -> Bool {
+        var groups: [String?] = [nil]
+        if SharedContainer.isAvailable { groups.append(SharedContainer.appGroupID) }
+        return groups.allSatisfy { group in
+            var query: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: service,
+            ]
+            if let group { query[kSecAttrAccessGroup as String] = group }
+            let status = SecItemDelete(query as CFDictionary)
+            return status == errSecSuccess || status == errSecItemNotFound
+        }
+    }
 }
 
 /// The engine's secret storage (the passcode-derived key), in the Keychain.

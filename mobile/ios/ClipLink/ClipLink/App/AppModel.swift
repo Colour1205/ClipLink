@@ -119,12 +119,19 @@ final class AppModel: ObservableObject {
     private var pasteboardObserver: NSObjectProtocol?
     private var protectedDataObserver: NSObjectProtocol?
     private let logger = Logger(subsystem: "io.uaena.ClipLink", category: "ClipLinkNet")
+    /// The privacy consent as this launch found it: one given in the
+    /// onboarding says nothing about an earlier install (see FreshInstall).
+    private var consentedBefore = false
 
     /// Images bigger than this as PNG go as a file instead: every
     /// history_batch re-sends inline images.
     static let maxInlineImageBytes = 24 * 1024 * 1024
 
     private init() {
+        // Before anything can load an identity or store a file: a reinstall
+        // must not come back with the Keychain items of the last install.
+        consentedBefore = settings.privacyAgreed
+        try? FreshInstall.settle(consentedBefore: consentedBefore)
         // No identity, no node, no discovery before the privacy consent
         // (see agreeToPrivacy): the first launch only shows the onboarding.
         if settings.privacyAgreed { startEngine() }
@@ -164,6 +171,7 @@ final class AppModel: ObservableObject {
     private func startEngine() {
         guard engine == nil else { return }
         do {
+            try FreshInstall.settle(consentedBefore: consentedBefore)
             let identity = try KeychainIdentity.loadOrCreate()
             identityIsHardwareBacked = identity.isHardwareBacked
             var config = EngineConfig(storageDirectory: Self.storageDirectory())
