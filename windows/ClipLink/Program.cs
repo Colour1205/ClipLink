@@ -39,6 +39,7 @@ public static class Program
             return 2;
         }
 
+        if (options.Purge) return Uninstall.UninstallPurge.Run(options);
         if (options.Unregister) return Unregister(options);
         if (options.Quit) return QuitRunning(options);
         if (options.DebugCommand is { } command) return SendToRunning(options, command);
@@ -150,7 +151,27 @@ public static class Program
     // setting (and its Settings page shows it). No UI: it's for scripts.
     private static int Unregister(AppOptions options)
     {
-        int exitCode = 0;
+        int exitCode = RemoveShellEntries(options) ? 0 : 1;
+
+        bool running = Mutex.TryOpenExisting(MutexName(options.Label), out var existing);
+        existing?.Dispose();
+        // Not where there are no settings to change: an uninstaller made before
+        // --purge runs this too, maybe after it, and mustn't bring the folder back.
+        if ((!running || !InstancePipe.Send(options.Label, new InstancePipe.Message(InstancePipe.Unregister), ActivateTimeout))
+            && Directory.Exists(AppSettings.Folder))
+        {
+            var settings = AppSettings.Load(options);
+            settings.ExplorerShareMenu = false;
+            settings.Save();
+        }
+        return exitCode;
+    }
+
+    // "Share to ClipLink", and the notification registration and shortcut of
+    // a test copy - or the real one's registration. False if any of it is
+    // still there.
+    internal static bool RemoveShellEntries(AppOptions options)
+    {
         try
         {
             ShellIntegration.For(options).Unregister();
@@ -158,21 +179,12 @@ public static class Program
             // a pairing request was shown: nothing else removes it.
             if (options.IsDefaultLabel) Microsoft.Toolkit.Uwp.Notifications.ToastNotificationManagerCompat.Uninstall();
             ToastShortcut.Remove(options.Label); // a test copy's; the real one's is the setup program's
+            return true;
         }
         catch (Exception ex)
         {
             Console.WriteLine($"[shell] couldn't remove Share to ClipLink: {ex.Message}");
-            exitCode = 1;
+            return false;
         }
-
-        bool running = Mutex.TryOpenExisting(MutexName(options.Label), out var existing);
-        existing?.Dispose();
-        if (!running || !InstancePipe.Send(options.Label, new InstancePipe.Message(InstancePipe.Unregister), ActivateTimeout))
-        {
-            var settings = AppSettings.Load(options);
-            settings.ExplorerShareMenu = false;
-            settings.Save();
-        }
-        return exitCode;
     }
 }
