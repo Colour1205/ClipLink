@@ -1540,14 +1540,24 @@ public sealed partial class ClipLinkEngine
     // notification the app posts for it times out at the same moment.
     private static readonly TimeSpan PairingRequestTtl = TimeSpan.FromMinutes(3);
 
+    // How often a waiting request checks that its device is still on the line.
+    private static readonly TimeSpan PendingHangUpCheck = TimeSpan.FromSeconds(1);
+
     // Ignores conn's request if it is still the one waiting when the time is
     // up (TakePendingIf: the timer of a request that was answered long ago
-    // must not take the slot of the next one).
+    // must not take the slot of the next one) - or sooner, once its device
+    // hangs up: a device that dialled this PC on its own and found it isn't
+    // trusted closes at once, and its request must not stay on screen.
     private async Task IgnoreWhenUnanswered(PeerConnection conn)
     {
+        DateTime deadline = DateTime.UtcNow + PairingRequestTtl;
+        bool hungUp = false;
         try
         {
-            await Task.Delay(PairingRequestTtl, stopping.Token);
+            while (pairingState.IsPending(conn) && DateTime.UtcNow < deadline && !(hungUp = conn.PeerHungUp()))
+            {
+                await Task.Delay(PendingHangUpCheck, stopping.Token);
+            }
         }
         catch (OperationCanceledException)
         {
@@ -1555,7 +1565,9 @@ public sealed partial class ClipLinkEngine
         }
         var taken = pairingState.TakePendingIf(conn);
         if (taken == null) return;
-        Console.WriteLine($"[pair] the request from {DeviceLabel.ShortId(conn.PeerDeviceId)} went unanswered and was ignored");
+        Console.WriteLine(hungUp
+            ? $"[pair] {DeviceLabel.ShortId(conn.PeerDeviceId)} hung up before its request was answered - dropped it"
+            : $"[pair] the request from {DeviceLabel.ShortId(conn.PeerDeviceId)} went unanswered and was ignored");
         conn.Close(); // not quiet: nobody refused it, and a later request is a fresh one
         RaisePairingResolved(conn.PeerDeviceId, PairingDecision.Abandoned);
     }
@@ -1592,9 +1604,11 @@ public sealed partial class ClipLinkEngine
     // Dials out to a peer at a known address and wires it up exactly the same
     // way regardless of how that address was found — LAN discovery or a
     // cached off-LAN (Tailscale) address from the trust store. Only ever
-    // used for peers we already expect to be trusted (the id we dial is
-    // exactly the id we require back) - PairByAddress below is the
-    // counterpart for a genuinely new, not-yet-identified pairing target.
+    // used for peers we already expect to be trusted, and only for dials this
+    // PC makes on its own (the beacon dial and the off-LAN reconnect loop):
+    // whatever answers is kept only if it is trusted (AutoDialAnswer), never
+    // made a pairing request. PairByAddress below is the counterpart for a
+    // genuinely new, not-yet-identified pairing target the user dials.
     private async Task ConnectToPeer(string peerDeviceId, string address, int port, CancellationToken cancellationToken = default)
     {
         TcpClient client = new TcpClient();
@@ -1669,6 +1683,14 @@ public sealed partial class ClipLinkEngine
             {
                 Console.WriteLine($"[conn] {address} answered as {DeviceLabel.ShortId(conn.PeerDeviceId)}, not {DeviceLabel.ShortId(peerDeviceId)} - not its stored address, kept that");
             }
+        }
+        // Asked before HandleNewConnection, which stores a passphrase trust:
+        // an answer nobody asked to pair with mustn't pair, by prompt or proof.
+        if (AutoDialAnswers.Classify(peerDeviceId, conn.PeerDeviceId, trustStore.IsTrusted(conn.PeerDeviceId)) == AutoDialAnswer.Drop)
+        {
+            Console.WriteLine($"[conn] {address} answered as {DeviceLabel.ShortId(conn.PeerDeviceId)}, which isn't trusted - closed, no pairing request");
+            conn.Close();
+            return;
         }
 
         HandleNewConnection(conn, address);

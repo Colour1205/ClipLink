@@ -462,6 +462,22 @@ public class PeerConnection
         heartbeatTimer = null;
     }
 
+    // Whether the other end has closed the connection, found without reading
+    // from it: a pending pairing request isn't read until it's accepted, so
+    // nothing else notices its dialler hanging up.
+    public bool PeerHungUp()
+    {
+        try
+        {
+            var socket = client.Client;
+            return socket.Poll(0, SelectMode.SelectRead) && socket.Available == 0;
+        }
+        catch (Exception ex) when (ex is ObjectDisposedException or SocketException or NullReferenceException)
+        {
+            return true; // closed here already
+        }
+    }
+
     // Actively tears down the connection — used when a device gets untrusted
     // while still connected.
     public void Close()
