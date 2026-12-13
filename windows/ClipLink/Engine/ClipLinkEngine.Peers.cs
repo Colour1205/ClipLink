@@ -1686,7 +1686,14 @@ public sealed partial class ClipLinkEngine
         }
         // Asked before HandleNewConnection, which stores a passphrase trust:
         // an answer nobody asked to pair with mustn't pair, by prompt or proof.
-        if (AutoDialAnswers.Classify(peerDeviceId, conn.PeerDeviceId, trustStore.IsTrusted(conn.PeerDeviceId)) == AutoDialAnswer.Drop)
+        // Uses the handshake's own view of trust, as HandleNewConnection does:
+        // trust granted to the same id mid-handshake (the user tapping Trust on
+        // its inbound request) would otherwise send this answer down the
+        // pending-request branch. The live check keeps a just-untrusted one out.
+        bool answeredTrusted = conn.WasAlreadyTrusted
+            && !conn.NewlyTrustedViaPassphrase
+            && trustStore.IsTrusted(conn.PeerDeviceId);
+        if (AutoDialAnswers.Classify(peerDeviceId, conn.PeerDeviceId, answeredTrusted) == AutoDialAnswer.Drop)
         {
             Console.WriteLine($"[conn] {address} answered as {DeviceLabel.ShortId(conn.PeerDeviceId)}, which isn't trusted - closed, no pairing request");
             conn.Close();
