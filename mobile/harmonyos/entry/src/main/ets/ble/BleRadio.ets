@@ -10,6 +10,7 @@ import { BleGattServer } from './BleGattServer';
 import { BleScanner } from './BleScanner';
 import { SALT_BYTES, advertToken } from './AdvertToken';
 import { RandomBytes } from './IdentExchange';
+import { ADVERT_PROBE, probeMode } from './BleAdvertProbe';
 
 export const ADVERT_RESTART_MS: number = 10 * 60000;
 
@@ -49,11 +50,12 @@ export class BleRadio {
       this.failed('advert', e as Error);
       return;
     }
-    const stale: boolean = Date.now() - this.advertisedAt >= ADVERT_RESTART_MS;
+    const mode: number = probeMode();
+    const stale: boolean = Date.now() - this.advertisedAt >= ADVERT_RESTART_MS || this.advertiser.mode !== mode;
     const wasRunning: boolean = this.advertiser.isRunning;
     if (wasRunning && (!stale || busy || this.server.busyCount > 0)) return;
     try {
-      await this.advertiser.start(advertToken(ownKey, this.random(SALT_BYTES)));
+      await this.advertiser.start(advertToken(ownKey, this.random(SALT_BYTES)), mode);
       this.advertisedAt = Date.now();
       this.lastErrors.delete('advert');
       if (!wasRunning) this.note('ble advert: on'); // not at each 10 min token change
@@ -64,7 +66,7 @@ export class BleRadio {
 
   async scan(wanted: boolean): Promise<void> {
     try {
-      if (wanted) await this.scanner.start(); else await this.scanner.stop();
+      if (wanted && !ADVERT_PROBE) await this.scanner.start(); else await this.scanner.stop();
       this.lastErrors.delete('scan');
     } catch (e) {
       this.failed('scan', e as Error);

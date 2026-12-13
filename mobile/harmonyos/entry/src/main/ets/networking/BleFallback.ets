@@ -49,8 +49,10 @@ export class BleFallback {
   }
 
   // An IP dial to it found nobody: its clock runs from now if none was running.
+  // Since start() a clock is always running (from engine start), so then this
+  // changes nothing.
   ipFailed(deviceId: string): void {
-    if (this.linked.has(deviceId) || this.unlinkedSince.has(deviceId)) return;
+    if (this.startedAt >= 0 || this.linked.has(deviceId) || this.unlinkedSince.has(deviceId)) return;
     this.unlinkedSince.set(deviceId, this.now());
   }
 
