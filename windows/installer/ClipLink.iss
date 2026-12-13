@@ -103,7 +103,8 @@ Filename: "{app}\ClipLink.exe"; Description: "Start ClipLink"; Flags: nowait pos
 [UninstallRun]
 ; Removes everything ClipLink made for this user: "Share to ClipLink", the
 ; notification and tray registrations, its folders in %APPDATA%,
-; %LOCALAPPDATA% and %TEMP% - all of them, nothing kept. Only the uninstaller
+; %LOCALAPPDATA% and %TEMP% - all of them, nothing kept. A copy still running
+; from {app} (a test copy too) is ended first. Only the uninstaller
 ; runs this section; an update installs over the top and never does.
 Filename: "{app}\ClipLink.exe"; Parameters: "--purge"; Flags: runhidden waituntilterminated; RunOnceId: "Purge"
 

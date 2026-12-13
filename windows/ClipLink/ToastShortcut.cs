@@ -98,11 +98,6 @@ internal static class ToastShortcut
         if (label != ClipboardDaemon.Engine.ClipLinkEngine.DefaultLabel) RemoveLink(label);
     }
 
-    // The real one's, when ClipLink is uninstalled (--purge): for an all-users
-    // install it is the per-user one this added, which the setup program
-    // doesn't know about.
-    public static void RemoveInstalled() => RemoveLink(ClipboardDaemon.Engine.ClipLinkEngine.DefaultLabel);
-
     private static void RemoveLink(string label)
     {
         string exe = Environment.ProcessPath ?? "";
@@ -111,7 +106,7 @@ internal static class ToastShortcut
     }
 
     // Where a shortcut points; null if it can't be read.
-    private static string? TargetOf(string path)
+    internal static string? TargetOf(string path)
     {
         var link = (IShellLinkW)new CShellLink();
         try
