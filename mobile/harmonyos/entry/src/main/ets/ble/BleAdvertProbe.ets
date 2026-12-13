@@ -2,11 +2,13 @@
 // on another device shows which shape (if any) this phone really sends.
 // 0: the normal advert (token in the scan response); 1: the same advert with
 // no scan response; 2: mode 1 through the older, synchronous advertising API.
-// Debug builds also don't scan while probing: a PC never advertises anyway.
+// CENTRAL_TEST (debug builds): the phone doesn't advertise at all and only
+// scans, to test the other direction (a PC advertising, the phone dialling).
 
 import BuildProfile from 'BuildProfile';
 
-export const ADVERT_PROBE: boolean = BuildProfile.DEBUG;
+export const ADVERT_PROBE: boolean = false;
+export const CENTRAL_TEST: boolean = BuildProfile.DEBUG;
 export const PROBE_SLOT_MS: number = 20000;
 export const PROBE_MODES: number = 3;
 export const PROBE_NAMES: string[] = ['normal', 'no-response', 'old-api'];

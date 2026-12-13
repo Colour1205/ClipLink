@@ -10,7 +10,7 @@ import { BleGattServer } from './BleGattServer';
 import { BleScanner } from './BleScanner';
 import { SALT_BYTES, advertToken } from './AdvertToken';
 import { RandomBytes } from './IdentExchange';
-import { ADVERT_PROBE, probeMode } from './BleAdvertProbe';
+import { ADVERT_PROBE, CENTRAL_TEST, probeMode } from './BleAdvertProbe';
 
 export const ADVERT_RESTART_MS: number = 10 * 60000;
 
@@ -37,7 +37,7 @@ export class BleRadio {
 
   // ownKey: the key in use, or null for no advert. busy: a dial is under way.
   async advertise(ownKey: Uint8Array | null, busy: boolean): Promise<void> {
-    if (ownKey === null) {
+    if (ownKey === null || CENTRAL_TEST) {
       if (this.advertiser.isRunning) this.note('ble advert: off');
       await this.advertiser.stop();
       if (this.server.centralCount === 0) this.server.stop();

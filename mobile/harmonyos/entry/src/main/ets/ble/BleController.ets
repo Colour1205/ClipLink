@@ -180,6 +180,7 @@ export class BleController implements Startable {
   }
 
   private async sighted(sighting: BleSighting): Promise<void> {
+    this.traceSighting(sighting);
     if (!this.started || this.dialing || this.candidates.length === 0) return;
     if (this.backoff.isAddressQuiet(sighting.deviceId)) return;
     const ring: BleKeyRing = this.ring();
@@ -200,6 +201,17 @@ export class BleController implements Startable {
     // The larger key dials, as on IP; the other waits for the dial fallback.
     if (owner >= this.host.ownDeviceId() && !this.dialFallback.due(owner)) return;
     await this.dial(sighting.deviceId, owner);
+  }
+
+  // Each address at most once per 10 s, for the log.
+  private sightingsLogged: Map<string, number> = new Map<string, number>();
+
+  private traceSighting(sighting: BleSighting): void {
+    const last: number | undefined = this.sightingsLogged.get(sighting.deviceId);
+    if (last !== undefined && sighting.at - last < 10000) return;
+    if (this.sightingsLogged.size > 64) this.sightingsLogged.clear();
+    this.sightingsLogged.set(sighting.deviceId, sighting.at);
+    this.trace.line(`ble saw ${sighting.deviceId} token=${sighting.token === null ? 'n' : 'y'} candidates=${this.candidates.length} dialing=${this.dialing}`);
   }
 
   private async dial(address: string, expected: string | null): Promise<void> {
