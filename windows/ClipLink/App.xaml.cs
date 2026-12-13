@@ -237,6 +237,9 @@ public partial class App : Application
             case InstancePipe.DemoReceive:
                 host?.StartDemoTransfer();
                 break;
+            case InstancePipe.SimulateIpLoss when message.Seconds is int seconds && seconds > 0:
+                host?.Engine.SimulateIpLoss(TimeSpan.FromSeconds(Math.Min(seconds, 3600)));
+                break;
 #endif
             case InstancePipe.Quit:
                 Console.WriteLine("[instance] another launch asked to quit");

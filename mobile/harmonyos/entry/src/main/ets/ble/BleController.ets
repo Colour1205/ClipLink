@@ -1,9 +1,11 @@
 // Runs the BLE fallback while the app is in the foreground
-// (docs/ble-fallback-design.md §1, §2): counts candidates, switches the
-// advert, server and scan to match, dials what the scan finds, identifies
-// the centrals that come in, and hands each identified link to the app.
-// Stopped in the background like TCP; Bluetooth switching off and on
-// rebuilds the radio parts.
+// (docs/ble-v2-plan.md §2, §3): counts candidates, switches the scan to
+// match, dials what the scan finds (a Windows PC's advert, mostly), and hands
+// each identified link to the app, which keeps it beside IP as a standby or
+// uses it in place of IP. The advert and GATT server are the secondary path,
+// on the old quiet-clock rule (docs/ble-fallback-design.md §1): they identify
+// the centrals that come in. Stopped in the background like TCP; Bluetooth
+// switching off and on rebuilds the radio parts.
 
 import { access } from '@kit.ConnectivityKit';
 import { PeerBleKey } from './BleBytes';
@@ -18,6 +20,8 @@ import { BleStream } from './BleStream';
 import { tokenOwner } from './AdvertToken';
 import { BleTrace } from './BleTrace';
 import { traceMatch } from './BleMatchTrace';
+import { BleAddressBook } from './BleAddressBook';
+import { CandidateChecks, TokenlessDial, centralCandidates, tokenlessDial } from './BleCandidates';
 import { BleKeyRing } from '../identity/BleKeyRing';
 import { BleFallback } from '../networking/BleFallback';
 import { BleBackoff } from '../networking/BleBackoff';
@@ -46,6 +50,8 @@ export class BleController implements Startable {
   private duty: BleScanDuty = new BleScanDuty();
   private dialFallback: DialFallback = new DialFallback();
   private tokenless: TokenlessBudget = new TokenlessBudget();
+  private book: BleAddressBook;
+  private checks: CandidateChecks;
   private candidates: string[] = [];
   private started: boolean = false;
   // Bumped by every start and stop: work that began in an earlier run stops
@@ -58,10 +64,17 @@ export class BleController implements Startable {
   private onRadioState = (state: access.BluetoothState): void => { this.radioChanged(state); };
   private trace: BleTrace;
 
-  constructor(host: BleHost, ring: () => BleKeyRing, random: RandomBytes) {
+  constructor(host: BleHost, ring: () => BleKeyRing, random: RandomBytes, book: BleAddressBook = new BleAddressBook()) {
     this.host = host;
     this.ring = ring;
     this.random = random;
+    this.book = book;
+    this.checks = {
+      hasBothKeys: (id: string): boolean => this.ring().hasBothKeys(id),
+      backedOff: (id: string): boolean => this.backoff.isBackedOff(id),
+      hasBleLink: (id: string): boolean => this.host.hasBleLink(id),
+      refusesStandby: (id: string): boolean => this.host.refusesStandby(id),
+    };
     this.trace = new BleTrace(host.log);
     this.radio = new BleRadio(random, (what: string, e: Error) => host.log(`ble ${what}: ${e.message}`), host.log);
     this.radio.scanner.onSighting((s: BleSighting) => { void this.sighted(s); });
@@ -106,12 +119,26 @@ export class BleController implements Startable {
       this.dialFallback.connected(deviceId);
     } else {
       this.fallback.linkDown(deviceId, ble);
+      this.dialAgainNow();
     }
   }
 
-  // A BLE link to the peer closed, active or draining.
+  // A BLE link to the peer closed, in the map or standing by.
   bleLinkClosed(deviceId: string): void {
     this.fallback.bleClosed(deviceId);
+    this.dialAgainNow();
+  }
+
+  // Removed or blocked: its addresses are forgotten.
+  peerRemoved(deviceId: string): void {
+    this.book.forget(deviceId);
+  }
+
+  // A link was lost: the scan runs flat out from now, and candidates are
+  // counted now rather than at the next tick.
+  private dialAgainNow(): void {
+    this.duty.urgent();
+    void this.evaluate();
   }
 
   // An IP dial to a trusted peer found nobody there.
@@ -161,21 +188,22 @@ export class BleController implements Startable {
     }
   }
 
-  // Counts candidates and sets the advert and the scan to match.
+  // Counts candidates and sets the scan to match; the advert follows the
+  // old quiet-clock rule.
   private async match(): Promise<void> {
     const run: number = this.generation;
     const ring: BleKeyRing = this.ring();
     const trusted: string[] = await this.host.trustedPeers();
     if (!this.live(run)) return;
-    this.candidates = trusted.filter((id: string) => ring.hasBothKeys(id) && this.fallback.isQuiet(id)
+    this.candidates = centralCandidates(trusted, this.checks);
+    const quiet: boolean = trusted.some((id: string) => ring.hasBothKeys(id) && this.fallback.isQuiet(id)
       && !this.backoff.isBackedOff(id) && !this.host.hasLink(id));
-    const own: Uint8Array | null = ring.ownInUse();
-    const advert: Uint8Array | null = this.candidates.length > 0 ? own : null;
+    const advert: Uint8Array | null = quiet ? ring.ownInUse() : null;
     await this.radio.advertise(advert, this.dialing);
     if (!this.live(run)) return;
     const scan: boolean = this.duty.wanted(this.candidates.length > 0) && !this.dialing;
     traceMatch(this.trace, { trusted: trusted, candidates: this.candidates, advert: advert !== null, scan: scan },
-      { ring: ring, fallback: this.fallback, backoff: this.backoff, hasLink: this.host.hasLink });
+      ring, this.checks);
     await this.radio.scan(scan);
   }
 
@@ -186,12 +214,13 @@ export class BleController implements Startable {
     const ring: BleKeyRing = this.ring();
     const keys: PeerBleKey[] = ring.peerKeys().filter((k: PeerBleKey) => this.candidates.includes(k.deviceId));
     if (sighting.token === null) {
-      // Tokenless: who it is shows only in Ident. Once per 2 min per address,
-      // within the overall budget, and after token-matched ones.
-      if (!this.tokenless.take()) return;
+      // Tokenless (a Windows PC): an address Ident proved before is dialled
+      // as its owner at once; an unknown one within the budget, and Ident says
+      // who it is.
+      const verdict: TokenlessDial = tokenlessDial(sighting.deviceId, this.candidates, this.book, this.tokenless);
+      if (!verdict.dial) return;
       this.duty.hit();
-      this.backoff.quietAddress(sighting.deviceId);
-      await this.dial(sighting.deviceId, null);
+      await this.dial(sighting.deviceId, verdict.owner);
       return;
     }
     const owner: string | null = tokenOwner(sighting.token, keys);
@@ -217,7 +246,7 @@ export class BleController implements Startable {
   private async dial(address: string, expected: string | null): Promise<void> {
     const run: number = this.generation;
     const own: Uint8Array | null = this.ring().ownInUse();
-    if (own === null || (expected !== null && !this.host.reserve(expected))) return;
+    if (own === null || (expected !== null && !this.host.reserveBle(expected))) return;
     this.dialing = true;
     this.trace.line(`ble dial ${address} target=${expected === null ? 'unknown' : this.trace.id(expected)}`);
     try {
@@ -225,11 +254,13 @@ export class BleController implements Startable {
       const trusted: string[] = await this.host.trustedPeers();
       if (!this.live(run)) return;
       const keys: IdentKeys = keysFor(this.ring(), own, trusted, expected);
-      let result: SetupResult = await this.setUp(dialAndIdent, address, keys);
+      const dialer = (a: string, k: IdentKeys, r: RandomBytes, res: SetupResult): Promise<SetupResult> =>
+        dialAndIdent(a, k, r, res, this.host.log);
+      let result: SetupResult = await this.setUp(dialer, address, keys);
       this.traceSetup('dial', address, result);
       if (result.failure === 'connect' && expected !== null && this.live(run) && this.backoff.connectFailed(expected)) {
         // One retry at once; a second failure in a row counts.
-        result = await this.setUp(dialAndIdent, address, keys);
+        result = await this.setUp(dialer, address, keys);
         this.traceSetup('dial', address, result);
         if (result.failure === 'connect') this.backoff.connectFailed(expected);
       }
@@ -247,17 +278,18 @@ export class BleController implements Startable {
         if (result.matched !== null) this.backoff.countFailure(result.matched);
         return;
       }
-      const reserved: boolean = link.deviceId === expected || this.host.reserve(link.deviceId);
-      if (!reserved || this.host.hasLink(link.deviceId)) {
-        this.trace.line(`ble dial ${address}: dropped, ${this.trace.id(link.deviceId)} already linked or being dialled`);
+      this.book.learn(address, link.deviceId);
+      const reserved: boolean = link.deviceId === expected || this.host.reserveBle(link.deviceId);
+      if (!reserved || this.host.hasBleLink(link.deviceId) || this.host.refusesStandby(link.deviceId)) {
+        this.trace.line(`ble dial ${address}: dropped, ${this.trace.id(link.deviceId)} needs no BLE link or is being dialled`);
         link.adapter.close();
-        if (reserved && link.deviceId !== expected) this.host.release(link.deviceId);
+        if (reserved && link.deviceId !== expected) this.host.releaseBle(link.deviceId);
         return;
       }
       await this.handOver(result, link, true, run);
-      if (link.deviceId !== expected) this.host.release(link.deviceId);
+      if (link.deviceId !== expected) this.host.releaseBle(link.deviceId);
     } finally {
-      if (expected !== null) this.host.release(expected);
+      if (expected !== null) this.host.releaseBle(expected);
       this.dialing = false;
     }
   }
@@ -327,8 +359,10 @@ export class BleController implements Startable {
     this.trace.line(`ble ident: ${outcome} (${role} ${address})`);
   }
 
+  // Setups under way stop, and the links already up close (docs/ble-v2-plan.md §3.3).
   private endLinks(): void {
     this.setups.forEach((setup: SetupResult) => setup.cancel());
     this.setups.clear();
+    this.host.closeBleLinks();
   }
 }

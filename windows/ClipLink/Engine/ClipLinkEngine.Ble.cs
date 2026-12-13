@@ -4,7 +4,9 @@ using ClipboardDaemon.Networking;
 
 namespace ClipboardDaemon.Engine;
 
-// The BLE fallback, central side (design sections 1 and 3). A trusted device
+// The BLE loop, and the fallback's central side (design sections 1 and 3),
+// now the secondary path beside the peripheral (ClipLinkEngine.BlePeripheral,
+// for phones that can't advertise). A trusted device
 // with BLE keys and no link for 20 s (BleFallbackClock), and not in backoff,
 // is a candidate. While one exists the scanner runs (ScanDuty). An advert
 // whose token matches a candidate's key is dialled; a tokenless one gets an
@@ -28,6 +30,9 @@ public sealed partial class ClipLinkEngine
     // Advertising addresses being dialled now, each with whether a token
     // matched (else it holds the tokenless budget).
     private readonly ConcurrentDictionary<ulong, bool> bleDialing = new();
+    // Devices being dialled over BLE now: apart from connectingTo, so a BLE
+    // dial never holds up an IP one.
+    private readonly ConcurrentDictionary<string, byte> bleDialingPeers = new();
     private readonly TokenlessBudget tokenlessBudget = new();
     // The last rate measured on a BLE link per peer in this run: a new link's
     // picture cap starts from it.
@@ -35,10 +40,15 @@ public sealed partial class ClipLinkEngine
     // Released to run the loop at once (an IP dial just failed).
     private readonly SemaphoreSlim bleWake = new(0, 1);
 
+    // Runs while the engine does, if it has a central or a peripheral: the
+    // scan, the advert, the standby slot and its silence rule, each tick.
     private async Task BleLoop(CancellationToken token)
     {
-        if (options.BleCentral is not { } central) return;
-        central.AdvertSeen += OnBleAdvert;
+        var central = options.BleCentral;
+        var peripheral = options.BlePeripheral;
+        if (central == null && peripheral == null) return;
+        if (central != null) central.AdvertSeen += OnBleAdvert;
+        if (peripheral != null) peripheral.CentralArrived += OnCentralArrived;
         bool scanning = false;
         try
         {
@@ -46,7 +56,7 @@ public sealed partial class ClipLinkEngine
             {
                 try
                 {
-                    scanning = BleTick(central, scanning, DateTime.UtcNow);
+                    scanning = BleTick(central, peripheral, scanning, DateTime.UtcNow);
                 }
                 catch (Exception ex)
                 {
@@ -64,21 +74,36 @@ public sealed partial class ClipLinkEngine
         }
         finally
         {
-            central.AdvertSeen -= OnBleAdvert;
-            try { central.StopScan(); } catch (Exception) { /* stopping */ }
+            if (central != null)
+            {
+                central.AdvertSeen -= OnBleAdvert;
+                try { central.StopScan(); } catch (Exception) { /* stopping */ }
+            }
+            if (peripheral != null)
+            {
+                peripheral.CentralArrived -= OnCentralArrived;
+                try { peripheral.Advertise(false); } catch (Exception) { /* stopping */ }
+            }
         }
     }
 
-    // Starts or stops the scanner and ends drained links; returns whether it scans.
-    private bool BleTick(IBleCentral central, bool scanning, DateTime now)
+    // Starts or stops the scanner and the advert, ends drained links and
+    // switches off silent IP links; returns whether it scans.
+    private bool BleTick(IBleCentral? central, IBlePeripheral? peripheral, bool scanning, DateTime now)
     {
-        bool scan;
-        var candidates = BleCandidates(now);
-        lock (scanDutyGate) scan = scanDuty.ShouldScan(candidates.Count > 0, now);
-        if (scan) central.StartScan();
-        else if (scanning) central.StopScan();
+        bool scan = false;
+        if (central != null)
+        {
+            var candidates = BleCandidates(now);
+            lock (scanDutyGate) scan = scanDuty.ShouldScan(candidates.Count > 0, now);
+            if (scan) central.StartScan();
+            else if (scanning) central.StopScan();
+            TraceBleCandidates(candidates, scan, now);
+        }
+        if (peripheral != null) AdvertiseTick(peripheral);
         DrainTick(now);
-        TraceBleCandidates(candidates, scan, now);
+        StandbyTick(now);
+        ipLinks.Tick(now);
         return scan;
     }
 
@@ -98,7 +123,7 @@ public sealed partial class ClipLinkEngine
             .Select(device => device.PublicKey)
             .Where(id => !connectionsByDeviceId.ContainsKey(id)
                 && !drainingBle.ContainsKey(id)
-                && !connectingTo.ContainsKey(id)
+                && !bleDialingPeers.ContainsKey(id)
                 && !blockStore.IsBlocked(id)
                 && keys.KeysOf(id).Count > 0
                 && bleClock.IsDue(id, now)
@@ -154,7 +179,7 @@ public sealed partial class ClipLinkEngine
             if (bleDialing.Count >= MaxBleDials || bleDialing.ContainsKey(advert.Address)) return false;
             if (target != null)
             {
-                if (!connectingTo.TryAdd(target, 0)) return false;
+                if (!bleDialingPeers.TryAdd(target, 0)) return false;
             }
             else
             {
@@ -175,7 +200,7 @@ public sealed partial class ClipLinkEngine
     }
 
     // target: the candidate the token matched, already reserved in
-    // connectingTo; null for a tokenless advert, whose device is known only
+    // bleDialingPeers; null for a tokenless advert, whose device is known only
     // after Ident. Whatever goes wrong, the link is closed unless the
     // handshake handed it on.
     private async Task DialBle(BleAdvert advert, string? target)
@@ -206,13 +231,13 @@ public sealed partial class ClipLinkEngine
             if (peer != reserved)
             {
                 bool candidate = BleCandidates(DateTime.UtcNow).Contains(peer);
-                if (!candidate || !connectingTo.TryAdd(peer, 0))
+                if (!candidate || !bleDialingPeers.TryAdd(peer, 0))
                 {
                     BleTrace.Line($"{DeviceLabel.ShortId(peer)} at {advert.Address:x12} is {(candidate ? "being dialled already" : "not a candidate now")} - closed");
                     stream.Close(CloseReason.Normal); // linked already, or being dialled
                     return;
                 }
-                if (reserved != null) connectingTo.TryRemove(reserved, out _);
+                if (reserved != null) bleDialingPeers.TryRemove(reserved, out _);
                 reserved = peer;
             }
             link.Identified();
@@ -229,7 +254,7 @@ public sealed partial class ClipLinkEngine
                 if (stream != null) stream.Close(CloseReason.Normal);
                 else link?.Dispose();
             }
-            if (reserved != null) connectingTo.TryRemove(reserved, out _);
+            if (reserved != null) bleDialingPeers.TryRemove(reserved, out _);
             ReleaseBleDial(advert);
         }
     }
@@ -264,16 +289,23 @@ public sealed partial class ClipLinkEngine
     // p1Matched: told whose key signed P1.
     private async Task<string?> IdentBle(BleStream stream, string? target, Action<string> p1Matched)
     {
-        var keys = BleKeys;
-        if (keys.KeyInUse is not { } ownKey) return null;
-        var peerKeys = trustStore.GetAllTrustedDevices()
-            .Select(device => device.PublicKey)
-            .Where(id => !blockStore.IsBlocked(id))
-            .OrderBy(id => id == target ? 0 : 1)
-            .SelectMany(id => keys.KeysOf(id).Select(key => new PeerKey(id, key)))
-            .ToList();
+        if (BleKeys.KeyInUse is not { } ownKey) return null;
+        var peerKeys = TrustedPeerKeys(target);
         if (peerKeys.Count == 0) return null;
         return await CentralIdent.RunAsync(stream, ownKey, peerKeys, stopping.Token, p1Matched);
+    }
+
+    // Every trusted, unblocked device's BLE keys (current, then previous),
+    // first's before the rest.
+    private List<PeerKey> TrustedPeerKeys(string? first = null)
+    {
+        var keys = BleKeys;
+        return trustStore.GetAllTrustedDevices()
+            .Select(device => device.PublicKey)
+            .Where(id => !blockStore.IsBlocked(id))
+            .OrderBy(id => id == first ? 0 : 1)
+            .SelectMany(id => keys.KeysOf(id).Select(key => new PeerKey(id, key)))
+            .ToList();
     }
 
     // The ClipLink handshake over the identified stream. Kept only when the

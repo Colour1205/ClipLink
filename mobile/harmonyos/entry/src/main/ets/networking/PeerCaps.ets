@@ -21,6 +21,9 @@ import { PROTOCOL_VERSION, unixMillis } from './SyncProtocol';
 
 export const HISTORY_100_CAP: string = 'history-100';
 export const BIG_FILES_CAP: string = 'big-files';
+// "ble-standby" (docs/ble-wire.md §10): the peer parks a BLE link beside IP,
+// takes dual-sent lines, sends and obeys ip_lost, and pings every 3 s.
+export const BLE_STANDBY_CAP: string = 'ble-standby';
 // A file over this size (strictly) is big: older receivers accept exactly 1 GiB.
 export const BIG_FILE_BYTES: number = 1073741824;
 // A legacy-25 peer's head lists at most this many keys.
@@ -88,4 +91,9 @@ export function newestTimeOf(history: ClipboardEntry[], keys: string[], keyOf: (
     newest = Math.max(newest, unixMillis(canonicalTimestamp(entry.Timestamp)));
   }
   return newest;
+}
+
+// Whether a link to this peer may stand by beside IP (docs/ble-wire.md §10.1).
+export function takesStandby(caps: string[]): boolean {
+  return caps.includes(BLE_STANDBY_CAP);
 }

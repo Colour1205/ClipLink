@@ -42,7 +42,7 @@ public static class Program
         if (options.Purge) return Uninstall.UninstallPurge.Run(options);
         if (options.Unregister) return Unregister(options);
         if (options.Quit) return QuitRunning(options);
-        if (options.DebugCommand is { } command) return SendToRunning(options, command);
+        if (options.DebugCommand is { } command) return SendToRunning(options, new InstancePipe.Message(command, Seconds: options.DebugSeconds));
         // A notification clicked after ClipLink quit: there is no request left
         // to answer, and starting the whole app for it would only surprise.
         if (options.ToastLaunch) return 0;
@@ -133,15 +133,15 @@ public static class Program
     // ClipLink.exe --quit: asks the running ClipLink to quit - what the
     // installer does before it updates or removes it. Nothing running is
     // fine: that's the state the caller wants.
-    private static int QuitRunning(AppOptions options) => SendToRunning(options, InstancePipe.Quit);
+    private static int QuitRunning(AppOptions options) => SendToRunning(options, new InstancePipe.Message(InstancePipe.Quit));
 
     // One command for the running copy, if one runs.
-    private static int SendToRunning(AppOptions options, string command)
+    private static int SendToRunning(AppOptions options, InstancePipe.Message message)
     {
         bool running = Mutex.TryOpenExisting(MutexName(options.Label), out var existing);
         existing?.Dispose();
         if (!running) return 0;
-        return InstancePipe.Send(options.Label, new InstancePipe.Message(command), ActivateTimeout) ? 0 : 1;
+        return InstancePipe.Send(options.Label, message, ActivateTimeout) ? 0 : 1;
     }
 
     // ClipLink.exe --unregister: "Share to ClipLink" out of File Explorer,

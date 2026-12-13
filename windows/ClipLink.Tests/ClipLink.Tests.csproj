@@ -19,7 +19,8 @@
        docs\ble-vectors.json (Engine\Ble\, BleKeyMessage.cs), the BLE key rules
        (BleKeyRing.cs) and what a link
        carries (LinkPolicy.cs, LinkRate.cs, LinkOutbox.cs), which link wins
-       (LinkPrecedence.cs) and the fallback's stream and timing rules (Engine\Ble\). Run with
+       (LinkPrecedence.cs) and the fallback's stream and timing rules (Engine\Ble\), and the hot
+       standby's rules (StandbySignals.cs, IpLostMessage.cs, SenderOrder.cs, NetWatch.cs, TransportDebounce.cs). Run with
        `dotnet test windows\ClipLink.Tests`. ClipLink.csproj is a WinUI exe,
        which a test project can't sensibly reference, so the source files are
        linked in (not copied) instead - which is also why these files must stay
@@ -78,6 +79,11 @@
     <Compile Include="..\ClipLink\Engine\Networking\LinkRate.cs" Link="Engine\LinkRate.cs" />
     <Compile Include="..\ClipLink\Engine\Networking\LinkOutbox.cs" Link="Engine\LinkOutbox.cs" />
     <Compile Include="..\ClipLink\Engine\Networking\LinkPrecedence.cs" Link="Engine\LinkPrecedence.cs" />
+    <Compile Include="..\ClipLink\Engine\Networking\StandbySignals.cs" Link="Engine\StandbySignals.cs" />
+    <Compile Include="..\ClipLink\Engine\Networking\IpLostMessage.cs" Link="Engine\IpLostMessage.cs" />
+    <Compile Include="..\ClipLink\Engine\Networking\SenderOrder.cs" Link="Engine\SenderOrder.cs" />
+    <Compile Include="..\ClipLink\Engine\Networking\TransportDebounce.cs" Link="Engine\TransportDebounce.cs" />
+    <Compile Include="..\ClipLink\Engine\NetWatch.cs" Link="Engine\NetWatch.cs" />
     <Compile Include="..\ClipLink\Engine\Networking\ILinkTransport.cs" Link="Engine\ILinkTransport.cs" />
     <Compile Include="..\ClipLink\Engine\Ble\*.cs" Link="Engine\Ble\%(Filename)%(Extension)" />
     <Compile Include="..\ClipLink\BatchGrouping.cs" Link="BatchGrouping.cs" />

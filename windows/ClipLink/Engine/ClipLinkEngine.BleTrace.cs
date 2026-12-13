@@ -9,7 +9,7 @@ public sealed partial class ClipLinkEngine
     private readonly BleTrace bleTrace = new();
 
     private void TraceBleStart() =>
-        BleTrace.Line($"start: on={Flag(bleOn)} central={(options.BleCentral != null ? "y" : "n")} ownGen={bleKeyStore.Newest.Gen}");
+        BleTrace.Line($"start: on={Flag(bleOn)} central={(options.BleCentral != null ? "y" : "n")} peripheral={(options.BlePeripheral != null ? "y" : "n")} ownGen={bleKeyStore.Newest.Gen}");
 
     // On change only. With no candidates, why each trusted device isn't one.
     private void TraceBleCandidates(List<string> candidates, bool scan, DateTime now)
@@ -36,7 +36,7 @@ public sealed partial class ClipLinkEngine
     {
         if (connectionsByDeviceId.ContainsKey(id)) return "linked";
         if (drainingBle.ContainsKey(id)) return "draining";
-        if (connectingTo.ContainsKey(id)) return "connecting";
+        if (bleDialingPeers.ContainsKey(id)) return "connecting";
         if (blockStore.IsBlocked(id)) return "blocked";
         if (keys.KeysOf(id).Count == 0) return "keys=0";
         if (!bleClock.IsDue(id, now)) return "notDue";

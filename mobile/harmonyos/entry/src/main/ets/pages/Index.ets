@@ -56,7 +56,7 @@ import { SHARED_IN_EVENT, SharedIn, enqueueShares, intakePicked, removeQuietly, 
 import { entryKey } from '../storage/DeletedEntries';
 import { Discovery, PeerBeacon, sameBeacon } from '../networking/Discovery';
 import { TcpServer, connectTcp } from '../networking/TcpTransport';
-import { BLUETOOTH_ONLY, IpLinkGate } from '../networking/IpLinkGate';
+import { NetWatch } from '../networking/NetWatch';
 import { HandshakeReport, PeerConnection, PeerVerdict, TcpSocketAdapter, TcpSocketConnectionAdapter, sameIdentityKey } from '../networking/PeerConnection';
 import { PAIRING_ACTION_EVENT, PAIRING_ACTION_OPEN, PAIRING_ACTION_PARAM, PAIRING_ACTION_TRUST, PAIRING_ACTION_IGNORE, PAIRING_DEVICE_PARAM } from '../networking/PairingActions';
 import { PAIRING_LINK_EVENT, takePendingPairingLink, unwrapPairingLink, wrapPairingLink } from '../networking/PairingLink';
@@ -1051,8 +1051,12 @@ struct Index {
   // A start of discovery waiting to be tried again (see startDiscoveryOrRetry).
   private discoveryRetryTimerId: number = -1;
   private tcpServer: TcpServer = new TcpServer();
-  // Debug builds: no IP peer links, Bluetooth only (see IpLinkGate).
-  private ipLinks: IpLinkGate = new IpLinkGate(BLUETOOTH_ONLY, (message: string) => { netLog(message); });
+  // A lost network closes its IP links at once (see NetWatch); page in view only.
+  private netWatch: NetWatch = new NetWatch({
+    lost: (addresses: string[] | null) => { this.syncManager?.closeIpLinksOn(addresses); },
+    available: () => { void this.reconnectOffLanPeers(); },
+    log: (message: string) => { netLog(message); },
+  });
   private trustStore: TrustStore = new TrustStore();
   // Gated by Auto connect: off, every proof and check sees no passcode.
   private passphraseKeyStore: AutoConnectKeyStore = new AutoConnectKeyStore();
@@ -1509,6 +1513,7 @@ struct Index {
     // Removed or blocked: its BLE keys go, and the rest get a new key from here.
     this.trustStore.onUntrusted((deviceId: string) => {
       void this.bleKeyExchange.peerRemoved(deviceId, () => syncManager.bleKeySenders(deviceId));
+      this.bleController?.peerRemoved(deviceId);
     });
     // Shares arriving from now on; one that came before this page existed
     // (a cold start from the share panel) is drained once ownDeviceId is
@@ -1517,12 +1522,7 @@ struct Index {
     context.eventHub.on(PAIRING_ACTION_EVENT, this.onPairingAction);
     context.eventHub.on(PAIRING_LINK_EVENT, this.onPairingLinkEvent);
 
-    this.ipLinks.announce();
     this.tcpServer.onConnection((conn: socket.TCPSocketConnection) => {
-      if (this.ipLinks.bluetoothOnly) {
-        this.refuseInbound(conn);
-        return;
-      }
       const identity = new DeviceIdentity();
       // Listening before anything is awaited: the peer's handshake is on its
       // way already (see MessageRelay in PeerConnection.ets).
@@ -1676,6 +1676,7 @@ struct Index {
     if (this.pendingPairingConn !== null && !this.pairingDialogShown) this.presentPairingDialog();
     // Nothing below before the privacy policy is agreed to (see startServices).
     if (!this.privacyAgreed) return;
+    this.netWatch.start();
     void this.restartDiscovery();
     void this.reconnectOffLanPeers();
     this.refreshLocalAddresses();
@@ -1704,6 +1705,7 @@ struct Index {
   onPageHide(): void {
     this.strangers.change(() => { this.appVisible = false; });
     this.bleGate.setVisible(false);
+    this.netWatch.stop();
     if (this.pendingPairingConn !== null) void this.postPairingNotification();
   }
 
@@ -1807,6 +1809,7 @@ struct Index {
     void this.discovery.stop();
     this.tcpServer.stop();
     this.bleController?.stop();
+    this.netWatch.stop();
     if (this.offLanReconnectTimerId !== -1) {
       clearInterval(this.offLanReconnectTimerId);
       this.offLanReconnectTimerId = -1;
@@ -2661,19 +2664,7 @@ struct Index {
     return wantAgent.getWantAgent(info);
   }
 
-  // Bluetooth only (see IpLinkGate): closed before the handshake, with no
-  // reader attached, so nothing moves over IP. The address (asked for first,
-  // as a closed socket has none) is for the log only.
-  private refuseInbound(conn: socket.TCPSocketConnection): void {
-    const address: Promise<string> = conn.getRemoteAddress()
-      .then((addr: socket.NetAddress) => addr.address)
-      .catch(() => 'unknown');
-    conn.close().catch(() => { /* already closed - fine */ });
-    address.then((remoteAddress: string) => { this.ipLinks.allows(remoteAddress, 'inbound TCP from'); });
-  }
-
   private async connectToBeacon(beacon: PeerBeacon): Promise<void> {
-    if (!this.ipLinks.allows(deviceFingerprint(beacon.deviceId), 'dial to')) return;
     try {
       const link = await connectTcp(beacon.senderIp, beacon.tcpPort);
       const identity = new DeviceIdentity();
@@ -2728,7 +2719,6 @@ struct Index {
       syncManager: () => this.syncManager,
       ownDeviceId: () => this.ownDeviceId,
       isBlockedNow: (deviceId: string) => this.isBlockedNow(deviceId),
-      connectingTo: this.connectingTo,
       log: (message: string) => { netLog(message); },
     });
     this.refreshBleGate();
@@ -2823,8 +2813,6 @@ struct Index {
   // forgotten so it is not dialled again every 30 s.
   private async connectToAddress(address: string, port: number, forPairing: boolean = false,
     expected: string | null = null): Promise<DialOutcome> {
-    const peer: string = expected !== null ? deviceFingerprint(expected) : address;
-    if (!this.ipLinks.allows(peer, 'dial to')) return 'unreachable';
     let client: TcpSocketAdapter;
     try {
       client = await connectTcp(address, port);

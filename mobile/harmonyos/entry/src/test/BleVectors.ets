@@ -92,12 +92,33 @@ export interface BleKeyVectors {
   ack_payload: string;
 }
 
+export interface StandbyLimits {
+  heartbeat_ms: number;
+  ip_silence_ms: number;
+  standby_tick_ms: number;
+  dual_send_max_line_bytes: number;
+}
+
+export interface StandbyVectors {
+  cap: string;
+  session_key: string;
+  tag_prefix: string;
+  tag_input: string;
+  tag: string;
+  other_session_key: string;
+  other_tag: string;
+  ip_lost_payload: string;
+  ip_lost_line: string;
+  limits: StandbyLimits;
+}
+
 export interface BleVectors {
   uuids: UuidVectors;
   advert: AdvertVectors;
   ident: IdentVectors;
   ble_key: BleKeyVectors;
   segments: SegmentVectors;
+  standby: StandbyVectors;
 }
 
 export const VECTORS: BleVectors = JSON.parse(BLE_VECTORS_JSON) as BleVectors;

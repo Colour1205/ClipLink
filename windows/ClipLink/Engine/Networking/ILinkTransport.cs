@@ -13,6 +13,10 @@ public interface ILinkTransport
     // stores an address.
     string? RemoteAddress { get; }
 
+    // This side's IP address on the link, to tell which network it runs
+    // over (NetWatch); null on BLE.
+    System.Net.IPAddress? LocalAddress { get; }
+
     // Whether the other end has closed, found without reading.
     bool PeerHungUp();
 

@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using ClipboardDaemon.Ble;
 using ClipboardDaemon.Crypto;
 using ClipboardDaemon.Networking;
 using ClipboardDaemon.Storage;
@@ -29,6 +30,7 @@ public sealed partial class ClipLinkEngine
             using var chunk = FileChunk.TryRead(message.Span);
             if (chunk != null)
             {
+                if (IsParked(conn)) return; // no file streams on a standby
                 await HandleFileChunk(chunk, conn);
                 return;
             }
@@ -48,6 +50,12 @@ public sealed partial class ClipLinkEngine
         if (envelope == null)
         {
             Console.WriteLine("Received invalid message from peer."); // debug
+            return default;
+        }
+        if (!ParkedTakes(envelope.Type) && IsParked(conn))
+        {
+            if (envelope.Type == "history_head") KeepParkedHead(envelope.Payload, conn);
+            else BleTrace.Line($"dropped {envelope.Type} from {DeviceLabel.ShortId(conn.PeerDeviceId)}: standby");
             return default;
         }
 
@@ -79,8 +87,16 @@ public sealed partial class ClipLinkEngine
                 Console.WriteLine($"[clip] received {entry.Type} entry from {DeviceLabel.ShortId(entry.DeviceId)} - already here, deleted, or older than all history keeps; ignoring");
                 return default;
             }
-            Console.WriteLine($"[clip] received {entry.Type} entry from {DeviceLabel.ShortId(entry.DeviceId)} - applying");
             NotifyHistoryChanged();
+            // The same entry may come over IP and the standby, and a big one
+            // over IP after a newer small one (docs/ble-wire.md, section 10.5):
+            // with "ble-standby" peers only, and never for a batch's entries.
+            if (conn.Standby && entry.Batch == null && !senderOrder.ShouldApply(entry.DeviceId, entry.Timestamp))
+            {
+                Console.WriteLine($"[clip] received {entry.Type} entry from {DeviceLabel.ShortId(entry.DeviceId)} - older than one applied, history only");
+                return default;
+            }
+            Console.WriteLine($"[clip] received {entry.Type} entry from {DeviceLabel.ShortId(entry.DeviceId)} - applying");
             ApplyReceivedEntry(entry, live: true);
         }
         else if (envelope.Type == "history_head")
@@ -133,6 +149,10 @@ public sealed partial class ClipLinkEngine
         else if (envelope.Type == "unpair")
         {
             HandleUnpair(conn);
+        }
+        else if (envelope.Type == IpLostMessage.Type)
+        {
+            HandleIpLost(envelope.Payload, conn);
         }
         else if (!HandleBleKeyEnvelope(envelope, conn))
         {
@@ -457,6 +477,7 @@ public sealed partial class ClipLinkEngine
             {
                 SendEnvelope(conn, "delete", envelope);
             }
+            DualSend("delete", envelope, conn => conn.Protocol >= 2);
         }
     }
 
@@ -516,8 +537,10 @@ public sealed partial class ClipLinkEngine
         Console.WriteLine($"[pair] {DeviceLabel.ShortId(peer)} removed this device - it is no longer trusted here either");
         trustStore.Untrust(peer);
         historyFloors.Drop(peer);
-        connectionsByDeviceId.TryRemove(new KeyValuePair<string, PeerConnection>(peer, conn));
+        // Whichever slot it came in: the map's link goes too.
+        if (connectionsByDeviceId.TryRemove(peer, out var mapped)) mapped.Close();
         conn.Close();
+        CloseStandbyOf(peer);
         BleKeysPeerRemoved(peer);
         NotifyDevicesChanged();
     }
@@ -1084,7 +1107,9 @@ public sealed partial class ClipLinkEngine
     private async Task StreamFileToPeer(PeerConnection conn, string filePath, string fileHash)
     {
         if (!MayStream(conn, filePath, fileHash)) return;
-        string key = $"{conn.PeerDeviceId}:{fileHash}";
+        // Per link: one parked mid-stream is cut (CutStreamsTo) and the file
+        // asked for again over the link that took its place.
+        string key = $"{conn.PeerDeviceId}:{conn.SessionTag}:{fileHash}";
         if (!fileTransferState.StreamingInFlight.TryAdd(key, 0))
         {
             // Already streaming this exact file to this exact peer - see
@@ -1096,6 +1121,7 @@ public sealed partial class ClipLinkEngine
         // Opened before the first chunk, so no ack can come before it; a
         // stream of this file to this peer starts with a count of its own.
         SendWindow? acks = conn.FileAck ? sendWindows.Open(conn, fileHash) : null;
+        using var ends = CancellationTokenSource.CreateLinkedTokenSource(conn.Closed, StreamsCutOn(conn));
         Console.WriteLine($"[file] sending {fileHash[..12]}... to {shortPeer}{(acks != null ? " (paced by acks)" : "")}");
         try
         {
@@ -1110,9 +1136,10 @@ public sealed partial class ClipLinkEngine
                 var chunkMsg = new FileChunkMessage(fileHash, chunkIndex, isLast, Convert.ToBase64String(chunkBytes));
                 if (acks != null)
                 {
-                    await acks.WaitForRoomAsync(options.FileAckTimeout, conn.Closed);
+                    await acks.WaitForRoomAsync(options.FileAckTimeout, ends.Token);
                     acks.Sending();
                 }
+                ends.Token.ThrowIfCancellationRequested();
                 await conn.Send(Wire.Envelope("file_chunk", chunkMsg));
                 chunkIndex++;
             }
@@ -1271,14 +1298,15 @@ public sealed partial class ClipLinkEngine
     // itself (a replay mustn't overwrite its stored one).
     //
     // Which link wins is LinkPrecedence: a BLE link never replaces an IP one
-    // (it is closed here), and an IP link that replaces a BLE one sends it to
-    // the draining slot instead of closing it (see Retire).
+    // (it is parked as the standby with a "ble-standby" peer, else closed
+    // here), and an IP link that replaces a BLE one sends it to the standby
+    // slot instead of closing it (see Retire).
     private void RegisterConnection(PeerConnection conn, string? provenAddress = null)
     {
         connectionsByDeviceId.TryGetValue(conn.PeerDeviceId, out var previous);
         var precedence = previous == null || previous == conn
             ? Precedence.Take
-            : LinkPrecedence.Decide(conn.Link.Transport, previous.Link.Transport, previous.IsSessionProven);
+            : LinkPrecedence.Decide(conn.Link.Transport, previous.Link.Transport, previous.IsSessionProven, conn.Standby);
         if (precedence == Precedence.Refuse)
         {
             Console.WriteLine($"[ble] {DeviceLabel.ShortId(conn.PeerDeviceId)} has an IP link - the BLE link is closed");
@@ -1286,15 +1314,24 @@ public sealed partial class ClipLinkEngine
             return;
         }
         bool deferred = precedence == Precedence.Defer;
-        if (!deferred) connectionsByDeviceId[conn.PeerDeviceId] = conn;
+        bool parked = precedence == Precedence.Standby;
+        if (parked) Park(conn);
+        else if (!deferred) connectionsByDeviceId[conn.PeerDeviceId] = conn;
         bleClock.Connected(conn.PeerDeviceId);
-        Console.WriteLine(deferred
-            ? $"[conn] connecting again: {DeviceLabel.ShortId(conn.PeerDeviceId)} - the live connection stays until the new one proves itself"
-            : $"[conn] connected: {DeviceLabel.ShortId(conn.PeerDeviceId)} ({connectionsByDeviceId.Count} total)");
+        if (!parked)
+        {
+            Console.WriteLine(deferred
+                ? $"[conn] connecting again: {DeviceLabel.ShortId(conn.PeerDeviceId)} - the live connection stays until the new one proves itself"
+                : $"[conn] connected: {DeviceLabel.ShortId(conn.PeerDeviceId)} ({connectionsByDeviceId.Count} total)");
+        }
         try
         {
-            SendHistory(conn);
-            RequestMissingFiles(conn);
+            // A parked standby carries none of this until it is promoted.
+            if (!parked)
+            {
+                SendHistory(conn);
+                RequestMissingFiles(conn);
+            }
         }
         catch (Exception ex)
         {
@@ -1314,7 +1351,7 @@ public sealed partial class ClipLinkEngine
             {
                 DropFloorIfUpdated(conn);
                 RememberProvenName(conn);
-                BleKeysProven(conn);
+                if (!IsParked(conn)) BleKeysProven(conn);
                 if (provenAddress != null) RememberProvenAddress(conn, provenAddress);
             });
             NotifyDevicesChanged(); // waiting becomes connected
@@ -1334,7 +1371,8 @@ public sealed partial class ClipLinkEngine
             bool removed = connectionsByDeviceId.TryRemove(
                 new KeyValuePair<string, PeerConnection>(conn.PeerDeviceId, conn));
             bool wasDraining = EndDraining(conn);
-            if (removed && !PromoteDrained(conn))
+            bool tellIpLost = TellsIpLost(conn);
+            if (removed && !PromoteDrained(conn, tellIpLost))
             {
                 Console.WriteLine($"[conn] disconnected: {DeviceLabel.ShortId(conn.PeerDeviceId)} ({connectionsByDeviceId.Count} total)");
                 bleClock.Disconnected(conn.PeerDeviceId, DateTime.UtcNow);
@@ -1342,29 +1380,17 @@ public sealed partial class ClipLinkEngine
             }
             else if (wasDraining)
             {
-                Console.WriteLine($"[ble] the drained BLE link to {DeviceLabel.ShortId(conn.PeerDeviceId)} closed");
+                Console.WriteLine($"[ble] the standby BLE link to {DeviceLabel.ShortId(conn.PeerDeviceId)} closed");
             }
             else
             {
                 Console.WriteLine($"[conn] stale link closed for {DeviceLabel.ShortId(conn.PeerDeviceId)}; live connection kept ({connectionsByDeviceId.Count} total)");
             }
-            // Either way, what it was still sending is cut short, and is
-            // asked for elsewhere - from the live link that replaced it, say.
-            AbandonTransfersFrom(conn);
-            // A stack its history_head started, whose batch never came, is
-            // not waiting for more - nor one its answers were making.
-            bool stacksChanged = historyAccess.EndHead(conn);
-            var dropped = syncRequests.Close(conn);
-            stacksChanged |= historyAccess.EndSync(conn);
-            if (stacksChanged) NotifyHistoryChanged();
-            // What it was asked for and never sent is asked of the others.
-            if (dropped.Count > 0)
-            {
-                AskAgain(conn, convenience: dropped.Any(request => request.Convenience));
-            }
+            transportIcon.Forget(conn);
+            ReleaseLinkWork(conn);
         };
         _ = conn.Listen();
-        if (previous != null && previous != conn && !deferred)
+        if (previous != null && previous != conn && !deferred && !parked)
         {
             // A second connection to this same peer just replaced the first
             // one in the map (duplicate connections happen when a
@@ -1652,7 +1678,7 @@ public sealed partial class ClipLinkEngine
             // dials to it as well.
             using var timeout = new CancellationTokenSource(HandshakeTimeout);
             conn = await PeerConnection.CreateAsync(client, identity, trustStore, passphraseKeyStore, deviceName.Current,
-                    answeredAsSelf: () => answeredAsSelf = true, isBlocked: blockStore.IsBlocked, protocol: options.Protocol, caps: options.Caps,
+                    answeredAsSelf: () => answeredAsSelf = true, isBlocked: RefusesOverIp("outgoing"), protocol: options.Protocol, caps: options.Caps,
                     cancellationToken: timeout.Token);
         }
         catch
@@ -1759,10 +1785,17 @@ public sealed partial class ClipLinkEngine
             // never later reconnect off-LAN on its own (see the off-LAN
             // reconnect loop), only ever be reconnected TO.
             remoteAddress = (client.Client.RemoteEndPoint as IPEndPoint)?.Address.ToString();
+            // Simulated IP loss (debug): a covered device's dial ends before
+            // either side has a handshake, so it never takes the link.
+            if (IpLossCoversAddress(remoteAddress))
+            {
+                client.Close();
+                return;
+            }
 
             using var timeout = new CancellationTokenSource(HandshakeTimeout);
             var conn = await PeerConnection.CreateAsync(client, identity, trustStore, passphraseKeyStore, deviceName.Current,
-                    isBlocked: blockStore.IsBlocked, protocol: options.Protocol, caps: options.Caps, cancellationToken: timeout.Token,
+                    isBlocked: RefusesOverIp("incoming"), protocol: options.Protocol, caps: options.Caps, cancellationToken: timeout.Token,
                     acceptsStrangers: VisibleToStrangers);
             if (conn == null)
             {
@@ -1771,14 +1804,6 @@ public sealed partial class ClipLinkEngine
                 // the connection level, not just per-message
                 Console.WriteLine($"[listen] handshake from {remoteAddress} rejected or incomplete (blocked, a stranger while hidden, or it disconnected / sent a bad handshake)");
                 client.Close();
-                return;
-            }
-
-            // Bluetooth-only (debug): closed before it registers, so nothing
-            // (history, keys) moves over IP.
-            if (ipLinks.Refuses(conn.PeerDeviceId, "incoming"))
-            {
-                conn.Close();
                 return;
             }
             HandleNewConnection(conn, remoteAddress, inbound: true);
@@ -1815,18 +1840,13 @@ public sealed partial class ClipLinkEngine
             bool answeredAsSelf = false;
             using var timeout = new CancellationTokenSource(HandshakeTimeout);
             var conn = await PeerConnection.CreateAsync(client, identity, trustStore, passphraseKeyStore, deviceName.Current,
-                    answeredAsSelf: () => answeredAsSelf = true, isBlocked: blockStore.IsBlocked, protocol: options.Protocol, caps: options.Caps,
+                    answeredAsSelf: () => answeredAsSelf = true, isBlocked: RefusesOverIp("pairing"), protocol: options.Protocol, caps: options.Caps,
                     cancellationToken: timeout.Token);
             if (conn == null)
             {
                 client.Close();
                 // answeredAsSelf: the address is one of this PC's own.
                 return answeredAsSelf ? PairOutcome.ThisDevice : PairOutcome.Refused;
-            }
-            if (ipLinks.Refuses(conn.PeerDeviceId, "pairing"))
-            {
-                conn.Close();
-                return PairOutcome.Unreachable;
             }
             return HandleNewConnection(conn, address);
         }
@@ -1887,7 +1907,7 @@ public sealed partial class ClipLinkEngine
                 Blocked: false,
                 ConnectedAddress: conn?.RemoteAddress ?? (conn != null && !OverBle(conn) ? seen?.LanAddress : null),
                 Waiting: conn != null && !conn.IsSessionProven,
-                OverBluetooth: conn != null && OverBle(conn)));
+                OverBluetooth: conn != null && (OverBle(conn) || transportIcon.ShowsBle(conn, now))));
         }
         // Blocked devices are listed even when silent: that is where they get
         // unblocked. A blocked device is never also a trusted one.

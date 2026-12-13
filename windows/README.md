@@ -94,7 +94,12 @@ Quit ClipLink first if it's running from `windows\dist`: its files are locked.
   closes when you click elsewhere, press Escape or click the icon again.
   A debug build's test copy opens it with `--label <name> --flyout` (without
   taking the focus), and `--demo-receive` shows its first missing file as
-  arriving.
+  arriving. `--simulate-ip-loss <seconds>` makes a running debug build drop
+  its IP links to devices with Bluetooth keys and refuse IP with them for
+  that long, so the switch to the Bluetooth standby and back can be tried
+  without turning Wi-Fi off. A debug build started with
+  `--advert-discoverable false` asks for a non-discoverable Bluetooth advert
+  (release builds always ask for a discoverable one).
 - Starting it again while it runs just brings up the running one's window.
 - The sidebar can be collapsed to icons only (the button at its top); it's
   remembered.

@@ -25,7 +25,7 @@ Branch `feature/ble-fallback`. `W:` = `windows/ClipLink`, `H:` = `mobile/harmony
 - `GattServiceProvider` for service `81060000-…`:
   - Rx `81060002`: WriteWithoutResponse, Plain;
   - Tx `81060003`: Notify, Plain;
-  - `StartAdvertising(IsConnectable=true, IsDiscoverable=<TEST, try false first>)`.
+  - `StartAdvertising(IsConnectable=true, IsDiscoverable=true)`, as in the field test that worked. Debug builds can try `false` without a rebuild: `ClipLink.exe --advert-discoverable false`.
 - The advert is **tokenless**. Flags (3) + 128-bit UUID list (18) = 21 bytes, and 128-bit service data with a 6-byte token is 24 more, which doesn't fit in 31. `ServiceData` has no scan-response control. A readable token characteristic costs a connection, which Ident costs anyway, so there isn't one.
 - It advertises while all of these hold:
   - Bluetooth switch on;
@@ -268,7 +268,7 @@ Vectors (`docs/tools/ble_vectors.py` -> `docs/ble-vectors.json`), a new block:
 
 ## 9. Field test script
 JENNIE + SGT-AL10, BT headphones on A2DP throughout, ClipLink page visible, hdc hilog + PC console with timestamps.
-1. **Advert probe.** WWR-only Rx accepted? With `IsDiscoverable=false`, is the UUID still on air and does the phone filter match? Is the address public, and stable across restarts? Does the advert continue while a central is connected?
+1. **Advert probe.** WWR-only Rx accepted? With `--advert-discoverable false` (debug), is the UUID still on air and does the phone filter match? Is the address public, and stable across restarts? Does the advert continue while a central is connected?
 2. Wi-Fi on, page shown: `standby parked` on both sides within 3 s; `mtu=` logged on both (expect ≥ 185); the device row shows IP.
 3. Copy on the PC: goes over TCP, plus the dual-send line on BLE.
 4. **Phone Wi-Fi off.** `netLost` -> promoted in under 200 ms; the PC logs `ip_lost recv`. A copy within 100 ms of Wi-Fi off arrives in under 1 s, both ways. **Pass: the first copy after Wi-Fi off arrives in under 1 s.**
@@ -284,7 +284,7 @@ JENNIE + SGT-AL10, BT headphones on A2DP throughout, ClipLink page visible, hdc 
 ## 10. Risks and open questions
 - **MTU.** The cause of the field "23" is unknown: maybe Windows read `MaxPduSize` before the exchange, maybe `setBLEMtu` failed silently. Log first; test requesting before discovery only if V stays at 20. At V=20, text and pings still work and `LinkRate` shrinks the picture cap.
 - **Rx WWR-only.** If Windows or HarmonyOS refuses it, add `Write` and `Respond()` on the server.
-- **`IsDiscoverable`** may put the PC name on air. If `false` drops the UUID, accept the name and note it in the privacy section. A public PC address is trackable; accepted for a desktop.
+- **`IsDiscoverable`** may put the PC name on air. The default is `true` (field-proven). Adopt `false` only if step 1 shows the UUID stays on air and the phone's filtered scan still matches; otherwise accept the name and note it in the privacy section. A public PC address is trackable; accepted for a desktop.
 - **Windows can't kick a central.** A stranger holds a session until it leaves. Accepted.
 - **Local address on HarmonyOS.** Whether the TCP socket's local address can be read and tied to a `netHandle` needs checking. The fallback is to close all LAN IP links on `netLost` (BLE carries traffic, and IP reconnects).
 - **Standby cost.** A2DP coexistence and battery are field step 12. If it costs too much, request a low-power connection interval on standby and high power on promotion (`updateConnectionParam`), later.

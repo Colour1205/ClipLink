@@ -15,6 +15,7 @@ public sealed class TcpLinkTransport : ILinkTransport
         try
         {
             RemoteAddress = (client.Client.RemoteEndPoint as IPEndPoint)?.Address.ToString();
+            LocalAddress = (client.Client.LocalEndPoint as IPEndPoint)?.Address;
         }
         catch (Exception)
         {
@@ -27,6 +28,8 @@ public sealed class TcpLinkTransport : ILinkTransport
     public LinkTransport Kind => LinkTransport.Tcp;
 
     public string? RemoteAddress { get; }
+
+    public IPAddress? LocalAddress { get; }
 
     public bool PeerHungUp()
     {

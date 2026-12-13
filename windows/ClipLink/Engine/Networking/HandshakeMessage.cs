@@ -39,7 +39,8 @@ namespace ClipboardDaemon.Networking;
 // builds work: "file-ack" (see FileFlow) only paces a file's chunks,
 // "history-100" only cuts the heads sent to that peer back to 25 keys (see
 // PeerSync), "big-files" only keeps files over 1 GiB from that peer, and
-// "ble" only keeps BLE keys from it (no Bluetooth fallback between the two).
+// "ble" only keeps BLE keys from it (no Bluetooth fallback between the two),
+// and "ble-standby" only brings back the old refuse-then-drain BLE rules.
 public record HandshakeMessage(string EphemeralPublicKey, string IdentityPublicKey, string Signature, string? PassphraseProof = null, string? DeviceName = null,
     [property: JsonConverter(typeof(ProtocolConverter))] int? Protocol = null,
     [property: JsonConverter(typeof(CapsConverter)), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Caps = null)
@@ -60,8 +61,13 @@ public record HandshakeMessage(string EphemeralPublicKey, string IdentityPublicK
     // section 3). Key envelopes go only to a peer that names it.
     public const string BleCap = "ble";
 
+    // It parks a BLE link beside IP, accepts dual-sent lines, sends and obeys
+    // ip_lost, and pings every 3 s (docs/ble-wire.md, section 10). Without it
+    // on both sides a BLE link is refused while IP is up, and drained after.
+    public const string StandbyCap = "ble-standby";
+
     // What this build can do, sent in every handshake.
-    public static readonly IReadOnlyList<string> CurrentCaps = new[] { FileAckCap, HistoryCap, BigFilesCap, BleCap };
+    public static readonly IReadOnlyList<string> CurrentCaps = new[] { FileAckCap, HistoryCap, BigFilesCap, BleCap, StandbyCap };
 
     // Whether caps names cap, exactly as written.
     public static bool Has(IReadOnlyList<string>? caps, string cap) => caps != null && caps.Contains(cap, StringComparer.Ordinal);

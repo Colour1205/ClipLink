@@ -251,6 +251,9 @@ internal sealed class RawPeer : IDisposable
 
     public int PeerProtocol => conn!.PeerProtocol;
 
+    // The tag of this link's session (docs/ble-wire.md, section 10.2).
+    public string SessionTag => conn!.SessionTag;
+
     // What the node's handshake said it can do.
     public IReadOnlyList<string> PeerCaps => conn!.PeerCaps;
 

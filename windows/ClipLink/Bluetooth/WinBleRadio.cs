@@ -6,20 +6,24 @@ namespace ClipLink.Bluetooth;
 internal enum BleRadioState { On, Off, NoAdapter }
 
 // This PC's Bluetooth radio, for Settings > Bluetooth: whether there is an
-// LE adapter and whether its radio is on, a Changed event while watched, and
-// turning the radio on.
+// LE adapter, whether it can advertise (the peripheral role phones dial) and
+// whether its radio is on, a Changed event while watched, and turning the
+// radio on.
 internal sealed class WinBleRadio : IDisposable
 {
     private Radio? radio;
 
-    private WinBleRadio(Radio? radio)
+    private WinBleRadio(Radio? radio, bool peripheral = false)
     {
         this.radio = radio;
+        PeripheralSupported = peripheral;
         if (radio != null) radio.StateChanged += OnStateChanged;
     }
 
     // Raised on a radio thread.
     public event Action? Changed;
+
+    public bool PeripheralSupported { get; }
 
     public BleRadioState State => radio == null ? BleRadioState.NoAdapter
         : radio.State == RadioState.On ? BleRadioState.On : BleRadioState.Off;
@@ -30,7 +34,7 @@ internal sealed class WinBleRadio : IDisposable
         {
             var adapter = await BluetoothAdapter.GetDefaultAsync();
             if (adapter == null || !adapter.IsLowEnergySupported) return new WinBleRadio(null);
-            return new WinBleRadio(await adapter.GetRadioAsync());
+            return new WinBleRadio(await adapter.GetRadioAsync(), adapter.IsPeripheralRoleSupported);
         }
         catch (Exception ex)
         {

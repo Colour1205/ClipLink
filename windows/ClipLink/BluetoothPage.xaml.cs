@@ -7,8 +7,8 @@ namespace ClipLink;
 
 // Settings > Bluetooth: the switch for the BLE fallback (AppSettings.Bluetooth,
 // passed on to the engine at once), and the radio's state as an icon - off,
-// with a button that turns it on, or no LE adapter at all, with the switch
-// disabled. Followed live while the page shows.
+// with a button that turns it on, no LE adapter at all, with the switch
+// disabled, or an adapter that can't advertise. Followed live while the page shows.
 public sealed partial class BluetoothPage : Page, IGoesBack
 {
     private readonly EngineHost host = App.Host;
@@ -52,6 +52,7 @@ public sealed partial class BluetoothPage : Page, IGoesBack
         var state = radio?.State ?? BleRadioState.On;
         RadioOffIcon.Visibility = TurnOnButton.Visibility = state == BleRadioState.Off ? Visibility.Visible : Visibility.Collapsed;
         NoAdapterIcon.Visibility = state == BleRadioState.NoAdapter ? Visibility.Visible : Visibility.Collapsed;
+        NoPeripheralIcon.Visibility = state != BleRadioState.NoAdapter && radio?.PeripheralSupported == false ? Visibility.Visible : Visibility.Collapsed;
         BluetoothToggle.IsEnabled = state != BleRadioState.NoAdapter;
     }
 

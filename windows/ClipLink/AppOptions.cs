@@ -33,6 +33,13 @@ namespace ClipLink;
 //                           the focus
 //   --demo-receive          show its first file that hasn't arrived as
 //                           arriving (EngineHost.Demo.cs)
+//   --simulate-ip-loss <s>  close its IP links to devices with BLE keys and
+//                           refuse IP with them for <s> seconds, as if Wi-Fi
+//                           had gone (the hot standby takes over)
+// Debug builds only, for the copy being started:
+//   --advert-discoverable true|false
+//                           whether the BLE advert asks to be discoverable
+//                           (default true)
 public sealed record AppOptions
 {
     public bool Background { get; init; }
@@ -53,8 +60,12 @@ public sealed record AppOptions
     public bool LoopbackOnly { get; init; }
     public bool NoClipboard { get; init; }
     public string? Theme { get; init; }
-    // One of InstancePipe's debug commands, for the running copy.
+    // One of InstancePipe's debug commands, for the running copy, and its
+    // seconds (--simulate-ip-loss).
     public string? DebugCommand { get; init; }
+    public int? DebugSeconds { get; init; }
+    // Only debug builds can turn it off (--advert-discoverable false).
+    public bool AdvertDiscoverable { get; init; } = true;
 
     public bool IsDefaultLabel => Label == ClipLinkEngine.DefaultLabel;
 
@@ -64,9 +75,9 @@ public sealed record AppOptions
         WatchClipboard = !NoClipboard,
         LoopbackOnly = LoopbackOnly,
         // Read once, by EngineHost.Start. Idle until a device has BLE keys.
+        // Loopback test copies have no Bluetooth to link over.
         BleCentral = LoopbackOnly ? null : new Bluetooth.WinBleCentral(),
-        // Off for loopback test copies: they have no Bluetooth to link over.
-        BluetoothOnly = DebugBuild.BluetoothOnly && !LoopbackOnly,
+        BlePeripheral = LoopbackOnly ? null : new Bluetooth.WinGattServer(AdvertDiscoverable),
     };
 
     // The label ends up in file names, a mutex name and a pipe name.
@@ -157,6 +168,23 @@ public sealed record AppOptions
                     break;
                 case "--demo-receive":
                     options = options with { DebugCommand = InstancePipe.DemoReceive };
+                    break;
+                case "--simulate-ip-loss":
+                    if (!int.TryParse(Value(), out int seconds) || seconds is < 1 or > 3600)
+                    {
+                        error = "--simulate-ip-loss needs a number of seconds (1-3600).";
+                        return null;
+                    }
+                    options = options with { DebugCommand = InstancePipe.SimulateIpLoss, DebugSeconds = seconds };
+                    break;
+                case "--advert-discoverable":
+                    string? discoverable = Value()?.ToLowerInvariant();
+                    if (discoverable is not ("true" or "false"))
+                    {
+                        error = "--advert-discoverable needs true or false.";
+                        return null;
+                    }
+                    options = options with { AdvertDiscoverable = discoverable == "true" };
                     break;
 #endif
                 default:

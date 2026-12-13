@@ -1,16 +1,20 @@
 // The central's side of one link (docs/ble-wire.md §7): connect to a fresh
 // scan result, discover the ClipLink service, ask for MTU 517, subscribe to
-// Tx, then write Rx without response, one operation at a time.
+// Tx, then write Rx without response, one operation at a time. A connect gets
+// 6 s (docs/ble-v2-plan.md §3.8); the caller retries once.
 
 import { ble, constant } from '@kit.ConnectivityKit';
+import { BusinessError } from '@kit.BasicServicesKit';
 import { RX_UUID, SERVICE_UUID, TX_UUID, sameUuid } from './BleUuids';
 import { GattOpQueue } from './GattOpQueue';
 import { PacketPipe } from './PacketPipe';
 import { DEFAULT_VALUE_BYTES } from './SegmentCodec';
 
-export const CONNECT_TIMEOUT_MS: number = 10000;
+export const CONNECT_TIMEOUT_MS: number = 6000;
 const WANTED_MTU: number = 517;
 const MTU_OVERHEAD: number = 5;
+// The stack was busy with another GATT operation: asked once more.
+const MTU_BUSY: number = 2900011;
 
 export class BleGattClient implements PacketPipe {
   private device: ble.GattClientDevice;
@@ -39,9 +43,12 @@ export class BleGattClient implements PacketPipe {
 
   private onMtu = (mtu: number): void => {
     this.valueSize = Math.max(DEFAULT_VALUE_BYTES, mtu - MTU_OVERHEAD);
+    this.note(`ble mtu=${mtu} V=${this.valueSize}`);
   };
+  private note: (message: string) => void;
 
-  constructor(deviceId: string) {
+  constructor(deviceId: string, note: (message: string) => void = (message: string) => {}) {
+    this.note = note;
     this.device = ble.createGattClientDevice(deviceId);
     this.device.on('BLEConnectionStateChange', this.onState);
     this.device.on('BLECharacteristicChange', this.onChange);
@@ -119,12 +126,18 @@ export class BleGattClient implements PacketPipe {
     });
   }
 
-  // A refused MTU leaves V at 20; the link still works.
+  // A refused MTU leaves V at 20; the link still works. The answer may also
+  // come only as a BLEMtuChange event.
   private async askMtu(): Promise<void> {
-    try {
-      this.onMtu(await this.device.setBLEMtu(WANTED_MTU));
-    } catch (e) {
-      // keep the default
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        this.onMtu(await this.device.setBLEMtu(WANTED_MTU));
+        return;
+      } catch (e) {
+        const code: number = (e as BusinessError)?.code ?? -1;
+        this.note(`ble mtu: setBLEMtu failed code=${code} V=${this.valueSize}`);
+        if (code !== MTU_BUSY) return;
+      }
     }
   }
 

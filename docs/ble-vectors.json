@@ -454,5 +454,22 @@
         }
       }
     ]
+  },
+  "standby": {
+    "cap": "ble-standby",
+    "session_key": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "tag_prefix": "434c42312d746167",
+    "tag_input": "434c42312d746167000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "tag": "0c69c61453a96765",
+    "other_session_key": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+    "other_tag": "81009448364ee1a0",
+    "ip_lost_payload": "{\"Session\":\"0c69c61453a96765\"}",
+    "ip_lost_line": "{\"Type\":\"ip_lost\",\"Payload\":\"{\\\"Session\\\":\\\"0c69c61453a96765\\\"}\"}",
+    "limits": {
+      "heartbeat_ms": 3000,
+      "ip_silence_ms": 6500,
+      "standby_tick_ms": 1000,
+      "dual_send_max_line_bytes": 4096
+    }
   }
 }

@@ -279,17 +279,21 @@ export class HistorySync {
   // does not speak v2 is not told (it would not know the message) and keeps its
   // copy; the tombstone here keeps it out of the history even when it sends it
   // again. Not for deletions a peer told us about: the heads carry those to
-  // devices that were offline.
-  broadcastDelete(keys: string[]): void {
+  // devices that were offline. Gives the lines, for the standby links (see
+  // SyncManager.dualSend).
+  broadcastDelete(keys: string[]): string[] {
     const unique: string[] = Array.from(new Set<string>(keys));
+    const lines: string[] = [];
     for (const piece of splitKeys(unique)) {
       const json: string = envelopeJson('delete', buildKeysPayload(piece));
+      lines.push(json);
       this.links.forEach((link: SyncLink) => {
         if (link.protocol >= PROTOCOL_VERSION && !link.closed) {
           link.send(json).catch((e: Error) => { /* a send failure also ends the link */ });
         }
       });
     }
+    return lines;
   }
 
   // ---- history_head --------------------------------------------------------

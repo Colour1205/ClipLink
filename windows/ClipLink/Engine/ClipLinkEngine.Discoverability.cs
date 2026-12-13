@@ -46,8 +46,11 @@ public sealed partial class ClipLinkEngine
     private bool VisibleToStrangers() =>
         storesLoaded && DiscoverabilityRule.VisibleToStrangers(discoverabilityStore.Mode, pairingScreenOpen);
 
+    // Not while IP with it is refused (simulated IP loss): an answer would
+    // only have it dial.
     private bool ShouldAnswerBeacon(string deviceId) =>
-        DiscoverabilityRule.ShouldAnswer(VisibleToStrangers(), trustStore.IsTrusted(deviceId), blockStore.IsBlocked(deviceId));
+        DiscoverabilityRule.ShouldAnswer(VisibleToStrangers(), trustStore.IsTrusted(deviceId), blockStore.IsBlocked(deviceId))
+        && !ipLinks.Covers(deviceId, DateTime.UtcNow);
 
     // Turning visible beacons at once instead of up to 2 s later, so the
     // device the user is pairing with sees this PC straight away. Turning

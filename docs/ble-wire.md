@@ -46,6 +46,8 @@ Through platform APIs the service data value is just the 6 token bytes (Android 
 
 A scanner reads a token only when the service data UUID is the ClipLink UUID and the value is exactly 6 bytes. Anything else is treated as tokenless.
 
+**Windows peripheral advert (tokenless).** A Windows PC advertises through `GattServiceProvider.StartAdvertising`, and the platform builds the packet: its own flags and the ClipLink service UUID in a 128-bit UUID list, with no service data. So a Windows advert carries no token. Flags (3) and the UUID list (18) take 21 of the 31 bytes, and the 24-byte service data won't fit beside them; Windows offers no way to put it in the scan response. If `IsDiscoverable` is true the platform may add the PC's name; scanners ignore it. Scanners already accept any flags value and treat an advert with no ClipLink service data as tokenless (above). Who sent a tokenless advert is found by Ident (section 5); a scanner may use a remembered address to pick which key to try first.
+
 ## 3. BLE key
 
 - `K_self`: 32 random bytes from a CSPRNG. `Gen`: unsigned 32-bit, the first key is 1, each new key is the previous `Gen + 1`.
@@ -117,12 +119,13 @@ header bit 5..0  sequence (DATA only)
 
 | Platform | V |
 |---|---|
-| Windows | `GattSession.MaxPduSize − 3` |
+| Windows central (Rx writes) | `GattSession.MaxPduSize − 3` |
+| Windows peripheral (Tx notifications) | `GattSubscribedClient.MaxNotificationSize` of that central |
 | Android, HarmonyOS | negotiated ATT MTU − 5 |
 | iOS | `maximumWriteValueLength(.withoutResponse)` or `CBCentral.maximumUpdateValueLength` |
 | Before the MTU exchange ends | 20 |
 
-The sender reads V again before each packet.
+The sender reads V again before each packet. Each side uses V only for what it sends; a receiver takes any packet the link delivers, so on Rx the packet size is the central's choice.
 
 **Sequence.** Each direction of each connection has its own DATA counter. It starts at 0 with the first Ident byte and goes up by 1 per DATA packet, mod 64. CLOSE and reserved packets don't count.
 
@@ -163,6 +166,13 @@ Unknown reason bytes mean the same as `00`. Whoever sends CLOSE then drops the l
 4. The peripheral sends nothing (no P1) until that central has written the CCCD with the notify bit set. It may read C1 before then.
 5. P1, C2, P2 as in section 5, then the ClipLink bytes.
 
+**Windows as the peripheral.** Windows may be the peripheral (section 10). It follows the same steps, with the same bytes and the same roles as a phone's GATT server: the central sends C1 and C2, Windows sends P1 and P2 and then writes its handshake line first. Windows-specific points (**decided in spec**):
+- Each `GattSession` is one connection with its own state, sequence counters and reorder buffer. Notifications go to that session's `GattSubscribedClient` only, never to all subscribers.
+- The stream opens for sending when that client appears in `SubscribedClientsChanged`. C1 written before then is kept and read as usual.
+- Rx writes are fed in in arrival order. If their handlers complete out of order, the segment sequence and reorder buffer (section 6) put them back.
+- The Ident clock (5 s for a good C2) starts at the first event seen from that session, an Rx write or the CCCD write, because Windows reports no connect event.
+- Windows can't disconnect a central. After it sends CLOSE (for example reason 4) it drops every later packet from that session until the session closes.
+
 ## 8. ClipLink lines on the stream
 
 - After P2 the stream carries exactly what TCP carries: UTF-8 lines ended by `\n` (readers accept `\r\n`). First the plain handshake JSON lines, then the Base64 AES-GCM lines, heartbeats included.
@@ -186,5 +196,91 @@ Unknown reason bytes mean the same as `00`. Whoever sends CLOSE then drops the l
 | `segments.close` | Each reason's CLOSE packet |
 | `segments.decode` | Packet to kind, sequence, payload or reason |
 | `segments.reorder` | Packets with arrival times (`t_ms`), an optional final timer check (`tick_ms`), and the bytes delivered, final `next` and close (`by` self or peer, `reason`) |
+| `standby` | The `ble-standby` cap, a session key and its tag (with the tag input), a second key and tag, the `ip_lost` payload and line, and the standby limits (section 10) |
 
 In a reorder case the receiver checks the gap timer at each step's `t_ms` before handling the packet, and again at `tick_ms` if it is not null. After a close it ignores later packets.
+
+## 10. Hot standby
+
+Lets a device keep a quiet BLE link to a peer open beside a working IP link, so that when IP goes the BLE link carries traffic at once. Nothing in sections 1 to 8 changes: the advert, Ident, segments, UUIDs, stream start and handshake are byte-identical, and Ident still authenticates both sides before the handshake.
+
+### 10.1 Cap
+
+A device that supports hot standby names `ble-standby` in its handshake `Caps` list, next to `ble`. It means:
+- it parks a BLE link beside IP instead of refusing or draining it (10.4);
+- it accepts dual-sent lines (10.5);
+- it sends and obeys `ip_lost` (10.3);
+- it sends a heartbeat ping every 3000 ms on every link (TCP and BLE).
+
+Everything in this section applies only between two devices whose last handshakes on the link in question both named `ble-standby`. With any other peer a device keeps the old rule: it refuses a BLE link while IP is up, and drains a BLE link 30 s after IP takes over (60 s at most).
+
+### 10.2 Session tag
+
+Each proven link (TCP or BLE) has a tag that names its session:
+
+```
+tag = lowercase hex( SHA-256("CLB1-tag" ‖ sessionKey)[0..8] )
+```
+
+- `"CLB1-tag"` is the 8 ASCII bytes `434c42312d746167`.
+- `sessionKey` is the 32-byte AES-GCM key the handshake already derives: SHA-256 of the ECDH shared secret (Windows `DeriveKeyFromHash(…, SHA256)`, HarmonyOS `sha256(sharedSecret)`). Both ends of a link hold the same key, so both compute the same tag.
+- The tag is 16 lowercase hex characters. It is not secret and goes only inside sealed lines, but it is never logged together with key bytes, and key bytes are never logged.
+- Vector: key `000102…1f` gives `0c69c61453a96765`.
+
+### 10.3 `ip_lost`
+
+An ordinary sealed line, sent on the BLE link, like every envelope:
+
+```json
+{"Type":"ip_lost","Payload":"{\"Session\":\"0c69c61453a96765\"}"}
+```
+
+- `Session` is the tag (10.2) of the IP link the sender closed.
+- **Sender.** When a device closes an IP link to a `ble-standby` peer that also has a BLE link open (standby or about to be promoted), it sends one `ip_lost` naming that IP link on the BLE link. It does not send one when the IP link ended because:
+  - the peer sent CLOSE, or unpaired or blocked;
+  - a newer IP link to that peer took over;
+  - this device is stopping.
+  It goes over BLE only, and only to cap peers. A device that can't tell the peer's clean close from a socket error (HarmonyOS) sends it in those cases too; the peer has no IP link with that tag any more, so it ignores it.
+- **Receiver.** It accepts `ip_lost` on any link from that peer. If its IP link to the sender (the map entry, or any other open IP link to that sender) has exactly this tag, it closes that link, which promotes the standby (10.4). It does not send `ip_lost` back. A tag that is not 16 lowercase hex characters, or matches no open IP link, is ignored; so is a payload that doesn't parse.
+- Replay is harmless: lines are sealed per session, and a tag names one IP session, so a late `ip_lost` can't close a newer IP link.
+- JSON: receivers parse the envelope and payload and compare values. Escaping may differ by platform (Windows may write `\u0022` for `"`); the vector line is the plain form.
+
+### 10.4 Parking and promotion
+
+Per peer, a device has at most one link in the map (the one that carries traffic) and at most one standby link. A peer has at most one BLE link across both; a newer proven BLE link replaces the older one.
+
+- **Park.** A BLE link proven while an IP link to the same cap peer is open, or a BLE link replaced in the map by a newer IP link, becomes the standby. It stays open with no timer.
+- **On a parked link** each side sends only:
+  - heartbeat pings;
+  - dual-sent `entry` and `delete` lines (10.5);
+  - `ip_lost`.
+  It sends no `history_head`, `history_batch`, `history_request`, file offers or asks, `ble_key` or `ble_key_ack` there. Each side still reads everything that arrives on it and handles `entry`, `delete`, `unpair` and `ip_lost`.
+- **The sides can disagree for a moment.** One side may have promoted, or have no IP link, while the other still holds the link parked. So a `history_head` that arrives on a parked link is kept (the newest one wins) and handled as soon as that link is promoted; it is dropped if the link closes first. Anything else not listed above is dropped.
+- **Parking a link that carried traffic** ends what was in flight on it, as if it had closed: unfinished incoming files and unanswered `history_request`s are asked again over the map link, and outgoing file streams on it stop (the peer asks again over the map link).
+- **Promote.** When the map's IP link to that peer closes, for any reason, the standby moves into the map. The promoting side then sends `history_head` on it, as on any new link, and the peer asks for what it lacks under the normal link policy. The side that detected the loss also sends `ip_lost` (10.3). Files come back later over IP, as today.
+- **IP back.** A new IP link is proven as today and takes the map; the BLE link goes back to the standby, still open. The `history_head` for the new link goes over IP.
+
+### 10.5 Dual-send
+
+While a peer has a standby link:
+- every live `entry` whose sealed line is at most 4096 bytes, and every `delete`, is also sent on the standby;
+- "sealed line" is the Base64 AES-GCM line as written to the stream, without its `\n`; so 4096 is sent twice and 4097 only on the map link;
+- this is the sender's choice; a receiver handles a line of any size on any link.
+
+**Receiver order rule.** The same entry may arrive on both links, and a big IP-only entry may land after a newer dual-sent one. A live entry from peer P is applied to the clipboard only if its `Timestamp` is at least the newest `Timestamp` applied from P since this app started; otherwise it goes into history only. A key already in history is not applied again. Timestamps are compared only within one sender's clock.
+
+The rule applies only to entries that came on a link whose handshake named `ble-standby` on both sides (10.1), and only to entries with no `Batch`. A batch's members keep the group rules of docs/protocol.md; with any other peer the old rules hold. The rule applies only to entries that come on a link where both sides named the cap, and only to entries with no `Batch`; any other entry is applied as before.
+
+### 10.6 Timers both sides use
+
+| What | Value |
+|---|---|
+| Heartbeat ping (sealed `__ping__`), every link to a cap peer | 3000 ms |
+| IP looks dead: IP link silent for at least this, while the standby heard something less than this ago | 6500 ms, checked every 1000 ms |
+| Standby link, cap peer | no timer |
+| Drain, peer without the cap | 30 s settled, 60 s at most (unchanged) |
+| Watchdogs | unchanged (Windows 15 s, HarmonyOS 9 s) |
+| Ident | 5 s per step on the central; 5 s in all on the peripheral (section 5) |
+| Dual-send limit | sealed line ≤ 4096 bytes; `delete` always |
+
+"Silent" means no bytes read on that link, pings included. When the IP-looks-dead rule fires, the side that saw it closes the IP link and sends `ip_lost` (10.3).

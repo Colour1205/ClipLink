@@ -66,8 +66,8 @@ async function identified(stream: BleStream, queue: ByteQueue, ident: Promise<st
 
 // Central: connects to the advertiser at `address` and runs Ident.
 export async function dialAndIdent(address: string, keys: IdentKeys, random: RandomBytes,
-  result: SetupResult = new SetupResult()): Promise<SetupResult> {
-  const client: BleGattClient = new BleGattClient(address);
+  result: SetupResult = new SetupResult(), note: (message: string) => void = (message: string) => {}): Promise<SetupResult> {
+  const client: BleGattClient = new BleGattClient(address, note);
   try {
     await client.open();
   } catch (e) {

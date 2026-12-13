@@ -211,6 +211,7 @@ public sealed partial class ClipLinkEngine
             // with "unpair" instead of a prompt, once (see RequestQuiet).
             requestQuiet.Quiet(deviceId, RequestQuiet.AfterRemoved, removed: true);
         }
+        CloseStandbyOf(deviceId);
         BleKeysPeerRemoved(deviceId);
         NotifyDevicesChanged();
     }
@@ -238,6 +239,7 @@ public sealed partial class ClipLinkEngine
         {
             conn.Close();
         }
+        CloseStandbyOf(deviceId);
         if (pairingState.PendingPeerId is string pendingId && pendingId == deviceId)
         {
             RejectPairing();

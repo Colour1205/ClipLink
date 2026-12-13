@@ -23,15 +23,17 @@ namespace ClipLink;
 // sender keeps trying, backing off, until its timeout.
 internal static class InstancePipe
 {
-    public sealed record Message(string Command, IReadOnlyList<string>? Paths = null);
+    public sealed record Message(string Command, IReadOnlyList<string>? Paths = null, int? Seconds = null);
 
     public const string Activate = "activate";
     public const string Share = "share";
     public const string Unregister = "unregister";
     public const string Quit = "quit";
-    // Debug builds only (AppOptions): open the tray flyout, fake a transfer.
+    // Debug builds only (AppOptions): open the tray flyout, fake a transfer,
+    // drop IP to Bluetooth devices for Seconds.
     public const string Flyout = "flyout";
     public const string DemoReceive = "demo-receive";
+    public const string SimulateIpLoss = "simulate-ip-loss";
 
     // One JSON line; anything longer isn't one of ours. (Send To's command
     // line tops out around 32,000 characters.)

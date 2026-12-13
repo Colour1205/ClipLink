@@ -22,7 +22,9 @@ public class PeerConnection
     // list reflect reality within seconds of a peer actually going away.
     private const string PingSentinel = "__ping__";
     private static ReadOnlySpan<byte> PingSentinelUtf8 => "__ping__"u8;
-    private const int HeartbeatIntervalMs = 5000;
+    // Every link pings this often (docs/ble-wire.md, section 10.6: the
+    // standby's IP silence rule counts on it).
+    private static readonly int HeartbeatIntervalMs = (int)StandbySignals.Heartbeat.TotalMilliseconds;
     private const int HeartbeatTimeoutMs = 15000;
 
     private readonly ILinkTransport transport;
@@ -43,6 +45,10 @@ public class PeerConnection
     // activity, so a long line arriving slowly (a picture over BLE) isn't
     // taken for a dead peer.
     private long bytesReadAtTick;
+    // reader.BytesRead when SilentFor last looked, and when it last moved.
+    private long bytesSeen;
+    private DateTime bytesSeenAt = DateTime.UtcNow;
+    private readonly object silenceGate = new();
     private System.Threading.Timer? heartbeatTimer;
     // Writes aren't safe for concurrent calls - without this, the
     // heartbeat timer's own Send(ping) can race a real Send() from, say,
@@ -104,6 +110,22 @@ public class PeerConnection
 
     // Whether the peer takes files over 1 GiB: it named "big-files".
     public bool BigFiles => HandshakeMessage.Has(PeerCaps, HandshakeMessage.BigFilesCap);
+
+    // Whether both handshakes named "ble-standby" (docs/ble-wire.md, section
+    // 10): a BLE link is parked beside IP, and ip_lost is sent and obeyed.
+    public bool Standby => HandshakeMessage.Has(ownCaps, HandshakeMessage.StandbyCap) && HandshakeMessage.Has(PeerCaps, HandshakeMessage.StandbyCap);
+
+    // Names this session (docs/ble-wire.md, section 10.2): both ends derive
+    // the same one from the session key. Never logged with the key.
+    public string SessionTag { get; }
+
+    // This side's address on a TCP link (null on BLE).
+    public System.Net.IPAddress? LocalAddress => transport.LocalAddress;
+
+    // The read loop ended because the peer closed the stream cleanly, not
+    // because this side closed it or the link broke.
+    public bool EndedByPeer { get; private set; }
+    private volatile bool closedHere;
 
     // Cancelled once the connection has closed (its read loop has ended, or
     // Close was called): what a file stream waiting for an ack gives up on.
@@ -178,6 +200,7 @@ public class PeerConnection
         this.transport = transport;
         this.reader = reader;
         this.stream = stream;
+        SessionTag = StandbySignals.SessionTag(sessionKey);
         encryptor = new AesGcm(sessionKey, TagSize);
         decryptor = new AesGcm(sessionKey, TagSize);
         PeerDeviceId = peerDeviceId;
@@ -412,7 +435,11 @@ public class PeerConnection
         {
             while (true)
             {
-                if (await reader.ReadLineAsync() is not { } line) break; // peer closed cleanly
+                if (await reader.ReadLineAsync() is not { } line)
+                {
+                    EndedByPeer = !closedHere; // peer closed cleanly
+                    break;
+                }
                 lastActivityAt = DateTime.UtcNow;
                 // The line's bytes decoded into a buffer of their own, and
                 // decrypted where they are: no string of the line, and no
@@ -494,6 +521,21 @@ public class PeerConnection
         }, null, HeartbeatIntervalMs, HeartbeatIntervalMs);
     }
 
+    // How long nothing at all (a ping included) has been read from the peer.
+    public TimeSpan SilentFor(DateTime now)
+    {
+        lock (silenceGate)
+        {
+            long read = reader.BytesRead;
+            if (read != bytesSeen)
+            {
+                bytesSeen = read;
+                bytesSeenAt = now;
+            }
+            return now - bytesSeenAt;
+        }
+    }
+
     // Whether a line is being written now (or, on BLE, waits to be).
     private bool SendBusy()
     {
@@ -518,6 +560,7 @@ public class PeerConnection
     // while still connected.
     public void Close()
     {
+        closedHere = true;
         StopHeartbeat();
         outbox?.Close();
         transport.Close();

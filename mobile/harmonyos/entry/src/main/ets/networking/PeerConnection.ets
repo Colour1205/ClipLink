@@ -27,7 +27,8 @@ import { PeerTraits, traitsOf } from './PeerCaps';
 import { BleLinkPolicy, IP_LINK_POLICY, LinkPolicy } from './LinkPolicy';
 import { LinkOutbox, OutboxLane } from './LinkOutbox';
 import { LinkRate } from './LinkRate';
-import { DrainingLink } from './LinkDrain';
+import { StandbyLink } from './StandbyLinks';
+import { sessionTag } from './StandbySignals';
 
 const base64Helper = new util.Base64Helper();
 const decoder = util.TextDecoder.create('utf-8');
@@ -197,6 +198,12 @@ export class TcpSocketAdapter implements TcpLike {
   close(): Promise<void> {
     return this.inner.close();
   }
+  localAddress(): Promise<string | null> {
+    return this.inner.getLocalAddress().then((a: socket.NetAddress) => a.address, () => null);
+  }
+  remoteAddress(): Promise<string | null> {
+    return this.inner.getRemoteAddress().then((a: socket.NetAddress) => a.address, () => null);
+  }
 }
 
 export class TcpSocketConnectionAdapter implements TcpLike {
@@ -218,6 +225,12 @@ export class TcpSocketConnectionAdapter implements TcpLike {
   }
   close(): Promise<void> {
     return this.inner.close();
+  }
+  localAddress(): Promise<string | null> {
+    return this.inner.getLocalAddress().then((a: socket.NetAddress) => a.address, () => null);
+  }
+  remoteAddress(): Promise<string | null> {
+    return this.inner.getRemoteAddress().then((a: socket.NetAddress) => a.address, () => null);
   }
 }
 
@@ -731,7 +744,7 @@ function releaseOpened(opened: OpenedLine): void {
   if (opened.data !== null) releaseBuffer(opened.data.buffer as ArrayBuffer);
 }
 
-export class PeerConnection implements DrainingLink {
+export class PeerConnection implements StandbyLink {
   private messageCallback: ((message: string, data: Uint8Array | null) => void) | null = null;
   private disconnectedCallback: (() => void) | null = null;
   private tickCallback: (() => void) | null = null;
@@ -794,6 +807,7 @@ export class PeerConnection implements DrainingLink {
   // A BLE ping is waiting in the outbox: the next one is skipped rather than
   // queued behind a long line.
   private pingWaiting: boolean = false;
+  private tag: string | null = null;
 
   private constructor(channel: TcpLineChannel, sessionKey: Uint8Array, symKey: cryptoFramework.SymKey, peerDeviceId: string, wasAlreadyTrusted: boolean, newlyTrustedViaPassphrase: boolean, peerName: string | null, peerProtocol: number, peerCaps: string[]) {
     this.channel = channel;
@@ -841,6 +855,30 @@ export class PeerConnection implements DrainingLink {
   // The bytes received and not yet read (see TcpLineChannel.unreadBytes).
   get unreadBytes(): number {
     return this.channel.unreadBytes;
+  }
+
+  // This side's address on the network the TCP link runs over, and the
+  // peer's, once read; null on BLE, and while unknown (see NetWatch).
+  localAddress: string | null = null;
+  remoteAddress: string | null = null;
+
+  private readAddresses(client: TcpLike): void {
+    if (client instanceof TcpSocketAdapter || client instanceof TcpSocketConnectionAdapter) {
+      void client.localAddress().then((address: string | null) => { this.localAddress = address; });
+      void client.remoteAddress().then((address: string | null) => { this.remoteAddress = address; });
+    }
+  }
+
+  // How long since the peer was last heard from (see lastHeardAt): the
+  // standby's IP silence rule (StandbySignals.ipLooksDead) reads it.
+  get silentMs(): number {
+    return Date.now() - this.lastHeardAt();
+  }
+
+  // The tag ip_lost names this session by (docs/ble-wire.md §10.2).
+  get sessionTag(): string {
+    if (this.tag === null) this.tag = sessionTag(this.sessionKey);
+    return this.tag;
   }
 
   // A BLE link (see useBleLink): an IP link takes over from it (see LinkDrain).
@@ -979,8 +1017,10 @@ export class PeerConnection implements DrainingLink {
       // Absent, null, empty or not a string: unknown.
       const sentName: string | undefined = theirHandshake.DeviceName;
       const theirName: string | null = typeof sentName === 'string' ? normalizeDeviceName(sentName) : null;
-      return new PeerConnection(channel, sessionKey, symKey, theirHandshake.IdentityPublicKey, effectivelyTrusted, passphraseVerified, theirName,
-        peerProtocolOf(theirHandshake.Protocol), peerCapsOf(theirHandshake.Caps));
+      const conn: PeerConnection = new PeerConnection(channel, sessionKey, symKey, theirHandshake.IdentityPublicKey,
+        effectivelyTrusted, passphraseVerified, theirName, peerProtocolOf(theirHandshake.Protocol), peerCapsOf(theirHandshake.Caps));
+      conn.readAddresses(client);
+      return conn;
     } catch (e) {
       return null;
     }

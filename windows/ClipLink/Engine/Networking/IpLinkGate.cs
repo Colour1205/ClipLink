@@ -1,10 +1,10 @@
 namespace ClipboardDaemon.Engine;
 
-// Debug builds' Bluetooth-only mode (EngineOptions.BluetoothOnly): no IP link
-// is made with a device that has BLE keys, so those devices link over BLE
-// alone. Devices without BLE keys (older builds, new pairings) keep IP, so
-// test builds can still be sent here. Refusals are logged once per device per
-// LogEvery. Thread-safe.
+// Debug builds' simulated Wi-Fi loss (ClipLink.exe --simulate-ip-loss <s>):
+// for a while no IP link is made with a device that has BLE keys, so the hot
+// standby and the switch to BLE and back can be tried without touching the
+// phone's Wi-Fi. Devices without BLE keys keep IP. Off unless started.
+// Refusals are logged once per device per LogEvery. Thread-safe.
 internal sealed class IpLinkGate
 {
     public static readonly TimeSpan LogEvery = TimeSpan.FromMinutes(1);
@@ -12,25 +12,47 @@ internal sealed class IpLinkGate
 
     private readonly object gate = new();
     private readonly Dictionary<string, DateTime> lastLogged = new();
-
     private readonly Func<string, bool> hasBleKeys;
+    private DateTime? until;
 
-    public IpLinkGate(bool bluetoothOnly, Func<string, bool> hasBleKeys)
+    public IpLinkGate(Func<string, bool> hasBleKeys) => this.hasBleKeys = hasBleKeys;
+
+    // Whether IP is refused with this device now (it has BLE keys).
+    public bool Covers(string peerDeviceId, DateTime now)
     {
-        BluetoothOnly = bluetoothOnly;
-        this.hasBleKeys = hasBleKeys;
-        if (bluetoothOnly) Console.WriteLine("[ble] debug: Bluetooth only - IP links to Bluetooth devices are off");
+        lock (gate) if (until is not { } end || now >= end) return false;
+        return hasBleKeys(peerDeviceId);
     }
 
-    public bool BluetoothOnly { get; }
+    public void Start(TimeSpan duration, DateTime now)
+    {
+        lock (gate)
+        {
+            until = now + duration;
+            lastLogged.Clear();
+        }
+        Console.WriteLine($"[ble] debug: simulating IP loss for {(int)duration.TotalSeconds}s");
+    }
+
+    // Logs the end once it has come. Run by a loop now and then.
+    public void Tick(DateTime now)
+    {
+        lock (gate)
+        {
+            if (until is not { } end || now < end) return;
+            until = null;
+        }
+        Console.WriteLine("[ble] debug: simulated IP loss over");
+    }
 
     // True (and logged, rate-limited) when an IP link to or from this device
     // must not be made.
     public bool Refuses(string peerDeviceId, string what, DateTime? now = null)
     {
-        if (!BluetoothOnly || !hasBleKeys(peerDeviceId)) return false;
+        DateTime at = now ?? DateTime.UtcNow;
+        if (!Covers(peerDeviceId, at)) return false;
         string who = DeviceLabel.ShortId(peerDeviceId);
-        if (ShouldLog(who, now ?? DateTime.UtcNow)) Console.WriteLine($"[ble] debug: refused {what} IP link ({who})");
+        if (ShouldLog(who, at)) Console.WriteLine($"[ble] debug: refused {what} IP link ({who})");
         return true;
     }
 

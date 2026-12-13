@@ -2,8 +2,8 @@ namespace ClipboardDaemon.Engine;
 
 // The user's Bluetooth switch (the app's Settings > Bluetooth). Off: no
 // device is a BLE candidate, so the scanner stops and nothing is dialled,
-// and the BLE links open now (live or draining) close. On again: the loop
-// looks at once.
+// the advert stops, and the BLE links open now (live or standby) close. On
+// again: the loop looks at once, and advertises again.
 public sealed partial class ClipLinkEngine
 {
     private volatile bool bleOn = true;
@@ -16,7 +16,11 @@ public sealed partial class ClipLinkEngine
         bleOn = on;
         Console.WriteLine($"[ble] Bluetooth fallback {(on ? "on" : "off")}");
         if (on) WakeBle();
-        else CloseBleLinks();
+        else
+        {
+            try { options.BlePeripheral?.Advertise(false); } catch (Exception) { /* the next tick tries */ }
+            CloseBleLinks();
+        }
     }
 
     private void WakeBle()

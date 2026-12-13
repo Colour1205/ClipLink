@@ -9,7 +9,8 @@
     </Page.KeyboardAccelerators>
 
     <!-- Settings > Bluetooth: the fallback's switch, with the radio's state
-         beside it (off: a button to turn it on; no LE adapter: switch disabled). -->
+         beside it (off: a button to turn it on; no LE adapter: switch disabled;
+         an adapter that can't advertise: phones can't dial this PC). -->
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -33,6 +34,9 @@
                             <FontIcon x:Name="NoAdapterIcon" Glyph="&#xE783;" Visibility="Collapsed"
                                       Foreground="{ThemeResource SystemFillColorCriticalBrush}"
                                       ToolTipService.ToolTip="No Bluetooth LE" AutomationProperties.Name="No Bluetooth LE" />
+                            <FontIcon x:Name="NoPeripheralIcon" Glyph="&#xE8F6;" Visibility="Collapsed"
+                                      Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                                      ToolTipService.ToolTip="Can't advertise" AutomationProperties.Name="Can't advertise" />
                             <Button x:Name="TurnOnButton" Visibility="Collapsed" Click="TurnOn_Click">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <FontIcon Glyph="&#xE702;" />

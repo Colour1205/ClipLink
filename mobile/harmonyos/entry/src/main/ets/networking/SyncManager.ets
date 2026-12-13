@@ -12,7 +12,11 @@ import { PeerConnection, exactBuffer, sameIdentityKey } from './PeerConnection';
 import { ProgressThrottle, TransferPhase, TransferUpdate } from './TransferProgress';
 import { BatchApplied, HeadApplied, HistorySync, SyncApplied, SyncLink } from './HistorySync';
 import { OutboxLane } from './LinkOutbox';
-import { LinkDrain } from './LinkDrain';
+import { StandbyLinks } from './StandbyLinks';
+import { CuttableSender, OutgoingStream, OutgoingStreams } from './OutgoingStreams';
+import { IP_LOST_TYPE } from './StandbySignals';
+import { ranOverLostNetwork } from './LostNetwork';
+import { SenderOrder, orderRuleCovers } from './SenderOrder';
 import { BleKeyExchange, isBleKeyEnvelope } from './BleKeyExchange';
 import { BLE_CAP } from './BleKeyEnvelopes';
 import { ChunkPlace, placeChunk } from './ChunkOrder';
@@ -22,12 +26,13 @@ import { releaseBuffer } from './FreeOnWorker';
 import { FileChunkMessage } from './FileChunkMessage';
 import { FileRequestMessage } from './FileRequestMessage';
 import {
-  ACK_TIMEOUT_MS, AckWindow, ChunkSender, FILE_ACK_TYPE, FileAck, HandedChunk, PumpEnd, StallVerdict, fileAckFor, parseFileAck, pumpChunks,
+  ACK_TIMEOUT_MS, AckWindow, OWN_CAPS, ChunkSender, FILE_ACK_TYPE, FileAck, HandedChunk, PumpEnd, StallVerdict, fileAckFor, parseFileAck, pumpChunks,
   stallVerdict
 } from './FileFlow';
 import { TrustStore } from '../identity/TrustStore';
 import { HistoryFloors, preferencesFloors } from '../identity/HistoryFloors';
-import { HISTORY_100_CAP, isBigFile, offerable } from './PeerCaps';
+import { HISTORY_100_CAP, isBigFile, offerable, takesStandby } from './PeerCaps';
+import { PROTOCOL_VERSION, unixMillis } from './SyncProtocol';
 import { shortDeviceId } from '../identity/DeviceName';
 import { HistoryAccess } from '../storage/HistoryAccess';
 import { MergeResult } from '../storage/HistoryBatch';
@@ -35,7 +40,7 @@ import { EMPTY_FILE_HASH, FileStore, hexString, isEmptyFile, isValidFileHash, re
 import { FilePayload } from '../storage/FilePayload';
 import { entryKey } from '../storage/DeletedEntries';
 import { contentKey, primeContentKeys } from '../storage/ContentPrint';
-import { ClipboardEntry, verifiedEntry } from '../crypto/Signing';
+import { ClipboardEntry, canonicalTimestamp, verifiedEntry } from '../crypto/Signing';
 import { ApplyResult, ClipboardWrite, writeEntryToClipboard } from '../clipboard/ClipboardApply';
 import { pasteboardChangeCount } from '../clipboard/ClipboardWatcher';
 import { pendingFileMayApply } from './PendingFiles';
@@ -185,13 +190,6 @@ interface IncomingTransfer {
   lastChunkAt: number;
 }
 
-// One file this side is sending to a receiver that acknowledges chunks (see
-// FileFlow.ets), so that its file_acks find the stream's window.
-interface OutgoingStream {
-  conn: PeerConnection;
-  acks: AckWindow;
-}
-
 // One file's chunks read from disk and sent to one peer, for pumpChunks (see
 // streamFileToPeer). One buffer for the whole file: each chunk is encoded
 // before the next read overwrites it.
@@ -257,7 +255,7 @@ export class SyncManager {
   private unpairedCallback: ((deviceId: string) => void) | null = null;
 
   // In-progress incoming chunk streams, keyed `${peerDeviceId}:${fileHash}`
-  // like streamingInFlight - the fd stays open across every "file_chunk"
+  // - the fd stays open across every "file_chunk"
   // message for that hash from that peer until IsLast. Keyed by hash alone,
   // two peers answering one file_request (it goes to every peer) were
   // written into one file, which then failed verification. Each stream has
@@ -300,22 +298,19 @@ export class SyncManager {
   // How often a connection was closed for its queue while it streamed each
   // file (lowercase hash) - see MAX_QUEUE_CLOSURES. Kept for the run.
   private queueClosures: Map<string, number> = new Map();
-  // Guards against streaming the same file to the same peer twice at once
-  // (key: `${peerDeviceId}:${fileHash}`) - broadcastEntry proactively
-  // streams a freshly-captured file right after sending its entry, but the
-  // receiving side (handleIncomingFileEntry) ALSO unconditionally
-  // broadcasts a file_request the moment it sees an entry it doesn't have
-  // bytes for yet, regardless of whether the sender is already streaming.
-  // Without this guard, that redundant request makes the sender start a
-  // SECOND concurrent stream of the same file over the same connection,
-  // and the two chunk sequences interleave on the wire - which is what
-  // "file transfer failed hash verification" actually was.
-  private streamingInFlight: Set<string> = new Set();
-  // The streams under way to receivers that acknowledge chunks, keyed
-  // `${peerDeviceId}:${fileHash}` with the hash in lowercase (a receiver
+  // The streams under way, per link and file (lowercase hash: a receiver
   // echoes the hash as it got it, and another build may write it in
-  // capitals). A file_ack that names no stream here is ignored.
-  private outgoing: Map<string, OutgoingStream> = new Map();
+  // capitals). Guards against streaming the same file over the same link
+  // twice at once - broadcastEntry proactively streams a freshly-captured
+  // file right after sending its entry, but the receiving side
+  // (handleIncomingFileEntry) ALSO unconditionally broadcasts a file_request
+  // the moment it sees an entry it doesn't have bytes for yet. Without this
+  // guard the two chunk sequences interleave on the wire - which is what
+  // "file transfer failed hash verification" actually was. Per link, not per
+  // peer: a request over a new IP link is not ignored for a stream on the
+  // BLE link it parked. A file_ack that names no stream on its link is
+  // ignored.
+  private outgoing: OutgoingStreams<PeerConnection> = new OutgoingStreams<PeerConnection>();
   // "Copy received items automatically" (DeviceSettings.getAutoApply). Off,
   // a received entry is still verified, recorded and reported to the UI -
   // only the write to the system pasteboard is skipped.
@@ -327,7 +322,16 @@ export class SyncManager {
   // Each legacy-25 peer's floor (see PeerCaps.ets).
   private floors: HistoryFloors;
   // BLE links an IP link took over from, until they close (see LinkDrain).
-  private draining: LinkDrain<PeerConnection> = new LinkDrain<PeerConnection>();
+  private standby: StandbyLinks<PeerConnection> = new StandbyLinks<PeerConnection>({
+    mapLink: (deviceId: string) => this.connections.get(deviceId),
+    log: (message: string) => { this.logCallback?.(message); },
+    label: (deviceId: string) => shortDeviceId(deviceId),
+  });
+  private draining = this.standby.slot;
+  // Each map link's SyncLink, opened in `sync`. A parked standby has none: it
+  // carries no history, file or key messages (docs/ble-wire.md §10.4).
+  private syncLinks: Map<PeerConnection, SyncLink> = new Map<PeerConnection, SyncLink>();
+  private senderOrder: SenderOrder = new SenderOrder();
   // Moves BLE keys over proven sessions; null until Index hands it over.
   private bleKeys: BleKeyExchange | null = null;
   // Told when a peer gets its first link in the map, or loses its last.
@@ -494,6 +498,43 @@ export class SyncManager {
     return conn !== undefined && !conn.isBleLink;
   }
 
+  // A BLE link to it is up, in the map or standing by.
+  hasBleLink(deviceId: string): boolean {
+    const conn: PeerConnection | undefined = this.connections.get(deviceId);
+    return (conn !== undefined && conn.isBleLink && !conn.isClosed) || this.draining.get(deviceId) !== null;
+  }
+
+  // Its IP link is up and its peer cannot keep a BLE link beside it.
+  refusesStandby(deviceId: string): boolean {
+    const conn: PeerConnection | undefined = this.connections.get(deviceId);
+    return conn !== undefined && !conn.isBleLink && !takesStandby(conn.peerCaps);
+  }
+
+  // The network with these local addresses went (NetWatch): the IP links that
+  // ran over it close (see LostNetwork), and their teardown promotes any
+  // standby. null: its addresses are unknown.
+  closeIpLinksOn(addresses: string[] | null): void {
+    const doomed: PeerConnection[] = [];
+    this.connections.forEach((conn: PeerConnection) => {
+      if (!conn.isBleLink && ranOverLostNetwork(conn.localAddress, conn.remoteAddress, addresses)) doomed.push(conn);
+    });
+    for (const conn of doomed) {
+      this.logCallback?.(`[ble] network lost: closing IP to ${shortDeviceId(conn.peerDeviceId)}`);
+      conn.close();
+    }
+  }
+
+  // Bluetooth went off here, or the page was hidden: every BLE link closes,
+  // in the map and standing by (docs/ble-v2-plan.md §3.3).
+  closeBleLinks(): void {
+    this.draining.closeAll();
+    const ble: PeerConnection[] = [];
+    this.connections.forEach((conn: PeerConnection) => {
+      if (conn.isBleLink) ble.push(conn);
+    });
+    for (const conn of ble) conn.close();
+  }
+
   // Sends to every linked peer that takes BLE keys but `except` (see
   // BleKeyExchange.peerRemoved).
   bleKeySenders(except: string): Array<(json: string) => Promise<void>> {
@@ -543,7 +584,7 @@ export class SyncManager {
     });
     this.pendingEntries.clear();
     const cleared: string[] = await this.history.clearHistory(this.context, keys);
-    this.sync.broadcastDelete(cleared);
+    this.dualSendDeletes(this.sync.broadcastDelete(cleared));
   }
 
   // One item, by entryKey - same rules as clearHistory.
@@ -555,7 +596,13 @@ export class SyncManager {
   // message with every key goes to v2 peers.
   async deleteEntries(keys: string[]): Promise<void> {
     await this.dropEntries(keys);
-    this.sync.broadcastDelete(keys);
+    this.dualSendDeletes(this.sync.broadcastDelete(keys));
+  }
+
+  private dualSendDeletes(lines: string[]): void {
+    this.connections.forEach((conn: PeerConnection, deviceId: string) => {
+      for (const json of lines) this.standby.dualSend(deviceId, 'delete', json);
+    });
   }
 
   // The keys of every history entry with the same content as `key`'s (see
@@ -621,89 +668,27 @@ export class SyncManager {
   registerConnection(conn: PeerConnection): void {
     const previous = this.connections.get(conn.peerDeviceId);
     if (conn.isBleLink && previous !== undefined && !previous.isBleLink && !previous.isClosed) {
-      conn.close();
+      // Beside a live IP link: a peer with the cap keeps it parked, any other
+      // refuses it.
+      if (takesStandby(conn.peerCaps)) {
+        this.standby.park(conn);
+        this.wire(conn);
+      } else {
+        conn.close();
+      }
       return;
     }
     this.connections.set(conn.peerDeviceId, conn);
     this.connectionsChangedCallback?.(this.connections.size);
     if (previous === undefined) this.peerLinkCallback?.(conn.peerDeviceId, true, conn.isBleLink);
-    this.linkSerial++;
-    const link: SyncLink = new SyncLink(`link-${this.linkSerial}`, shortDeviceId(conn.peerDeviceId), conn.protocol,
-      (json: string, lane: OutboxLane) => conn.send(json, lane));
-    link.peer = conn.peerTraits;
-    link.policy = conn.linkPolicy;
     // It keeps 100 items now: a floor it set while it kept 25 no longer applies.
     if (conn.peerCaps.includes(HISTORY_100_CAP)) void this.floors.drop(conn.peerDeviceId);
-    this.sync.open(link);
-    // The peer answering changes what the Devices tab shows (waiting -> connected).
-    conn.onSessionProven(() => {
-      this.connectionsChangedCallback?.(this.connections.size);
-      if (!conn.isBleLink) this.draining.ipProven(conn.peerDeviceId);
-      void this.bleKeys?.sessionProven(conn.peerDeviceId, conn.peerCaps, (json: string) => conn.send(json))
-        .catch((e: Error) => { this.logCallback?.(`ble keys: send failed ${e?.message ?? e} (sent again at the next session)`); });
-    });
-    // Caught here: anything that throws in handling a message (a history
-    // that won't save, a payload that isn't what it says) was an unhandled
-    // rejection that never reached the activity log.
-    conn.onMessage((msg: string, data: Uint8Array | null) => {
-      this.handleMessage(msg, conn, link, data).catch((e: Error) => {
-        this.logCallback?.(`could not deal with a message from ${shortDeviceId(conn.peerDeviceId)} (${e})`);
-      });
-    });
-    conn.onTick(() => {
-      this.sync.expire(link);
-      this.checkStalledStreams(conn);
-    });
-    conn.onDisconnected(() => {
-      // Whatever it still owed, and a stack that waited for it.
-      this.sync.close(link);
-      // A stream to it that waits for an acknowledgement stops now, instead
-      // of holding its place (see streamingInFlight) for the whole timeout:
-      // the peer's next connection asks for the file again, and that request
-      // would otherwise be ignored as a stream already under way.
-      this.outgoing.forEach((stream: OutgoingStream) => {
-        if (stream.conn === conn) stream.acks.cancel();
-      });
-      // Its streams are dead whether or not it was replaced - see
-      // dropTransfersFrom.
-      const cutOff: string[] = this.dropTransfersFrom(conn);
-      // Closed because its sender was far ahead of this side: counted per
-      // file, so one that cannot be taken in at its sender's pace is not
-      // asked for forever (see MAX_QUEUE_CLOSURES).
-      if (conn.queueOverflowed) {
-        for (const fileHash of cutOff) this.noteQueueClosure(fileHash);
-      }
-      // Only evict if the map still points at THIS connection. Removing by
-      // peerDeviceId alone meant a stale link's teardown deleted the newer,
-      // live connection that had replaced it - after which isConnected()
-      // said false, so the next 2-second discovery beacon dialled again,
-      // and the whole thing looped forever without clipboard ever flowing.
-      // The Windows daemon carries the identical guard (Program.cs's
-      // Disconnected handler); both ends need it or the other end's churn
-      // keeps the loop alive.
-      if (this.connections.get(conn.peerDeviceId) === conn) {
-        this.connections.delete(conn.peerDeviceId);
-        this.logCallback?.(`peer disconnected: ${shortDeviceId(conn.peerDeviceId)}`);
-        this.promoteDraining(conn);
-        this.connectionsChangedCallback?.(this.connections.size);
-      } else if (conn.isBleLink) {
-        this.draining.forget(conn);
-      }
-      // Nobody resumes a broken stream on their own, so a file still wanted
-      // is asked for again - here from whoever's left, and from the next
-      // connection to come up (see requestMissingFiles) if that's nobody.
-      const others: PeerConnection[] = this.connectionsExcept(conn);
-      for (const fileHash of cutOff) {
-        this.retryFile(fileHash, others).catch((e: Error) => { this.logCallback?.(`could not ask for a file again (${e})`); });
-      }
-    });
-    conn.listen();
-    this.sync.announce(link).catch((e: Error) => {
-      this.logCallback?.(`could not tell ${shortDeviceId(conn.peerDeviceId)} what this device has (${e})`);
-    });
+    const link: SyncLink = this.openSyncLink(conn);
+    this.wire(conn);
+    this.announceTo(conn, link);
     this.requestMissingFiles(conn).catch((e: Error) => { this.logCallback?.(`could not ask for missing files (${e})`); });
     if (previous !== undefined && previous !== conn && previous.isBleLink && !conn.isBleLink) {
-      this.draining.drain(conn.peerDeviceId, previous);
+      this.park(previous);
       if (conn.isSessionProven) this.draining.ipProven(conn.peerDeviceId);
     } else if (previous !== undefined && previous !== conn) {
       // A second connection to this same peer just replaced the first one
@@ -726,17 +711,150 @@ export class SyncManager {
     }
   }
 
+  // A map link's SyncLink, opened: history messages go through it.
+  private openSyncLink(conn: PeerConnection): SyncLink {
+    const link: SyncLink = this.newSyncLink(conn);
+    this.syncLinks.set(conn, link);
+    this.sync.open(link);
+    return link;
+  }
+
+  private newSyncLink(conn: PeerConnection): SyncLink {
+    this.linkSerial++;
+    const link: SyncLink = new SyncLink(`link-${this.linkSerial}`, shortDeviceId(conn.peerDeviceId), conn.protocol,
+      (json: string, lane: OutboxLane) => conn.send(json, lane));
+    link.peer = conn.peerTraits;
+    link.policy = conn.linkPolicy;
+    return link;
+  }
+
+  // Tells the peer what this device has, and sends it this device's BLE key
+  // once its session is proven.
+  private announceTo(conn: PeerConnection, link: SyncLink): void {
+    this.sync.announce(link).catch((e: Error) => {
+      this.logCallback?.(`could not tell ${shortDeviceId(conn.peerDeviceId)} what this device has (${e})`);
+    });
+    conn.onSessionProven(() => {
+      if (this.syncLinks.get(conn) !== link) return;
+      void this.bleKeys?.sessionProven(conn.peerDeviceId, conn.peerCaps, (json: string) => conn.send(json))
+        .catch((e: Error) => { this.logCallback?.(`ble keys: send failed ${e?.message ?? e} (sent again at the next session)`); });
+    });
+  }
+
+  // A BLE link an IP link just replaced in the map. A cap peer's is parked:
+  // nothing but live lines and pings goes on it from now, so what it owed is
+  // asked of the IP link at once (see releaseWork). Any other drains as
+  // before, SyncLink and all.
+  private park(ble: PeerConnection): void {
+    if (!takesStandby(ble.peerCaps)) {
+      this.draining.drain(ble.peerDeviceId, ble);
+      return;
+    }
+    const cutOff: string[] = this.releaseWork(ble);
+    this.standby.park(ble);
+    this.retryFiles(cutOff, this.connectionsExcept(ble));
+  }
+
+  // What a link that closes or parks still owed: its SyncLink closes (the
+  // items asked over it are asked of the others), and its file streams both
+  // ways stop. Returns the files cut off, to be asked for again.
+  private releaseWork(conn: PeerConnection): string[] {
+    const link: SyncLink | undefined = this.syncLinks.get(conn);
+    this.syncLinks.delete(conn);
+    if (link !== undefined) this.sync.close(link);
+    // A kept head is not read: the link it came on carries no history now.
+    this.standby.linkGone(conn);
+    // Its streams stop now, at the next chunk, instead of going on over a
+    // link the peer no longer reads them from (a parked one) or of waiting
+    // out the acknowledgement timeout; the peer asks again over the map link.
+    this.outgoing.cut(conn);
+    // Its streams are dead whether or not it was replaced - see
+    // dropTransfersFrom.
+    const cutOff: string[] = this.dropTransfersFrom(conn);
+    // Closed because its sender was far ahead of this side: counted per
+    // file, so one that cannot be taken in at its sender's pace is not
+    // asked for forever (see MAX_QUEUE_CLOSURES).
+    if (conn.queueOverflowed) {
+      for (const fileHash of cutOff) this.noteQueueClosure(fileHash);
+    }
+    return cutOff;
+  }
+
+  // Nobody resumes a broken stream on their own, so a file still wanted is
+  // asked for again - from `from`, and from the next connection to come up
+  // (see requestMissingFiles) if that's nobody.
+  private retryFiles(fileHashes: string[], from: PeerConnection[]): void {
+    for (const fileHash of fileHashes) {
+      this.retryFile(fileHash, from).catch((e: Error) => { this.logCallback?.(`could not ask for a file again (${e})`); });
+    }
+  }
+
+  // Handlers and the read loop, for a map link or a parked one.
+  private wire(conn: PeerConnection): void {
+    // The peer answering changes what the Devices tab shows (waiting -> connected).
+    conn.onSessionProven(() => {
+      this.connectionsChangedCallback?.(this.connections.size);
+      if (!conn.isBleLink) this.draining.ipProven(conn.peerDeviceId);
+    });
+    // Caught here: anything that throws in handling a message (a history
+    // that won't save, a payload that isn't what it says) was an unhandled
+    // rejection that never reached the activity log.
+    conn.onMessage((msg: string, data: Uint8Array | null) => {
+      this.handleMessage(msg, conn, data).catch((e: Error) => {
+        this.logCallback?.(`could not deal with a message from ${shortDeviceId(conn.peerDeviceId)} (${e})`);
+      });
+    });
+    conn.onTick(() => {
+      const link: SyncLink | undefined = this.syncLinks.get(conn);
+      if (link !== undefined) this.sync.expire(link);
+      this.checkStalledStreams(conn);
+    });
+    conn.onDisconnected(() => {
+      const cutOff: string[] = this.releaseWork(conn);
+      // Only evict if the map still points at THIS connection. Removing by
+      // peerDeviceId alone meant a stale link's teardown deleted the newer,
+      // live connection that had replaced it - after which isConnected()
+      // said false, so the next 2-second discovery beacon dialled again,
+      // and the whole thing looped forever without clipboard ever flowing.
+      // The Windows daemon carries the identical guard (Program.cs's
+      // Disconnected handler); both ends need it or the other end's churn
+      // keeps the loop alive.
+      if (this.connections.get(conn.peerDeviceId) === conn) {
+        this.connections.delete(conn.peerDeviceId);
+        this.logCallback?.(`peer disconnected: ${shortDeviceId(conn.peerDeviceId)}`);
+        this.promoteDraining(conn);
+        this.connectionsChangedCallback?.(this.connections.size);
+      } else if (conn.isBleLink) {
+        this.draining.forget(conn);
+      }
+      this.retryFiles(cutOff, this.connectionsExcept(conn));
+    });
+    conn.listen();
+  }
+
   // The IP link that had replaced a BLE link died: the BLE link, if still
   // draining and up, is the active one again with no reconnect. Otherwise
   // the peer has no link left.
   private promoteDraining(gone: PeerConnection): void {
     const back: PeerConnection | null = gone.isBleLink ? null : this.draining.takeBack(gone.peerDeviceId);
-    if (back !== null) {
-      this.connections.set(gone.peerDeviceId, back);
-      this.logCallback?.(`back on Bluetooth: ${shortDeviceId(gone.peerDeviceId)}`);
+    if (back === null) {
+      if (!gone.isBleLink) this.standby.ipGone(gone);
+      this.peerLinkCallback?.(gone.peerDeviceId, false, gone.isBleLink);
       return;
     }
-    this.peerLinkCallback?.(gone.peerDeviceId, false, gone.isBleLink);
+    this.connections.set(gone.peerDeviceId, back);
+    this.logCallback?.(`back on Bluetooth: ${shortDeviceId(gone.peerDeviceId)}`);
+    // A parked link: now the history goes over it (docs/ble-wire.md §10.4).
+    if (!this.syncLinks.has(back)) {
+      const link: SyncLink = this.openSyncLink(back);
+      this.announceTo(back, link);
+      const head: string | undefined = this.standby.takeHead(back);
+      if (head !== undefined) {
+        this.sync.onHead(link, head).catch((e: Error) => { this.logCallback?.(`could not read a head (${e})`); });
+      }
+    }
+    this.standby.promoted(gone, back);
+    this.peerLinkCallback?.(gone.peerDeviceId, true, true);
   }
 
   // Closes the connection to a device that's just been removed (see Index's
@@ -794,6 +912,8 @@ export class SyncManager {
     const json = JSON.stringify(envelope);
     for (const conn of this.connections.values()) {
       if (mayOffer(entry, conn)) sendQuietly(conn, json);
+      const standby: PeerConnection | null = this.standby.standbyOf(conn.peerDeviceId);
+      if (standby !== null && mayOffer(entry, standby)) this.standby.dualSend(conn.peerDeviceId, 'entry', json);
     }
     await this.history.addToHistory(this.context, entry);
 
@@ -1111,17 +1231,13 @@ export class SyncManager {
   // is being encrypted and written to the socket, chunk N+1 is read and
   // encoded (on a worker), so the radio is not left idle between chunks.
   async streamFileToPeer(conn: PeerConnection, filePath: string, fileHash: string): Promise<void> {
-    // Lowercase, like outgoing's keys: the same file asked for in two
-    // spellings is still one stream, not two that interleave.
-    const key = `${conn.peerDeviceId}:${fileHash.toLowerCase()}`;
-    if (this.streamingInFlight.has(key)) {
-      // Already streaming this exact file to this exact peer - see the
-      // streamingInFlight field comment for why this happens (proactive
-      // send + the receiver's own redundant file_request both trying to
-      // start a stream).
-      return;
-    }
-    this.streamingInFlight.add(key);
+    // A receiver that acknowledges chunks (see FileFlow.ets) is never sent
+    // more than ACK_WINDOW chunks ahead of what it has written. One that
+    // does not (an older build) is sent the file as fast as before.
+    const stream: OutgoingStream | null = this.outgoing.begin(conn, fileHash, conn.peerAcksFiles ? new AckWindow() : null);
+    // Already streaming this exact file over this exact link - see the
+    // outgoing field comment for why this happens.
+    if (stream === null) return;
     try {
       let totalSize: number;
       try {
@@ -1152,13 +1268,9 @@ export class SyncManager {
       } catch (e) {
         return;
       }
-      // A receiver that acknowledges chunks (see FileFlow.ets) is never sent
-      // more than ACK_WINDOW chunks ahead of what it has written. One that
-      // does not (an older build) is sent the file as fast as before.
-      const acks: AckWindow | null = conn.peerAcksFiles ? new AckWindow() : null;
-      if (acks !== null) this.outgoing.set(key, { conn: conn, acks: acks });
       try {
-        const end: PumpEnd = await pumpChunks(new FileChunkSender(conn, file, fileHash, totalSize), acks, SEND_WINDOW);
+        const sender: ChunkSender = new CuttableSender(new FileChunkSender(conn, file, fileHash, totalSize), stream);
+        const end: PumpEnd = await pumpChunks(sender, stream.acks, SEND_WINDOW);
         if (end === 'timed-out') {
           this.logCallback?.(`${shortDeviceId(conn.peerDeviceId)} acknowledged nothing for ${ACK_TIMEOUT_MS / 1000} s - ` +
             'stopped sending it a file (it asks again when it needs it)');
@@ -1167,15 +1279,11 @@ export class SyncManager {
         // the file could not be read, or a chunk not encoded - the receiver
         // sees the stream stop, and asks again
       } finally {
-        if (acks !== null) {
-          // Acknowledgements still on their way find no stream, and are ignored.
-          acks.cancel();
-          if (this.outgoing.get(key)?.acks === acks) this.outgoing.delete(key);
-        }
         fs.closeSync(file);
       }
     } finally {
-      this.streamingInFlight.delete(key);
+      // Acknowledgements still on their way find no stream, and are ignored.
+      this.outgoing.end(conn, fileHash, stream);
     }
   }
 
@@ -1357,9 +1465,7 @@ export class SyncManager {
   private handleFileAck(payloadJson: string, conn: PeerConnection): void {
     const ack: FileAck | null = parseFileAck(payloadJson);
     if (ack === null) return;
-    const stream: OutgoingStream | undefined = this.outgoing.get(`${conn.peerDeviceId}:${ack.FileHash.toLowerCase()}`);
-    if (stream === undefined || stream.conn !== conn) return;
-    stream.acks.ack(ack.ChunkIndex);
+    this.outgoing.ack(conn, ack.FileHash, ack.ChunkIndex);
   }
 
   // A sender that paces its streams gives one up when this side acknowledges
@@ -1667,7 +1773,7 @@ export class SyncManager {
   // trimmed away at once for being older than everything it keeps. Before,
   // it was applied and listed first: a card stayed for an item the history
   // had refused, and a file waited for bytes nothing kept.
-  private async handleLiveEntry(received: ClipboardEntry): Promise<void> {
+  private async handleLiveEntry(received: ClipboardEntry, from: PeerConnection): Promise<void> {
     const entry = await this.verifiedAndTrusted(received);
     if (entry === null) {
       // Was silent (a routine consequence of trust mismatches during
@@ -1684,10 +1790,25 @@ export class SyncManager {
     // put on the clipboard.
     if (!(await this.history.addToHistory(this.context, entry))) return;
     await primeContentKeys([entry]);
+    if (!this.inSenderOrder(entry, from)) {
+      // Older than one already applied from it: listed, never applied.
+      if (entry.Type === 'file') this.prepareFileEntry(entry, false);
+      this.entryAppliedCallback?.(entry, 'held', true);
+      return;
+    }
     await this.applyAndReport(entry);
   }
 
-  private async handleMessage(msg: string, conn: PeerConnection, link: SyncLink, data: Uint8Array | null): Promise<void> {
+  // The order rule (see SenderOrder), on links where both sides named the
+  // standby cap (only they can deliver one sender's entries out of order), and
+  // for single items only: a batch's items are written each on its own, as
+  // they come (docs/ble-wire.md §10.5).
+  private inSenderOrder(entry: ClipboardEntry, from: PeerConnection): boolean {
+    if (!orderRuleCovers(OWN_CAPS, from.peerCaps, entry.Batch)) return true;
+    return this.senderOrder.admit(entry.DeviceId, unixMillis(canonicalTimestamp(entry.Timestamp)));
+  }
+
+  private async handleMessage(msg: string, conn: PeerConnection, data: Uint8Array | null): Promise<void> {
     let envelope: Envelope;
     try {
       envelope = JSON.parse(msg) as Envelope;
@@ -1714,10 +1835,37 @@ export class SyncManager {
         return;
       }
       // Its place in the queue is taken now, before anything is awaited.
-      const work: Promise<void> = this.liveWork.then(() => this.handleLiveEntry(received));
+      const work: Promise<void> = this.liveWork.then(() => this.handleLiveEntry(received, conn));
       this.liveWork = work.catch((e: Error) => { this.logCallback?.(`could not deal with an entry (${e})`); });
       await this.liveWork;
-    } else if (envelope.Type === 'history_head') {
+      return;
+    }
+    if (envelope.Type === IP_LOST_TYPE) {
+      this.standby.ipLost(conn, envelope.Payload);
+      return;
+    }
+    if (envelope.Type === 'unpair') {
+      // The peer removed this device, or ignored its request: it no longer trusts
+      // it. Dropping it here too ends its redialling - trust on one side only never
+      // became a pairing, and only ever produced a request at the other end. Only
+      // a peer can say this about itself: the message came over its proven
+      // session, and all it changes is whether this device trusts it.
+      this.unpairedCallback?.(conn.peerDeviceId);
+      this.disconnect(conn.peerDeviceId);
+      return;
+    }
+    const active: SyncLink | undefined = this.syncLinks.get(conn);
+    if (active === undefined) {
+      if (this.standby.parkedMessage(conn, envelope.Type, envelope.Payload) && conn.protocol >= PROTOCOL_VERSION) {
+        await this.sync.onDelete(this.newSyncLink(conn), envelope.Payload);
+      }
+      return;
+    }
+    await this.handleSyncMessage(envelope, conn, active, data);
+  }
+
+  private async handleSyncMessage(envelope: Envelope, conn: PeerConnection, link: SyncLink, data: Uint8Array | null): Promise<void> {
+    if (envelope.Type === 'history_head') {
       await this.sync.onHead(link, envelope.Payload);
     } else if (envelope.Type === 'history_batch') {
       // Nothing is awaited before this call: a batch that answers a request
@@ -1736,14 +1884,6 @@ export class SyncManager {
       this.handleFileAck(envelope.Payload, conn);
     } else if (isBleKeyEnvelope(envelope.Type)) {
       await this.bleKeys?.handle(envelope.Type, envelope.Payload, conn.peerDeviceId, (json: string) => conn.send(json));
-    } else if (envelope.Type === 'unpair') {
-      // The peer removed this device, or ignored its request: it no longer trusts
-      // it. Dropping it here too ends its redialling - trust on one side only never
-      // became a pairing, and only ever produced a request at the other end. Only
-      // a peer can say this about itself: the message came over its proven
-      // session, and all it changes is whether this device trusts it.
-      this.unpairedCallback?.(conn.peerDeviceId);
-      this.disconnect(conn.peerDeviceId);
     } else {
       this.logCallback?.(`received message with unknown type from peer: ${envelope.Type}`);
     }

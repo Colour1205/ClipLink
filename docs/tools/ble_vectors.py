@@ -68,6 +68,57 @@ def c2(kc, nc, np_): return b"\x03" + mac(kc, b"CLB1-c", np_, nc)[:16]
 def p2(): return b"\x04"
 
 
+# ---- hot standby (section 10) -------------------------------------------
+
+STANDBY_CAP = "ble-standby"
+TAG_LABEL = b"CLB1-tag"
+HEARTBEAT_MS = 3000
+IP_SILENCE_MS = 6500
+STANDBY_TICK_MS = 1000
+DUAL_SEND_MAX_LINE = 4096
+
+
+def session_tag(session_key: bytes) -> str:
+    assert len(session_key) == 32
+    return hashlib.sha256(TAG_LABEL + session_key).digest()[:8].hex()
+
+
+def compact(obj) -> str:
+    return json.dumps(obj, separators=(",", ":"))
+
+
+def ip_lost_payload(tag: str) -> str:
+    return compact({"Session": tag})
+
+
+def ip_lost_line(tag: str) -> str:
+    return compact({"Type": "ip_lost", "Payload": ip_lost_payload(tag)})
+
+
+def standby(k_a: bytes, k_b: bytes):
+    tag = session_tag(k_a)
+    assert tag == "0c69c61453a96765"
+    other = session_tag(k_b)
+    assert other != tag
+    return {
+        "cap": STANDBY_CAP,
+        "session_key": h(k_a),
+        "tag_prefix": h(TAG_LABEL),
+        "tag_input": h(TAG_LABEL + k_a),
+        "tag": tag,
+        "other_session_key": h(k_b),
+        "other_tag": other,
+        "ip_lost_payload": ip_lost_payload(tag),
+        "ip_lost_line": ip_lost_line(tag),
+        "limits": {
+            "heartbeat_ms": HEARTBEAT_MS,
+            "ip_silence_ms": IP_SILENCE_MS,
+            "standby_tick_ms": STANDBY_TICK_MS,
+            "dual_send_max_line_bytes": DUAL_SEND_MAX_LINE,
+        },
+    }
+
+
 # ---- segments -----------------------------------------------------------
 
 def header(t, seq=0):
@@ -275,6 +326,7 @@ def build():
             ],
             "reorder": reorder,
         },
+        "standby": standby(k_a, k_b),
     }
 
 

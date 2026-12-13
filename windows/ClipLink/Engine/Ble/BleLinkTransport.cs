@@ -16,6 +16,8 @@ public sealed class BleLinkTransport : ILinkTransport
 
     public string? RemoteAddress => null;
 
+    public System.Net.IPAddress? LocalAddress => null;
+
     public bool PeerHungUp() => stream.HasEnded;
 
     public void Close() => stream.Close(CloseReason.Normal);
