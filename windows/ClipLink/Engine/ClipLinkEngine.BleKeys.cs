@@ -22,10 +22,17 @@ public sealed partial class ClipLinkEngine
     // A session with the peer proved itself (off its read loop).
     private void BleKeysProven(PeerConnection conn)
     {
-        if (!trustStore.IsTrusted(conn.PeerDeviceId)) return;
+        string peer = conn.PeerDeviceId;
+        if (!trustStore.IsTrusted(peer))
+        {
+            BleTrace.Line($"keys {DeviceLabel.ShortId(peer)}: untrusted - skipped");
+            return;
+        }
         bool speaks = SpeaksBleKeys(conn);
-        bleKeyStore.NoteCap(conn.PeerDeviceId, speaks);
-        if (speaks && bleKeyStore.NeedsSend(conn.PeerDeviceId)) SendNewestBleKey(conn);
+        bleKeyStore.NoteCap(peer, speaks);
+        bool needsSend = bleKeyStore.NeedsSend(peer);
+        BleTrace.Line($"keys {DeviceLabel.ShortId(peer)}: cap={(speaks ? "true" : "false")} needsSend={(needsSend ? "true" : "false")} ackedGen={bleKeyStore.AckedGenOf(peer)}");
+        if (speaks && needsSend) SendNewestBleKey(conn);
     }
 
     // A ble_key or ble_key_ack from the peer. False for any other type.
@@ -33,16 +40,31 @@ public sealed partial class ClipLinkEngine
     {
         if (envelope.Type is not (BleKeyMessage.KeyType or BleKeyMessage.AckType)) return false;
         string peer = conn.PeerDeviceId;
-        if (!SpeaksBleKeys(conn) || !trustStore.IsTrusted(peer)) return true;
+        string from = DeviceLabel.ShortId(peer);
+        if (!SpeaksBleKeys(conn) || !trustStore.IsTrusted(peer))
+        {
+            BleTrace.Line($"dropped {envelope.Type} from {from}: {(SpeaksBleKeys(conn) ? "untrusted" : "nocap")}");
+            return true;
+        }
         if (envelope.Type == BleKeyMessage.KeyType)
         {
-            if (BleKeyMessage.ParseKey(envelope.Payload) is not { } key) return true;
+            if (BleKeyMessage.ParseKey(envelope.Payload) is not { } key)
+            {
+                BleTrace.Line($"dropped {envelope.Type} from {from}: unparsable");
+                return true;
+            }
             bleKeyStore.Accept(peer, key.Bytes, key.Gen);
             SendEnvelope(conn, BleKeyMessage.AckType, Wire.Envelope(BleKeyMessage.AckType, BleKeyMessage.SerializeAck(key.Gen)));
+            BleTrace.Line($"got key gen={key.Gen} from {from}");
         }
         else if (BleKeyMessage.ParseAck(envelope.Payload) is { } gen)
         {
             bleKeyStore.Acked(peer, gen);
+            BleTrace.Line($"got ack gen={gen} from {from}");
+        }
+        else
+        {
+            BleTrace.Line($"dropped {envelope.Type} from {from}: unparsable");
         }
         WakeBle();
         return true;
@@ -63,5 +85,6 @@ public sealed partial class ClipLinkEngine
     {
         var (key, gen) = bleKeyStore.Newest;
         SendEnvelope(conn, BleKeyMessage.KeyType, Wire.Envelope(BleKeyMessage.KeyType, BleKeyMessage.SerializeKey(key, gen)));
+        BleTrace.Line($"sent key gen={gen} to {DeviceLabel.ShortId(conn.PeerDeviceId)}");
     }
 }

@@ -25,7 +25,7 @@ export interface BleAppDeps {
 export function makeBleController(deps: BleAppDeps): BleController {
   let controller: BleController | null = null;
   deps.opener.closed = (deviceId: string) => { controller?.bleLinkClosed(deviceId); };
-  const opener: BleLinkOpener = new BleLinkOpener(deps.opener);
+  const opener: BleLinkOpener = new BleLinkOpener(deps.opener, deps.log);
   const host: BleHost = {
     ownDeviceId: deps.ownDeviceId,
     trustedPeers: async (): Promise<string[]> => {

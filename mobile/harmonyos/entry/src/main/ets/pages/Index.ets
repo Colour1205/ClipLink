@@ -1069,10 +1069,11 @@ struct Index {
   // The Bluetooth LE fallback (see ble/BleController.ets): foreground only, like TCP.
   private bleKeys: BleKeyStore = new BleKeyStore();
   private bleKeyExchange: BleKeyExchange =
-    new BleKeyExchange(this.bleKeys, () => {}, (deviceId: string) => this.isTrustedNow(deviceId));
+    new BleKeyExchange(this.bleKeys, () => { this.bleController?.keysChanged(); },
+      (deviceId: string) => this.isTrustedNow(deviceId), (message: string) => { netLog(message); });
   private bleController: BleController | null = null;
   // Starts and stops it: the Me switch, the permission and the page in view.
-  private bleGate: BleGate = new BleGate();
+  private bleGate: BleGate = new BleGate((message: string) => { netLog(message); });
   @State bleSwitchOn: boolean = false;
   private fileStore: FileStore | null = null;
   // "Share to ClipLink" (see drainPendingShares): true while a batch is
@@ -2687,10 +2688,11 @@ struct Index {
   private async startBle(): Promise<void> {
     if (this.bleController !== null) return;
     const context = getContext(this) as common.UIAbilityContext;
+    let pruned: boolean = false;
     try {
       await this.bleKeys.load(context);
       const trusted: TrustedDevice[] = await this.trustStore.getAllTrustedDevices(context);
-      await this.bleKeyExchange.keepOnly(trusted.map((d: TrustedDevice) => d.publicKey));
+      pruned = await this.bleKeyExchange.keepOnly(trusted.map((d: TrustedDevice) => d.publicKey));
     } catch (e) {
       netLog(`ble: keys unreadable - ${JSON.stringify(e)}`);
       return;
@@ -2710,6 +2712,7 @@ struct Index {
       log: (message: string) => { netLog(message); },
     });
     this.refreshBleGate();
+    netLog(`ble: ready ownGen=${this.bleKeys.ring.newest?.gen ?? 0} peers=${this.bleKeys.ring.state.peers.length} pruned=${pruned}`);
     this.bleGate.attach(this.bleController);
   }
 

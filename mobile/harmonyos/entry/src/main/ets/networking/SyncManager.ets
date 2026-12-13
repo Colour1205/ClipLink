@@ -640,7 +640,7 @@ export class SyncManager {
       this.connectionsChangedCallback?.(this.connections.size);
       if (!conn.isBleLink) this.draining.ipProven(conn.peerDeviceId);
       void this.bleKeys?.sessionProven(conn.peerDeviceId, conn.peerCaps, (json: string) => conn.send(json))
-        .catch(() => { /* sent again at the next session */ });
+        .catch((e: Error) => { this.logCallback?.(`ble keys: send failed ${e?.message ?? e} (sent again at the next session)`); });
     });
     // Caught here: anything that throws in handling a message (a history
     // that won't save, a payload that isn't what it says) was an unhandled

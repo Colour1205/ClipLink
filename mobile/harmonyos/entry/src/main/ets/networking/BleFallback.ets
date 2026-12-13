@@ -60,4 +60,11 @@ export class BleFallback {
     const since: number = this.unlinkedSince.get(deviceId) ?? this.startedAt;
     return this.now() - since >= CANDIDATE_QUIET_MS;
   }
+
+  // For the log: time left until it is quiet; 0 once it is, -1 while linked or stopped.
+  quietLeftMs(deviceId: string): number {
+    if (this.startedAt < 0 || this.linked.has(deviceId)) return -1;
+    const since: number = this.unlinkedSince.get(deviceId) ?? this.startedAt;
+    return Math.max(0, CANDIDATE_QUIET_MS - (this.now() - since));
+  }
 }

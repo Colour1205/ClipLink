@@ -16,6 +16,8 @@ import { IdentKeys, RandomBytes } from './IdentExchange';
 import { IdentifiedLink, SetupResult, acceptAndIdent, dialAndIdent } from './BleLinkSetup';
 import { BleStream } from './BleStream';
 import { tokenOwner } from './AdvertToken';
+import { BleTrace } from './BleTrace';
+import { traceMatch } from './BleMatchTrace';
 import { BleKeyRing } from '../identity/BleKeyRing';
 import { BleFallback } from '../networking/BleFallback';
 import { BleBackoff } from '../networking/BleBackoff';
@@ -54,12 +56,14 @@ export class BleController implements Startable {
   private timer: number = -1;
   private setups: Set<SetupResult> = new Set<SetupResult>();
   private onRadioState = (state: access.BluetoothState): void => { this.radioChanged(state); };
+  private trace: BleTrace;
 
   constructor(host: BleHost, ring: () => BleKeyRing, random: RandomBytes) {
     this.host = host;
     this.ring = ring;
     this.random = random;
-    this.radio = new BleRadio(random, (what: string, e: Error) => host.log(`ble ${what}: ${e.message}`));
+    this.trace = new BleTrace(host.log);
+    this.radio = new BleRadio(random, (what: string, e: Error) => host.log(`ble ${what}: ${e.message}`), host.log);
     this.radio.scanner.onSighting((s: BleSighting) => { void this.sighted(s); });
     this.radio.server.onCentral((pipe: ServerPipe) => { void this.accept(pipe); });
   }
@@ -69,6 +73,7 @@ export class BleController implements Startable {
     this.started = true;
     this.generation++;
     this.fallback.start();
+    this.trace.reset();
     try {
       access.on('stateChange', this.onRadioState);
     } catch (e) {
@@ -95,6 +100,7 @@ export class BleController implements Startable {
 
   // From SyncManager: the peer's first link came up, or its last went.
   linkChanged(deviceId: string, up: boolean, ble: boolean): void {
+    this.trace.line(`ble: link ${this.trace.id(deviceId)} ${up ? 'up' : 'down'} ble=${ble}`);
     if (up) {
       this.fallback.linkUp(deviceId);
       this.dialFallback.connected(deviceId);
@@ -111,6 +117,11 @@ export class BleController implements Startable {
   // An IP dial to a trusted peer found nobody there.
   ipFailed(deviceId: string): void {
     this.fallback.ipFailed(deviceId);
+  }
+
+  // Keys or acks changed: candidates are counted again now, not at the next tick.
+  keysChanged(): void {
+    void this.evaluate();
   }
 
   // Still the run that began at `generation`.
@@ -136,7 +147,12 @@ export class BleController implements Startable {
   }
 
   private async evaluate(): Promise<void> {
-    if (!this.started || this.evaluating || !this.radioOn()) return;
+    if (!this.started || this.evaluating) return;
+    if (!this.radioOn()) {
+      this.trace.changed('radio', 'ble: radio off');
+      return;
+    }
+    this.trace.changed('radio', 'ble: radio on');
     this.evaluating = true;
     try {
       await this.match();
@@ -154,9 +170,13 @@ export class BleController implements Startable {
     this.candidates = trusted.filter((id: string) => ring.hasBothKeys(id) && this.fallback.isQuiet(id)
       && !this.backoff.isBackedOff(id) && !this.host.hasLink(id));
     const own: Uint8Array | null = ring.ownInUse();
-    await this.radio.advertise(this.candidates.length > 0 ? own : null, this.dialing);
+    const advert: Uint8Array | null = this.candidates.length > 0 ? own : null;
+    await this.radio.advertise(advert, this.dialing);
     if (!this.live(run)) return;
-    await this.radio.scan(this.duty.wanted(this.candidates.length > 0) && !this.dialing);
+    const scan: boolean = this.duty.wanted(this.candidates.length > 0) && !this.dialing;
+    traceMatch(this.trace, { trusted: trusted, candidates: this.candidates, advert: advert !== null, scan: scan },
+      { ring: ring, fallback: this.fallback, backoff: this.backoff, hasLink: this.host.hasLink });
+    await this.radio.scan(scan);
   }
 
   private async sighted(sighting: BleSighting): Promise<void> {
@@ -187,15 +207,18 @@ export class BleController implements Startable {
     const own: Uint8Array | null = this.ring().ownInUse();
     if (own === null || (expected !== null && !this.host.reserve(expected))) return;
     this.dialing = true;
+    this.trace.line(`ble dial ${address} target=${expected === null ? 'unknown' : this.trace.id(expected)}`);
     try {
       await this.radio.scan(false);
       const trusted: string[] = await this.host.trustedPeers();
       if (!this.live(run)) return;
       const keys: IdentKeys = keysFor(this.ring(), own, trusted, expected);
       let result: SetupResult = await this.setUp(dialAndIdent, address, keys);
+      this.traceSetup('dial', address, result);
       if (result.failure === 'connect' && expected !== null && this.live(run) && this.backoff.connectFailed(expected)) {
         // One retry at once; a second failure in a row counts.
         result = await this.setUp(dialAndIdent, address, keys);
+        this.traceSetup('dial', address, result);
         if (result.failure === 'connect') this.backoff.connectFailed(expected);
       }
       if (!this.live(run)) {
@@ -214,6 +237,7 @@ export class BleController implements Startable {
       }
       const reserved: boolean = link.deviceId === expected || this.host.reserve(link.deviceId);
       if (!reserved || this.host.hasLink(link.deviceId)) {
+        this.trace.line(`ble dial ${address}: dropped, ${this.trace.id(link.deviceId)} already linked or being dialled`);
         link.adapter.close();
         if (reserved && link.deviceId !== expected) this.host.release(link.deviceId);
         return;
@@ -228,6 +252,10 @@ export class BleController implements Startable {
 
   private async accept(pipe: ServerPipe): Promise<void> {
     const run: number = this.generation;
+    this.trace.line(`ble server: central ${pipe.deviceId} connected`);
+    void pipe.subscribed.then((yes: boolean) => {
+      this.trace.line(`ble server: central ${pipe.deviceId} ${yes ? 'subscribed' : 'left unsubscribed'}`);
+    });
     const own: Uint8Array | null = this.ring().ownInUse();
     const trusted: string[] = own === null ? [] : await this.host.trustedPeers();
     if (!this.live(run) || own === null) {
@@ -237,6 +265,7 @@ export class BleController implements Startable {
     const result: SetupResult = await this.setUp(
       (_: string, keys: IdentKeys, random: RandomBytes, r: SetupResult) => acceptAndIdent(pipe, keys, random, r),
       pipe.deviceId, keysFor(this.ring(), own, trusted, null));
+    this.traceSetup('accept', pipe.deviceId, result);
     if (result.link === null) return;
     if (!this.live(run)) {
       result.link.adapter.close();
@@ -278,6 +307,12 @@ export class BleController implements Startable {
       link.adapter.close();
       this.backoff.countFailure(link.deviceId);
     }
+  }
+
+  private traceSetup(role: string, address: string, result: SetupResult): void {
+    const link: IdentifiedLink | null = result.link;
+    const outcome: string = link !== null ? `ok ${this.trace.id(link.deviceId)}` : `fail ${result.failure ?? 'unknown'}`;
+    this.trace.line(`ble ident: ${outcome} (${role} ${address})`);
   }
 
   private endLinks(): void {

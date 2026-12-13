@@ -10,6 +10,7 @@ import { TrustStore } from '../identity/TrustStore';
 import { BleLinkAdapter } from '../ble/BleLinkAdapter';
 import { LinkRate, PeerRates } from './LinkRate';
 import { PeerConnection, sameIdentityKey } from './PeerConnection';
+import { deviceFingerprint } from '../identity/DeviceName';
 
 export interface BleOpenerDeps {
   context: common.UIAbilityContext;
@@ -26,21 +27,25 @@ export interface BleOpenerDeps {
 export class BleLinkOpener {
   private deps: BleOpenerDeps;
   private rates: PeerRates = new PeerRates();
+  private log: (message: string) => void;
 
-  constructor(deps: BleOpenerDeps) {
+  constructor(deps: BleOpenerDeps, log: (message: string) => void = (message: string) => {}) {
     this.deps = deps;
+    this.log = log;
   }
 
   async open(adapter: BleLinkAdapter, identDeviceId: string): Promise<boolean> {
     const d: BleOpenerDeps = this.deps;
     const conn: PeerConnection | null = await PeerConnection.create(adapter, new DeviceIdentity(), d.trustStore, d.context,
       d.isBlocked, d.passphraseKeyStore, d.ownName(), undefined, () => false);
-    if (conn === null) return false;
+    if (conn === null) {
+      this.log(`ble opener: rejected ${deviceFingerprint(identDeviceId)}: no usable handshake`);
+      return false;
+    }
     adapter.countUnread(() => conn.unreadBytes);
-    // BLE never pairs: only a device already in the trust store gets in, not
-    // one a passcode proof would trust now.
-    if (!conn.wasAlreadyTrusted || conn.newlyTrustedViaPassphrase || !sameIdentityKey(conn.peerDeviceId, identDeviceId)
-      || !(await d.trustStore.isTrusted(d.context, conn.peerDeviceId))) {
+    const why: string | null = await this.refusal(conn, identDeviceId);
+    if (why !== null) {
+      this.log(`ble opener: rejected ${deviceFingerprint(identDeviceId)}: ${why}`);
       conn.close();
       return false;
     }
@@ -52,5 +57,15 @@ export class BleLinkOpener {
     });
     d.register(conn);
     return true;
+  }
+
+  // BLE never pairs: only a device already in the trust store gets in, not
+  // one a passcode proof would trust now. Null when it may.
+  private async refusal(conn: PeerConnection, identDeviceId: string): Promise<string | null> {
+    if (!conn.wasAlreadyTrusted) return 'not trusted before';
+    if (conn.newlyTrustedViaPassphrase) return 'trusted by passcode';
+    if (!sameIdentityKey(conn.peerDeviceId, identDeviceId)) return `handshake is ${deviceFingerprint(conn.peerDeviceId)}`;
+    if (!(await this.deps.trustStore.isTrusted(this.deps.context, conn.peerDeviceId))) return 'not trusted now';
+    return null;
   }
 }

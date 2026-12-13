@@ -373,6 +373,7 @@ public sealed partial class ClipLinkEngine : IDisposable
         _ = Task.Run(() => OffLanReconnectLoop(token));
         _ = Task.Run(() => DevicesRefreshLoop(token));
         bleClock = new Ble.BleFallbackClock(DateTime.UtcNow, options.BleFallbackWait);
+        TraceBleStart();
         _ = Task.Run(() => BleLoop(token));
         return true;
     }

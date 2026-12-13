@@ -14,6 +14,7 @@ internal sealed class WinBleScanner : IDisposable
 {
     private readonly object gate = new();
     private readonly AdvertJoin join = new();
+    private readonly BleTrace trace = new();
     private BluetoothLEAdvertisementWatcher? adverts;
     private BluetoothLEAdvertisementWatcher? responses;
 
@@ -36,6 +37,8 @@ internal sealed class WinBleScanner : IDisposable
             Drop(responses);
             adverts = responses = null;
         }
+        // The next scan logs its watchers' trouble afresh.
+        foreach (string site in new[] { "start adverts", "start responses", "stop adverts", "stop responses" }) trace.Forget(site);
     }
 
     public void Dispose() => Stop();
@@ -45,8 +48,10 @@ internal sealed class WinBleScanner : IDisposable
 
     private BluetoothLEAdvertisementWatcher Restart(BluetoothLEAdvertisementWatcher? old, BluetoothLEAdvertisementWatcher fresh)
     {
+        if (old != null) trace.Changed($"start {NameOf(old)}", $"watcher {NameOf(old)} restarted (was {old.Status})");
         Drop(old);
         fresh.Received += OnReceived;
+        fresh.Stopped += OnStopped;
         fresh.Start();
         return fresh;
     }
@@ -55,8 +60,26 @@ internal sealed class WinBleScanner : IDisposable
     {
         if (watcher == null) return;
         watcher.Received -= OnReceived;
+        watcher.Stopped -= OnStopped;
         try { watcher.Stop(); } catch (Exception) { /* radio gone */ }
     }
+
+    // Only stops this scanner didn't ask for (Drop unhooks first): the radio
+    // went off, or the adapter aborted the scan. Start restarts it.
+    private void OnStopped(BluetoothLEAdvertisementWatcher sender, BluetoothLEAdvertisementWatcherStoppedEventArgs args)
+    {
+        try
+        {
+            string name;
+            lock (gate) name = NameOf(sender);
+            trace.Changed($"stop {name}", $"watcher {name} stopped: {args.Error}");
+        }
+        catch (Exception) { /* logging only */ }
+    }
+
+    // Under gate.
+    private string NameOf(BluetoothLEAdvertisementWatcher watcher) =>
+        ReferenceEquals(watcher, adverts) ? "adverts" : ReferenceEquals(watcher, responses) ? "responses" : "old";
 
     private static BluetoothLEAdvertisementWatcher AdvertWatcher()
     {

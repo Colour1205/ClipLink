@@ -11,6 +11,12 @@ export class BleGate {
   private granted: boolean = false;
   private visible: boolean = false;
   private target: Startable | null = null;
+  private log: (message: string) => void;
+  private lastLogged: string = '';
+
+  constructor(log: (message: string) => void = (message: string) => {}) {
+    this.log = log;
+  }
 
   get mayRun(): boolean {
     return this.wanted && this.granted && this.visible;
@@ -49,6 +55,12 @@ export class BleGate {
   }
 
   private apply(): void {
+    const verdict: string = this.target === null ? 'waiting for keys' : (this.mayRun ? 'run' : 'stop');
+    const line: string = `ble gate: wanted=${this.wanted} granted=${this.granted} visible=${this.visible} -> ${verdict}`;
+    if (line !== this.lastLogged) {
+      this.lastLogged = line;
+      this.log(line);
+    }
     if (this.target === null) return;
     if (this.mayRun) {
       this.target.start();

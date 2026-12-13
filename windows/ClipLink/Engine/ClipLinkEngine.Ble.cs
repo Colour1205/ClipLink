@@ -73,11 +73,12 @@ public sealed partial class ClipLinkEngine
     private bool BleTick(IBleCentral central, bool scanning, DateTime now)
     {
         bool scan;
-        bool haveCandidates = BleCandidates(now).Count > 0;
-        lock (scanDutyGate) scan = scanDuty.ShouldScan(haveCandidates, now);
+        var candidates = BleCandidates(now);
+        lock (scanDutyGate) scan = scanDuty.ShouldScan(candidates.Count > 0, now);
         if (scan) central.StartScan();
         else if (scanning) central.StopScan();
         DrainTick(now);
+        TraceBleCandidates(candidates, scan, now);
         return scan;
     }
 
@@ -111,19 +112,10 @@ public sealed partial class ClipLinkEngine
         try
         {
             DateTime now = DateTime.UtcNow;
-            if (stopping.IsCancellationRequested || now - advert.SeenAt > FreshAdvert) return;
-            if (bleCooldown.IsCooling(advert.Address, now)) return;
-            var candidates = BleCandidates(now);
-            if (candidates.Count == 0) return;
-            string? target = null;
-            if (advert.Token != null)
-            {
-                // Not a candidate's: a stranger's, or a device already linked.
-                target = candidates.FirstOrDefault(id => BleKeys.KeysOf(id).Any(key => AdvertToken.Matches(key, advert.Token)));
-                if (target == null) return;
-                tokenlessBudget.TokenMatched(now);
-            }
-            if (!TryReserveBleDial(advert, target, now)) return;
+            if (stopping.IsCancellationRequested) return;
+            string? outcome = BleAdvertOutcome(advert, now, out string? target);
+            TraceBleAdvert(advert, outcome ?? (target != null ? $"match {DeviceLabel.ShortId(target)}" : "tokenless"), now);
+            if (outcome != null) return;
             lock (scanDutyGate) scanDuty.Hit(now);
             _ = Task.Run(() => DialBle(advert, target));
         }
@@ -131,6 +123,25 @@ public sealed partial class ClipLinkEngine
         {
             Console.WriteLine($"[ble] couldn't handle an advert: {ex.GetType().Name}: {ex.Message}");
         }
+    }
+
+    // Null once a dial slot is reserved for advert (target: the token's
+    // candidate, or null when tokenless); else why it is left alone.
+    private string? BleAdvertOutcome(BleAdvert advert, DateTime now, out string? target)
+    {
+        target = null;
+        if (now - advert.SeenAt > FreshAdvert) return "stale";
+        if (bleCooldown.IsCooling(advert.Address, now)) return "cooldown";
+        var candidates = BleCandidates(now);
+        if (candidates.Count == 0) return "nocand";
+        if (advert.Token != null)
+        {
+            // Not a candidate's: a stranger's, or a device already linked.
+            target = candidates.FirstOrDefault(id => BleKeys.KeysOf(id).Any(key => AdvertToken.Matches(key, advert.Token)));
+            if (target == null) return "stranger";
+            tokenlessBudget.TokenMatched(now);
+        }
+        return TryReserveBleDial(advert, target, now) ? null : "budget";
     }
 
     // A dial slot for advert: at most MaxBleDials at once, one per address,
@@ -173,6 +184,7 @@ public sealed partial class ClipLinkEngine
         IBlePacketLink? link = null;
         BleStream? stream = null;
         bool handedOff = false;
+        BleTrace.Line($"dialing {advert.Address:x12} target={(target != null ? DeviceLabel.ShortId(target) : "none")}");
         try
         {
             link = await ConnectBle(advert, target);
@@ -190,10 +202,13 @@ public sealed partial class ClipLinkEngine
                 if (signer != null) bleBackoff.Failed(signer, DateTime.UtcNow);
                 return;
             }
+            BleTrace.Line($"Ident ok {DeviceLabel.ShortId(peer)}");
             if (peer != reserved)
             {
-                if (!BleCandidates(DateTime.UtcNow).Contains(peer) || !connectingTo.TryAdd(peer, 0))
+                bool candidate = BleCandidates(DateTime.UtcNow).Contains(peer);
+                if (!candidate || !connectingTo.TryAdd(peer, 0))
                 {
+                    BleTrace.Line($"{DeviceLabel.ShortId(peer)} at {advert.Address:x12} is {(candidate ? "being dialled already" : "not a candidate now")} - closed");
                     stream.Close(CloseReason.Normal); // linked already, or being dialled
                     return;
                 }
@@ -233,7 +248,11 @@ public sealed partial class ClipLinkEngine
             }
             catch (Exception ex) when (!stopping.IsCancellationRequested)
             {
-                if (attempt == 1) continue;
+                if (attempt == 1)
+                {
+                    BleTrace.Line($"connect to {advert.Address:x12} failed, retrying once: {ex.GetType().Name}: {ex.Message}");
+                    continue;
+                }
                 Console.WriteLine($"[ble] couldn't connect to {advert.Address:x12}: {ex.GetType().Name}: {ex.Message}");
                 if (target != null) bleBackoff.Failed(target, DateTime.UtcNow);
                 return null;

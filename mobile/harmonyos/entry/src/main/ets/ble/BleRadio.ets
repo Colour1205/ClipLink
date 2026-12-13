@@ -19,19 +19,24 @@ export class BleRadio {
   private advertiser: BleAdvertiser = new BleAdvertiser();
   private random: RandomBytes;
   private report: (what: string, e: Error) => void;
+  // State changes, for the log.
+  private note: (message: string) => void;
   private advertisedAt: number = 0;
   // The last error reported per part: the same one again every evaluation
   // (Bluetooth permission missing, say) is not logged again.
   private lastErrors: Map<string, string> = new Map<string, string>();
 
-  constructor(random: RandomBytes, report: (what: string, e: Error) => void) {
+  constructor(random: RandomBytes, report: (what: string, e: Error) => void,
+    note: (message: string) => void = (message: string) => {}) {
     this.random = random;
     this.report = report;
+    this.note = note;
   }
 
   // ownKey: the key in use, or null for no advert. busy: a dial is under way.
   async advertise(ownKey: Uint8Array | null, busy: boolean): Promise<void> {
     if (ownKey === null) {
+      if (this.advertiser.isRunning) this.note('ble advert: off');
       await this.advertiser.stop();
       if (this.server.centralCount === 0) this.server.stop();
       return;
@@ -44,11 +49,13 @@ export class BleRadio {
       return;
     }
     const stale: boolean = Date.now() - this.advertisedAt >= ADVERT_RESTART_MS;
-    if (this.advertiser.isRunning && (!stale || busy || this.server.busyCount > 0)) return;
+    const wasRunning: boolean = this.advertiser.isRunning;
+    if (wasRunning && (!stale || busy || this.server.busyCount > 0)) return;
     try {
       await this.advertiser.start(advertToken(ownKey, this.random(SALT_BYTES)));
       this.advertisedAt = Date.now();
       this.lastErrors.delete('advert');
+      if (!wasRunning) this.note('ble advert: on'); // not at each 10 min token change
     } catch (e) {
       this.failed('advert', e as Error);
     }

@@ -54,6 +54,12 @@ public sealed class BleKeyStore : IBleKeys
         lock (gate) return ring.NeedsSend(peerId);
     }
 
+    // The newest of this PC's Gens the peer acked; 0 for none.
+    public uint AckedGenOf(string peerId)
+    {
+        lock (gate) return ring.Data.Peers.FirstOrDefault(peer => peer.DeviceId == peerId)?.AckedGen ?? 0;
+    }
+
     public void NoteCap(string peerId, bool hasCap) => Change(r => r.NoteCap(peerId, hasCap));
 
     public void Accept(string peerId, byte[] key, uint gen) => Change(r => r.Accept(peerId, key, gen));
