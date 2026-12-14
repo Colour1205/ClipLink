@@ -21,6 +21,10 @@ export const MAX_KEY_LENGTH: number = 2048;
 export const MAX_HEAD_KEYS_V2: number = 100;
 // ... and this many tombstones, the most recently deleted first.
 export const MAX_HEAD_DELETED: number = 500;
+// A delta head (a promoted standby's, see HistorySync.announce) lists at most
+// this many keys: a few KB, so a live line waits at most about 100 ms behind
+// it on BLE.
+export const PROMOTED_HEAD_KEYS: number = 20;
 // The requests after the first (the convenience one, a single key) carry at
 // most this many keys each, so every answer line stays small (pictures travel
 // inline as Base64). A request on the wire may still name MAX_REQUEST_KEYS.

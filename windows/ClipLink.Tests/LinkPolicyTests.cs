@@ -84,16 +84,17 @@ public class LinkPolicyTests
     }
 
     [Fact]
-    public void A_ble_answer_holds_text_up_to_16_kb_and_only_the_newest_picture()
+    public void A_ble_answer_holds_text_up_to_4_kb_and_only_the_newest_picture()
     {
-        ClipboardEntry Big(int n) => new(new string('x', 6 * 1024), "text", "PEER", Start.AddMinutes(n), $"sig-{n}");
+        Assert.Equal(4 * 1024, LinkPolicy.AnswerTextBytes);
+        ClipboardEntry Big(int n) => new(new string('x', 1536), "text", "PEER", Start.AddMinutes(n), $"sig-{n}");
         var asked = new[] { Big(1), Big(2), Big(3), Big(4), Image(5, 100), Image(6, 100), Image(7, 100), File(8) };
         var answer = Ble().ForAnswer(asked).Select(entry => entry.Key());
         Assert.Equal(new[] { "sig-7", "sig-4", "sig-3" }, answer);
     }
 
     [Fact]
-    public void A_ble_answer_sends_the_newest_text_even_over_16_kb()
+    public void A_ble_answer_sends_the_newest_text_even_over_4_kb()
     {
         var huge = new ClipboardEntry(new string('x', 40 * 1024), "text", "PEER", Start.AddMinutes(2), "sig-2");
         Assert.Equal(new[] { "sig-2" }, Ble().ForAnswer(new[] { Text(1), huge }).Select(entry => entry.Key()));

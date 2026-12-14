@@ -73,6 +73,7 @@ export default function linkPolicyTest() {
     });
 
     it('bleAnswerHoldsOnePictureAndTextUpToTheBudget', 0, () => {
+      expect(ANSWER_TEXT_BYTES).assertEqual(4096);
       const policy: BleLinkPolicy = new BleLinkPolicy(new LinkRate());
       const half: string = 'x'.repeat(ANSWER_TEXT_BYTES / 2);
       const asked: ClipboardEntry[] = [

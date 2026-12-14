@@ -13,7 +13,7 @@ import { utf8Length } from '../storage/FileNames';
 
 // A history_request answer on BLE holds text up to this much content (the
 // newest text always, whatever its size, as a live one would go).
-export const ANSWER_TEXT_BYTES: number = 16 * 1024;
+export const ANSWER_TEXT_BYTES: number = 4 * 1024;
 
 export type LinkTransport = 'tcp' | 'ble';
 

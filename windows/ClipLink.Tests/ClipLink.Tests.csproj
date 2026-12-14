@@ -59,6 +59,7 @@
     <Compile Include="..\ClipLink\Engine\Storage\HistoryBatch.cs" Link="Engine\HistoryBatch.cs" />
     <Compile Include="..\ClipLink\Engine\Storage\HistoryHead.cs" Link="Engine\HistoryHead.cs" />
     <Compile Include="..\ClipLink\Engine\Storage\PeerSync.cs" Link="Engine\PeerSync.cs" />
+    <Compile Include="..\ClipLink\Engine\Storage\HeadMarks.cs" Link="Engine\HeadMarks.cs" />
     <Compile Include="..\ClipLink\Engine\Storage\HistoryFloors.cs" Link="Engine\HistoryFloors.cs" />
     <Compile Include="..\ClipLink\Engine\Storage\BatchGroups.cs" Link="Engine\BatchGroups.cs" />
     <Compile Include="..\ClipLink\Engine\Storage\SyncRequests.cs" Link="Engine\SyncRequests.cs" />

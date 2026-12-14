@@ -4,7 +4,8 @@ namespace ClipboardDaemon.Ble;
 
 // A byte stream over one GATT connection's packets (docs/ble-wire.md,
 // section 6). Writes are cut into DATA packets of PayloadMax(V) bytes, V read
-// again before each one, and each is awaited before the next. Received
+// again before each one, with at most the link's MaxInFlight of them not yet
+// taken (see WriteAsync). Received
 // packets go through a ReorderBuffer; its close (gap, window, overflow, bad
 // packet) sends CLOSE and drops the link, a peer's CLOSE or a dropped link
 // ends the stream. Bytes delivered before the end stay readable, then reads
@@ -57,24 +58,55 @@ public sealed class BleStream : Stream
     public override int Read(byte[] buffer, int offset, int count) =>
         ReadAsync(buffer.AsMemory(offset, count)).AsTask().GetAwaiter().GetResult();
 
+    // Up to link.MaxInFlight packets are started before the oldest is awaited
+    // (the platform may finish them in any order; the peer's reorder window
+    // takes that). They are started one at a time, in sequence order, and
+    // never cancelled: a cancelled one would leave a hole. cancellationToken
+    // is looked at only before each new packet. The write ends once every
+    // packet of it was taken, so a line's task faults if any of its packets
+    // failed and CLOSE never goes ahead of data. A write that fails or stops
+    // after its first packet left a cut line or a hole: the stream ends.
     public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
     {
         await writeGate.WaitAsync(cancellationToken);
+        var pending = new Queue<Task>();
+        bool started = false;
+        bool failed = false;
         try
         {
+            int window = Math.Max(1, link.MaxInFlight);
             int at = 0;
             while (at < buffer.Length)
             {
                 if (HasEnded) throw new IOException("The BLE link closed.");
+                cancellationToken.ThrowIfCancellationRequested();
+                if (pending.Count >= window)
+                {
+                    await pending.Dequeue();
+                    continue; // the link may have ended or V changed meanwhile
+                }
                 int size = Math.Min(SegmentCodec.PayloadMax(link.ValueMax), buffer.Length - at);
                 byte[] packet = SegmentCodec.Data(sendSeq, buffer.Span.Slice(at, size));
                 sendSeq = (sendSeq + 1) % SegmentCodec.SeqModulus;
-                await link.WriteAsync(packet, cancellationToken);
+                started = true;
+                pending.Enqueue(link.WriteAsync(packet, CancellationToken.None));
                 at += size;
             }
+            while (pending.Count > 0) await pending.Dequeue();
+        }
+        catch
+        {
+            failed = started;
+            throw;
         }
         finally
         {
+            if (failed)
+            {
+                // The rest still in flight finish (or fail) before CLOSE.
+                try { await Task.WhenAll(pending); } catch (Exception) { }
+                Close(CloseReason.Normal);
+            }
             writeGate.Release();
         }
     }

@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using ClipboardDaemon.Ble;
 using ClipboardDaemon.Networking;
+using ClipboardDaemon.Storage;
 
 namespace ClipboardDaemon.Engine;
 
@@ -15,7 +16,13 @@ public sealed partial class ClipLinkEngine
 {
     // IP links closed because the peer said ip_lost: none is sent back.
     private readonly ConcurrentDictionary<PeerConnection, byte> quietIpCloses = new();
+
+    // How many keys a delta head lists (see SendHead): a few KB, so a live
+    // line waits at most about 100 ms behind it on BLE.
+    internal const int PromotedHeadKeys = 20;
     private readonly SenderOrder senderOrder = new();
+    // The last head each peer was sent (see SendHead).
+    private HeadMarks headMarks = new();
 
     // A history_head that came on a parked link, waiting for its promotion
     // (section 10.4): the peer promoted first, or has no IP link.
@@ -39,7 +46,7 @@ public sealed partial class ClipLinkEngine
         if (tellIpLost && ip != null) SendIpLost(ble, ip);
         try
         {
-            SendHistory(ble);
+            SendHistory(ble, promoted: true);
         }
         catch (Exception ex)
         {
@@ -58,6 +65,24 @@ public sealed partial class ClipLinkEngine
         // Promoted or closed meanwhile.
         if (connectionsByDeviceId.TryGetValue(conn.PeerDeviceId, out var mapped) && mapped == conn) RunParkedHead(conn);
         else parkedHeads.TryRemove(conn, out _);
+    }
+
+    // A version 2 head. On a promoted standby whose peer surely heard an
+    // earlier head (HeadMarks.DeltaBase) it is a delta: the tombstones
+    // recorded since that head and the newest PromotedHeadKeys keys. The
+    // parked link already carried the live entries and deletes, and
+    // receivers read both lists as "at most" (docs/ble-wire.md, section 10.4).
+    // On a BLE link it goes behind live lines.
+    private void SendHead(PeerConnection conn, bool promoted)
+    {
+        long now = Environment.TickCount64;
+        long? since = promoted ? headMarks.DeltaBase(conn.PeerDeviceId, now) : null;
+        var (head, mark) = historyAccess.SyncHead(SyncFor(conn), since, since == null ? HistoryHead.MaxKeys : PromotedHeadKeys);
+        SendEnvelope(conn, "history_head", Wire.Envelope("history_head", head), OverBle(conn) ? OutboxLane.History : OutboxLane.Live);
+        headMarks.Sent(conn.PeerDeviceId, conn, mark, now);
+        // Gone meanwhile: its Disconnected handler may have noted the close first.
+        if (conn.IsDisconnected) headMarks.Closed(conn, now);
+        if (since != null) BleTrace.Line($"delta head to {DeviceLabel.ShortId(conn.PeerDeviceId)}: {head.Keys.Count} keys, {head.Deleted.Count} deleted");
     }
 
     private void RunParkedHead(PeerConnection ble)

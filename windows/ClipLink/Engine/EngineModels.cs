@@ -80,6 +80,10 @@ public sealed record EngineOptions
     // For tests only: how long a device goes without a link before it is a
     // BLE candidate (see BleFallbackClock.Wait).
     public TimeSpan BleFallbackWait { get; init; } = Ble.BleFallbackClock.Wait;
+
+    // For tests only: how long a head's link must stay open for a promoted
+    // standby to send a delta from it (see HeadMarks.HeadSettleMs).
+    public TimeSpan HeadSettle { get; init; } = TimeSpan.FromMilliseconds(Storage.HeadMarks.HeadSettleMs);
 }
 
 // A device's pairing payload - what the QR code and "copy pairing info" carry,

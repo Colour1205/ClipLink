@@ -537,6 +537,7 @@ public sealed partial class ClipLinkEngine
         Console.WriteLine($"[pair] {DeviceLabel.ShortId(peer)} removed this device - it is no longer trusted here either");
         trustStore.Untrust(peer);
         historyFloors.Drop(peer);
+        headMarks.Forget(peer);
         // Whichever slot it came in: the map's link goes too.
         if (connectionsByDeviceId.TryRemove(peer, out var mapped)) mapped.Close();
         conn.Close();
@@ -1256,11 +1257,13 @@ public sealed partial class ClipLinkEngine
     // What a connection that just opened is told about this PC's history: on
     // version 2 only the keys, times and deletions (the peer asks for what it
     // lacks), on version 1 the newest HistoryBatch.Version1MaxItems entries.
-    private void SendHistory(PeerConnection conn)
+    // promoted: conn is a parked standby taking the IP link's place, so its
+    // head may be a delta (see SendHead).
+    private void SendHistory(PeerConnection conn, bool promoted = false)
     {
         if (conn.Protocol >= 2)
         {
-            SendEnvelope(conn, "history_head", Wire.Envelope("history_head", historyAccess.SyncHead(SyncFor(conn))));
+            SendHead(conn, promoted);
             return;
         }
         SendHistoryBatch(conn);
@@ -1359,6 +1362,7 @@ public sealed partial class ClipLinkEngine
         conn.Tick += () => AbandonStalledTransfersFrom(conn);
         conn.Disconnected += () =>
         {
+            headMarks.Closed(conn, Environment.TickCount64);
             // Identity-checked removal, NOT TryRemove(key). When both ends
             // dial each other at once, the second connection replaces the
             // first in this map; removing by key alone meant the first

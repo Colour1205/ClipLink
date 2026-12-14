@@ -55,7 +55,18 @@ internal sealed class FakeServerLink : IBleServerLink
 
     public int Swaps { get; private set; }
 
-    public int ValueMax => inner.ValueMax;
+    // While over 0, each notification takes this long to be taken: a slow
+    // radio, so a test can queue lines behind one in flight.
+    public volatile int WriteDelayMs;
+
+    // The inner link's, unless a test set one.
+    public int ValueMax
+    {
+        get => valueMax ?? inner.ValueMax;
+        set => valueMax = value;
+    }
+
+    private int? valueMax;
 
     public event Action<byte[]>? PacketReceived
     {
@@ -68,7 +79,10 @@ internal sealed class FakeServerLink : IBleServerLink
     public Task WriteAsync(ReadOnlyMemory<byte> packet, CancellationToken cancellationToken)
     {
         if (!Subscribed.IsCompletedSuccessfully) throw new IOException("not subscribed");
-        return inner.WriteAsync(packet, cancellationToken);
+        int delay = WriteDelayMs;
+        if (delay <= 0) return inner.WriteAsync(packet, cancellationToken);
+        byte[] copy = packet.ToArray();
+        return Task.Delay(delay, cancellationToken).ContinueWith(_ => inner.WriteAsync(copy, CancellationToken.None), TaskScheduler.Default).Unwrap();
     }
 
     public void Identified() => inner.Identified();

@@ -224,6 +224,35 @@ public class StoreTests
     }
 
     [Fact]
+    public void Deleted_items_since_a_mark_are_the_newly_recorded_ones_newest_first()
+    {
+        string label = TestData.NewLabel("delmark");
+        try
+        {
+            var deleted = new DeletedEntries(label);
+            deleted.Add(Enumerable.Range(1, DeletedEntries.MaxEntries).Select(n => $"old-{n}"));
+            long mark = deleted.Mark;
+            Assert.Empty(deleted.Since(mark, HistoryHead.MaxDeleted));
+
+            deleted.Add(["a", "old-5"]); // one already recorded does not count
+            deleted.Add(["b"]);          // and the oldest dropped leave it be
+            Assert.Equal(new[] { "b", "a" }, deleted.Since(mark, HistoryHead.MaxDeleted));
+            Assert.Equal(new[] { "b" }, deleted.Since(mark, 1));
+            var (keys, now) = deleted.ForHead(null, 3);
+            Assert.Equal(new[] { "b", "a", $"old-{DeletedEntries.MaxEntries}" }, keys);
+            Assert.Equal(mark + 2, now);
+
+            deleted.Add(Enumerable.Range(1, 600).Select(n => $"new-{n}"));
+            Assert.Equal(HistoryHead.MaxDeleted, deleted.Since(mark, HistoryHead.MaxDeleted).Count);
+            Assert.Equal("new-600", deleted.Since(mark, HistoryHead.MaxDeleted)[0]);
+        }
+        finally
+        {
+            TestData.Delete(label);
+        }
+    }
+
+    [Fact]
     public void History_or_deleted_items_held_by_another_program_stop_the_start_instead_of_starting_empty()
     {
         string label = TestData.NewLabel("histlock");

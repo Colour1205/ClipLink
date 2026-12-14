@@ -28,7 +28,8 @@
 
 import { ClipboardEntry, canonicalTimestamp } from '../crypto/Signing';
 import { ApplyResult } from '../clipboard/ClipboardApply';
-import { entryKey } from '../storage/DeletedEntries';
+import { DeletedForHead, entryKey } from '../storage/DeletedEntries';
+import { HeadMarks } from './HeadMarks';
 import { MAX_HISTORY_ITEMS } from '../storage/HistoryAccess';
 import { IP_LINK_POLICY, LinkPolicy } from './LinkPolicy';
 import { OutboxLane } from './LinkOutbox';
@@ -36,7 +37,7 @@ import {
   GROUP_MIN_ITEMS, MergeResult, applyBatch, applyHead, buildHeadPayload, isFresh, newestOf, newestStamp, parseHead
 } from '../storage/HistoryBatch';
 import {
-  ConvenienceMemory, MAX_HEAD_DELETED, MAX_HEAD_KEYS_V2, MAX_V1_BATCH_ITEMS, PROTOCOL_VERSION, PendingKeys, REQUEST_TIMEOUT_MS, SentRequest, answerFor,
+  ConvenienceMemory, MAX_HEAD_DELETED, MAX_HEAD_KEYS_V2, MAX_V1_BATCH_ITEMS, PROMOTED_HEAD_KEYS, PROTOCOL_VERSION, PendingKeys, REQUEST_TIMEOUT_MS, SentRequest, answerFor,
   buildHeadV2Payload, buildKeysPayload, newestFirst, parseHeadV2, parseKeysPayload, requestPieces, splitKeys, unixMillis, wantedKeys
 } from './SyncProtocol';
 import { LEGACY_HEAD_KEYS, NEW_PEER, PeerTraits, entriesFor, newestTimeOf } from './PeerCaps';
@@ -179,8 +180,10 @@ export interface SyncHost {
   // signer's trust fails.
   verified: (entry: ClipboardEntry) => Promise<ClipboardEntry | null>;
   getHistory: () => Promise<ClipboardEntry[]>;
-  // The keys of the tombstones, most recently deleted first, at most `limit`.
-  deletedKeys: (limit: number) => Promise<string[]>;
+  // The keys of the tombstones recorded since mark `since` (null: all), most
+  // recently deleted first, at most `limit`, and the mark now (see
+  // DeletedEntries.forHead).
+  deletedForHead: (since: number | null, limit: number) => Promise<DeletedForHead>;
   // Which of these keys are in the history or deleted here.
   goneKeys: (keys: string[]) => Promise<Set<string>>;
   isDeleted: (entry: ClipboardEntry) => Promise<boolean>;
@@ -225,9 +228,17 @@ export class HistorySync {
   private quietUntil: number = 0;
   // The last convenience item that went on the clipboard, for all connections.
   private convenience: ConvenienceMemory = new ConvenienceMemory();
+  // The last head each peer was sent (see announce).
+  private marks: HeadMarks;
 
-  constructor(host: SyncHost) {
+  constructor(host: SyncHost, marks: HeadMarks = new HeadMarks()) {
     this.host = host;
+    this.marks = marks;
+  }
+
+  // The peer was removed: its next head is full.
+  forgetPeer(peer: string): void {
+    this.marks.forget(peer);
   }
 
   private enqueue(work: () => Promise<void>): Promise<void> {
@@ -250,14 +261,28 @@ export class HistorySync {
   // newest MAX_V1_BATCH_ITEMS entries. Only what the peer can take is named
   // (see PeerCaps.entriesFor): a legacy-25 peer's head lists at most
   // LEGACY_HEAD_KEYS keys, none at or before its floor.
-  async announce(link: SyncLink): Promise<void> {
+  //
+  // promoted: link is a parked standby taking the IP link's place. When the
+  // peer surely heard an earlier head (HeadMarks.deltaBase) its head is a
+  // delta: the tombstones recorded since that head and the newest
+  // PROMOTED_HEAD_KEYS keys. The parked link already carried the live entries
+  // and deletes, and receivers read both lists as "at most" (docs/ble-wire.md
+  // §10.4). The head goes on the 'history' lane: on BLE, behind live lines.
+  async announce(link: SyncLink, promoted: boolean = false): Promise<void> {
     const floor: number = link.peer.legacy25 ? await this.host.floor(link.peer.id) : 0;
     const history: ClipboardEntry[] = link.policy.headEntries(entriesFor(await this.host.getHistory(), link.peer, floor));
     if (link.protocol >= PROTOCOL_VERSION) {
-      const deleted: string[] = await this.host.deletedKeys(MAX_HEAD_DELETED);
-      const maxKeys: number = link.peer.legacy25 ? LEGACY_HEAD_KEYS : MAX_HEAD_KEYS_V2;
-      await link.send(envelopeJson('history_head',
-        buildHeadV2Payload(history, (entry: ClipboardEntry) => entryKey(entry), deleted, maxKeys)));
+      const since: number | null = promoted ? this.marks.deltaBase(link.peer.id, this.host.now()) : null;
+      const deleted: DeletedForHead = await this.host.deletedForHead(since, MAX_HEAD_DELETED);
+      const fullKeys: number = link.peer.legacy25 ? LEGACY_HEAD_KEYS : MAX_HEAD_KEYS_V2;
+      const maxKeys: number = since === null ? fullKeys : Math.min(fullKeys, PROMOTED_HEAD_KEYS);
+      if (since !== null) {
+        this.host.log(`delta head to ${link.label}: ${Math.min(maxKeys, history.length)} keys, ${deleted.keys.length} deleted`);
+      }
+      const sending: Promise<void> = link.send(envelopeJson('history_head',
+        buildHeadV2Payload(history, (entry: ClipboardEntry) => entryKey(entry), deleted.keys, maxKeys)), 'history');
+      if (!link.closed) this.marks.sent(link.peer.id, link.id, deleted.mark, this.host.now());
+      await sending;
       return;
     }
     // The newest MAX_V1_BATCH_ITEMS, in the order the history holds them.
@@ -750,6 +775,7 @@ export class HistorySync {
   // connections, from the last head each sent.
   close(link: SyncLink): void {
     link.closed = true;
+    this.marks.closed(link.id, this.host.now());
     this.links.delete(link.id);
     link.queue = [];
     link.expired = [];

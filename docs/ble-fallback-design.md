@@ -280,11 +280,11 @@ Each link exposes `Transport = Tcp | Ble`. One `LinkPolicy` per app decides what
 - **Files, `file_chunk`, `file_request`:** never over BLE.
 - **History on BLE:**
   - `history_head` lists text keys plus at most the newest image that fits the cap.
-  - `history_batch` replies carry text in batches up to 16 KB, and images one per line.
+  - `history_batch` replies carry text in batches up to 4 KiB (the newest text always), and images one per line.
   - When IP returns, the new link's head lists everything and the peer fetches the rest.
 - **Outbox:** each BLE link has a two-lane outbox with one line in flight.
   - The **live** lane holds new entries, deletes, unpair and the key envelopes.
-  - The **history** lane holds history replies.
+  - The **history** lane holds history replies and `history_head`.
   - The live lane always drains first, so fresh text waits at most one line, never a whole backlog. A line already in flight still blocks; at the cap that is up to about 40 s, which is accepted.
 
 ## 6. Permissions, onboarding and background

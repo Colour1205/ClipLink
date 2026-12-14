@@ -203,6 +203,8 @@ When you copy two or more items at once (two files, or a text and a picture on t
 | `Times` | When each of those entries was made, in milliseconds since 1970 (UTC), in the same order. Optional |
 | `Deleted` | The keys of entries the user deleted on this device, most recently deleted first, at most 500. May be empty |
 
+Both lists are "at most": a receiver infers nothing from a key or a tombstone that is not there. A BLE standby that takes over from IP may send a delta head, with only the tombstones recorded since its last head and the newest 20 keys (docs/ble-wire.md §10.4).
+
 A head is sent even when the history is empty, since the deleted list can matter on its own.
 
 2. **Deletes first.** The receiver removes every entry listed in `Deleted` and remembers those keys as deleted.

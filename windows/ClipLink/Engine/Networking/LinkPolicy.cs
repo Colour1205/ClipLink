@@ -62,7 +62,7 @@ public sealed class LinkPolicy
     // one would go), and only the newest picture, so one answer can't hold
     // the link for minutes. The rest is left out, as keys this device lacks
     // are; the asker gets it from the head of its next IP link.
-    public const int AnswerTextBytes = 16 * 1024;
+    public const int AnswerTextBytes = 4 * 1024;
 
     public IEnumerable<ClipboardEntry> ForAnswer(IEnumerable<ClipboardEntry> entries)
     {

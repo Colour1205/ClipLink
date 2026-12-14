@@ -107,7 +107,8 @@ Supporting changes:
 
 ### 3.5 Resend on promotion
 - There are no per-item acks, and none are added.
-- On promotion, the promoted link sends `history_head`: W `SendHistory(conn)`; H opens the SyncLink, then `sync.announce(link)`. The peer asks for what it lacks under `LinkPolicy` (text, and pictures under the cap).
+- On promotion, the promoted link sends `history_head`: W `SendHistory(conn, promoted: true)`; H opens the SyncLink, then `sync.announce(link, true)`. The peer asks for what it lacks under `LinkPolicy` (text, and pictures under the cap).
+- That head is a delta when the last head sent to the peer settled (its link stayed open 24 s after it): only the tombstones recorded since it (`DeletedEntries` mark, W/H `HeadMarks`) and the newest 20 keys, about 3 KB in place of about 85 KB. It goes on the history lane, so a clip copied just after the switch is not stuck behind it (ble-wire.md §10.4).
 - Files keep the existing `AbandonTransfersFrom`/`retryFile` path and come back over IP.
 - Duplicates are harmless: `addToHistory` returns false for a known key on both sides.
 

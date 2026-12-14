@@ -126,6 +126,7 @@ public class PeerConnection
     // because this side closed it or the link broke.
     public bool EndedByPeer { get; private set; }
     private volatile bool closedHere;
+    private volatile bool disconnected;
 
     // Cancelled once the connection has closed (its read loop has ended, or
     // Close was called): what a file stream waiting for an ack gives up on.
@@ -182,6 +183,9 @@ public class PeerConnection
     // The peer has answered: a line from it decrypted, which it only sends once it
     // accepted this device. Before that the peer may still be asking its user.
     public bool IsSessionProven => sessionProven;
+
+    // Set just before Disconnected is raised.
+    public bool IsDisconnected => disconnected;
 
     // The nonces of the lines this side sent before the session was proven.
     // One key serves both directions, so a replayer could otherwise echo
@@ -486,6 +490,7 @@ public class PeerConnection
             CancelClosed();
             decryptor.Dispose(); // only ever used by this loop
             reader.Dispose();    // and so is this
+            disconnected = true;
             Disconnected?.Invoke();
         }
     }

@@ -13,7 +13,7 @@ import { util } from '@kit.ArkTS';
 import { ClipboardEntry, canonicalTimestamp } from '../crypto/Signing';
 import { FileStore, isEmptyFile, isValidFileHash } from './FileStore';
 import { FilePayload } from './FilePayload';
-import { DeletedEntries, entryKey } from './DeletedEntries';
+import { DeletedEntries, DeletedForHead, entryKey } from './DeletedEntries';
 import { MergeResult, mergeBatch, trimOldest } from './HistoryBatch';
 
 // Where builds up to 2.1.2 kept the history: read once, by the first start
@@ -396,10 +396,9 @@ export class HistoryAccess {
     });
   }
 
-  // The tombstones a v2 history_head lists: the keys of the `limit` most
-  // recent, the most recently deleted first.
-  recentDeleted(context: common.UIAbilityContext, limit: number): Promise<string[]> {
-    return this.deleted.recent(context, limit);
+  // The tombstones a v2 history_head lists (see DeletedEntries.forHead).
+  deletedForHead(context: common.UIAbilityContext, since: number | null, limit: number): Promise<DeletedForHead> {
+    return this.deleted.forHead(context, since, limit);
   }
 
   // For bytes that finished arriving after the entry waiting on them was

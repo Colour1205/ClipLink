@@ -36,6 +36,16 @@ public class PeerSyncTests
     }
 
     [Fact]
+    public void A_delta_head_lists_only_the_newest_max_keys()
+    {
+        var head = new PeerSync(Legacy25: false, BigFiles: true).Head(History(120), new[] { "gone" }, maxKeys: 20);
+        Assert.Equal(Enumerable.Range(101, 20).Reverse().Select(n => $"sig-{n}"), head.Keys);
+        Assert.Equal(20, head.Times!.Count);
+        // A legacy-25 peer is never sent more than 25, whatever is asked.
+        Assert.Equal(25, new PeerSync(Legacy25: true, BigFiles: true).Head(History(120), [], maxKeys: 60).Keys.Count);
+    }
+
+    [Fact]
     public void A_legacy_25_peer_gets_the_newest_25_keys_with_their_times()
     {
         var head = new PeerSync(Legacy25: true, BigFiles: true).Head(History(100), Array.Empty<string>());

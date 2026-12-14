@@ -18,6 +18,12 @@ const MAX_DELETED = 2000;
 
 const textEncoder = util.TextEncoder.create('utf-8');
 
+// See DeletedEntries.forHead.
+export interface DeletedForHead {
+  keys: string[];
+  mark: number;
+}
+
 export interface DeletedEntry {
   Key: string;
   DeletedAt: number; // ms since the epoch
@@ -43,12 +49,25 @@ export function entryKey(entry: ClipboardEntry): string {
   return `${entry.DeviceId}|${entry.Type}|${entry.Timestamp}|${sha256Hex(entry.Content)}`;
 }
 
+// What DeletedEntries.forHead gives, from its records (oldest first) and
+// how many it has appended this run. Pure, for the tests.
+export function tombstonesForHead(records: DeletedEntry[], appended: number, since: number | null,
+  limit: number): DeletedForHead {
+  const fresh: number = since === null ? limit : Math.max(0, appended - since);
+  const count: number = Math.min(fresh, limit, records.length);
+  const keys: string[] = records.slice(records.length - count).reverse().map((r: DeletedEntry) => r.Key);
+  return { keys: keys, mark: appended };
+}
+
 export class DeletedEntries {
   private prefs: preferences.Preferences | null = null;
   // Read once, then kept in step with every write: it's checked for every
   // entry of every history_batch, too often to re-parse 2000 records each time.
   private records: DeletedEntry[] | null = null;
   private keys: Set<string> = new Set();
+  // How many keys add has recorded this run (see forHead): one already
+  // recorded does not count again, and dropping the oldest leaves it be.
+  private appended: number = 0;
 
   private async load(context: common.UIAbilityContext): Promise<DeletedEntry[]> {
     if (this.records !== null) return this.records;
@@ -85,6 +104,15 @@ export class DeletedEntries {
     return records.slice(Math.max(0, records.length - limit)).reverse().map((r: DeletedEntry) => r.Key);
   }
 
+  // What a head lists, with the count it was read at (the mark a later delta
+  // starts from, see HeadMarks): the keys recorded since mark `since` (null:
+  // the most recent), the most recently deleted first, at most `limit`. Read
+  // together, with nothing awaited in between.
+  async forHead(context: common.UIAbilityContext, since: number | null, limit: number): Promise<DeletedForHead> {
+    const records = await this.load(context);
+    return tombstonesForHead(records, this.appended, since, limit);
+  }
+
   // Records these keys as deleted now. One already recorded keeps its
   // original time, as on Windows. Nothing awaits between reading the
   // records and putSync, so two adds running at once can't lose each
@@ -97,6 +125,7 @@ export class DeletedEntries {
       if (this.keys.has(key)) continue;
       this.keys.add(key);
       records.push({ Key: key, DeletedAt: now });
+      this.appended++;
       changed = true;
     }
     if (!changed) return;

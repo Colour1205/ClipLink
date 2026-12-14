@@ -370,6 +370,7 @@ public sealed partial class ClipLinkEngine : IDisposable
         // the same FileStore - and before anything below starts a transfer.
         TidyFileStore();
 
+        headMarks = new HeadMarks((long)options.HeadSettle.TotalMilliseconds);
         CancellationToken token = stopping.Token;
         StartClipboardWatcher();
         _ = Task.Run(() => AcceptLoop(listener, token));

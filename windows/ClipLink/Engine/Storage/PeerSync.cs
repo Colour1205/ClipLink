@@ -46,11 +46,12 @@ public sealed record PeerSync(bool Legacy25, bool BigFiles, long? Floor = null, 
     // Whether this peer may be offered entry at all.
     public bool Takes(ClipboardEntry entry) => (BigFiles || !IsBig(entry)) && (Link?.Takes(entry) ?? true);
 
-    // The version 2 head for this peer.
-    public HistoryHead.SyncHead Head(IEnumerable<ClipboardEntry> history, IEnumerable<string> deletedNewestFirst)
+    // The version 2 head for this peer, listing at most maxKeys keys (fewer
+    // for a legacy-25 peer).
+    public HistoryHead.SyncHead Head(IEnumerable<ClipboardEntry> history, IEnumerable<string> deletedNewestFirst, int maxKeys = HistoryHead.MaxKeys)
     {
         var listed = (Link ?? LinkPolicy.Tcp).ForHead(history.Where(entry => Takes(entry) && AboveFloor(entry)));
-        return HistoryHead.ForSync(listed, deletedNewestFirst, Legacy25 ? LegacyMaxKeys : HistoryHead.MaxKeys);
+        return HistoryHead.ForSync(listed, deletedNewestFirst, Math.Min(maxKeys, Legacy25 ? LegacyMaxKeys : HistoryHead.MaxKeys));
     }
 
     private bool AboveFloor(ClipboardEntry entry) =>

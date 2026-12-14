@@ -151,6 +151,7 @@ The sender reads V again before each packet. Each side uses V only for what it s
 - Never sends an empty DATA packet.
 - Cuts the outgoing bytes into packets of `max` bytes. Packet edges don't have to line up with Ident messages or lines. A sender may send a short packet at the end of a message or line, or pack the next one in. Receivers never rely on edges.
 - Sends a CLOSE header with sequence bits 0.
+- May have several packets in flight at once, as long as it starts them in sequence order and keeps at most 8 not yet taken by the platform, so a platform that delivers them out of order stays inside the receiver's window. A packet the platform refuses leaves a hole, so the sender then sends CLOSE (after the packets still in flight) and drops the link. Windows (Tx notifications) keeps 4 in flight; every other sender keeps 1.
 
 **Receiver.** It keeps `next`, the sequence it expects (0 at start), and parks up to 8 segments.
 - Let `d = (seq − next) mod 64` for a DATA packet.
@@ -276,6 +277,8 @@ Per peer, a device has at most one link in the map (the one that carries traffic
 - **The sides can disagree for a moment.** One side may have promoted, or have no IP link, while the other still holds the link parked. So a `history_head` that arrives on a parked link is kept (the newest one wins) and handled as soon as that link is promoted; it is dropped if the link closes first. Anything else not listed above is dropped.
 - **Parking a link that carried traffic** ends what was in flight on it, as if it had closed: unfinished incoming files and unanswered `history_request`s are asked again over the map link, and outgoing file streams on it stop (the peer asks again over the map link).
 - **Promote.** When the map's IP link to that peer closes, for any reason, the standby moves into the map. The promoting side then sends `history_head` on it, as on any new link, and the peer asks for what it lacks under the normal link policy. The side that detected the loss also sends `ip_lost` (10.3). Files come back later over IP, as today.
+- **Delta head on promotion.** The promoting side's `history_head` may be a delta. It is one when the last head this device sent that peer went on a link that stayed open at least the head settle time (10.6) after it was sent. The delta lists only the tombstones recorded since that head was made, and at most the newest 20 keys (with their `Times`). Otherwise, or after a restart or an unpair, the full head goes. The parked link already carried the live entries and deletes, and the last head carried the newest 500 tombstones as they were then, so a delta still covers every tombstone a full head would. Receivers are unchanged: `Keys` and `Deleted` are "at most" lists (docs/protocol.md), and nothing is inferred from a key or tombstone being absent. A key left out is offered again by the next IP link's head.
+- **Lanes.** On a BLE link `history_head` goes on the history lane with the `history_batch` answers, so a live line queued after it is written first. The `history_batch` answers on BLE hold text up to 4 KiB (the newest text always, whatever its size).
 - **IP back.** A new IP link is proven as today and takes the map; the BLE link goes back to the standby, still open. The `history_head` for the new link goes over IP.
 
 ### 10.5 Dual-send
@@ -300,5 +303,7 @@ The rule applies only to entries that came on a link whose handshake named `ble-
 | Watchdogs | unchanged (Windows 15 s, HarmonyOS 9 s) |
 | Ident | 5 s per step on the central; 5 s in all on the peripheral (section 5) |
 | Dual-send limit | sealed line ≤ 4096 bytes; `delete` always |
+| Head settle (delta head on promotion, 10.4) | 24 s (longer than the slowest watchdog close: Windows' 15 s on a 3 s tick, up to 21 s) |
+| Delta head keys | at most 20 |
 
 "Silent" means no bytes read on that link, pings included. When the IP-looks-dead rule fires, the side that saw it closes the IP link and sends `ip_lost` (10.3).

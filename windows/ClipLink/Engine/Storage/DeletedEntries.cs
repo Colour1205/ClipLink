@@ -22,6 +22,8 @@ public class DeletedEntries
     // Checked from every connection's read loop, written from the app - same
     // reason as HistoryAccess's lock.
     private readonly object gate = new();
+    // How many keys Add has appended this run (see Mark).
+    private long appended;
 
     public DeletedEntries(string? label = "")
     {
@@ -57,6 +59,28 @@ public class DeletedEntries
         lock (gate) { return entries.AsEnumerable().Reverse().Take(count).Select(entry => entry.Key).ToList(); }
     }
 
+    // A count of the tombstones recorded this run, for Since: one already
+    // recorded does not count again, and dropping the oldest leaves it be.
+    public long Mark
+    {
+        get { lock (gate) return appended; }
+    }
+
+    // The keys recorded since Mark was mark, the latest first (at most count).
+    public List<string> Since(long mark, int count) => ForHead(mark, count).Keys;
+
+    // What a head lists, with Mark as it was then, read together: the keys
+    // recorded since mark (null: the most recent), the latest first, at most
+    // count.
+    public (List<string> Keys, long Mark) ForHead(long? mark, int count)
+    {
+        lock (gate)
+        {
+            long fresh = mark is { } since ? Math.Max(0, appended - since) : count;
+            return (Recent((int)Math.Min(fresh, count)), appended);
+        }
+    }
+
     // Records these keys as deleted now. One already recorded keeps its
     // original time.
     public void Add(IEnumerable<string> newKeys)
@@ -70,6 +94,7 @@ public class DeletedEntries
                 if (keys.Add(key))
                 {
                     entries.Add(new DeletedEntry(key, now));
+                    appended++;
                     changed = true;
                 }
             }

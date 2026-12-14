@@ -345,12 +345,15 @@ export class SyncManager {
     this.context = context;
     this.fileStore = fileStore;
     this.floors = new HistoryFloors(preferencesFloors(context));
-    // A removed peer's floor goes with it, whichever way it was removed.
-    trustStore.onUntrusted((deviceId: string) => { void this.floors.drop(deviceId); });
+    // A removed peer's floor and head mark go with it, whichever way it was removed.
+    trustStore.onUntrusted((deviceId: string) => {
+      void this.floors.drop(deviceId);
+      this.sync.forgetPeer(deviceId);
+    });
     this.sync = new HistorySync({
       verified: (entry: ClipboardEntry) => this.verifiedAndTrusted(entry),
       getHistory: () => this.history.getHistory(this.context),
-      deletedKeys: (limit: number) => this.history.recentDeleted(this.context, limit),
+      deletedForHead: (since: number | null, limit: number) => this.history.deletedForHead(this.context, since, limit),
       goneKeys: (keys: string[]) => this.history.goneKeys(this.context, keys),
       isDeleted: (entry: ClipboardEntry) => this.history.isDeleted(this.context, entry),
       // The pictures' keys first, off the UI thread (see primeContentKeys):
@@ -729,9 +732,10 @@ export class SyncManager {
   }
 
   // Tells the peer what this device has, and sends it this device's BLE key
-  // once its session is proven.
-  private announceTo(conn: PeerConnection, link: SyncLink): void {
-    this.sync.announce(link).catch((e: Error) => {
+  // once its session is proven. promoted: a parked standby taking the IP
+  // link's place (see HistorySync.announce).
+  private announceTo(conn: PeerConnection, link: SyncLink, promoted: boolean = false): void {
+    this.sync.announce(link, promoted).catch((e: Error) => {
       this.logCallback?.(`could not tell ${shortDeviceId(conn.peerDeviceId)} what this device has (${e})`);
     });
     conn.onSessionProven(() => {
@@ -847,7 +851,7 @@ export class SyncManager {
     // A parked link: now the history goes over it (docs/ble-wire.md §10.4).
     if (!this.syncLinks.has(back)) {
       const link: SyncLink = this.openSyncLink(back);
-      this.announceTo(back, link);
+      this.announceTo(back, link, true);
       const head: string | undefined = this.standby.takeHead(back);
       if (head !== undefined) {
         this.sync.onHead(link, head).catch((e: Error) => { this.logCallback?.(`could not read a head (${e})`); });

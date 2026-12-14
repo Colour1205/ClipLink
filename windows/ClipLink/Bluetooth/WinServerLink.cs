@@ -8,12 +8,15 @@ namespace ClipLink.Bluetooth;
 // (IBleServerLink): its Rx writes in, notifications to that central alone out
 // (docs/ble-wire.md, section 7). Nothing is sent before it subscribed to Tx.
 // Packets that come before the engine attaches are held for it. ValueMax is
-// the client's MaxNotificationSize, read again before each packet. Dispose
+// the client's MaxNotificationSize, read again before each packet; up to
+// MaxInFlight notifications are in flight at once. Dispose
 // lets go: WinGattServer then ignores the session until it closes, since
 // Windows can't disconnect a central.
 internal sealed class WinServerLink : IBleServerLink
 {
     private const int DefaultValueMax = 20;
+    // Read once per run (see NotifyWindow).
+    private static readonly int NotifyInFlight = NotifyWindow.From(Environment.GetEnvironmentVariable(NotifyWindow.Variable));
 
     private readonly GattLocalCharacteristic tx;
     // Told when the link ends: whether the session went too.
@@ -77,6 +80,10 @@ internal sealed class WinServerLink : IBleServerLink
         }
     }
 
+    // Notifications are started back to back, up to NotifyWindow (see
+    // BleStream.WriteAsync).
+    public int MaxInFlight => NotifyInFlight;
+
     // An Rx write has come: its number in arrival order, taken before its
     // request is read.
     public long Arrive() => arrivals.Take();
@@ -98,7 +105,7 @@ internal sealed class WinServerLink : IBleServerLink
     public void OnSubscribed(GattSubscribedClient subscriber)
     {
         client = subscriber;
-        if (subscribed.TrySetResult()) Console.WriteLine($"[ble] central subscribed mtu={SafeMaxPdu()} notify={ValueMax}");
+        if (subscribed.TrySetResult()) Console.WriteLine($"[ble] central subscribed mtu={SafeMaxPdu()} notify={ValueMax} window={NotifyInFlight}");
     }
 
     // The session closed, or the central unsubscribed.

@@ -1,7 +1,7 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { BatchApplied, HeadApplied, HistorySync, SyncApplied, SyncHost, SyncLink } from '../main/ets/networking/HistorySync';
 import {
-  CONVENIENCE_WINDOW_MS, MAX_FOLLOW_UP_KEYS, MAX_V1_BATCH_ITEMS, REQUEST_TIMEOUT_MS, buildKeysPayload, unixMillis
+  CONVENIENCE_WINDOW_MS, MAX_FOLLOW_UP_KEYS, PROMOTED_HEAD_KEYS, MAX_V1_BATCH_ITEMS, REQUEST_TIMEOUT_MS, buildKeysPayload, unixMillis
 } from '../main/ets/networking/SyncProtocol';
 import { MAX_HISTORY_ITEMS } from '../main/ets/storage/HistoryAccess';
 import { MergeResult, buildHeadPayload, mergeBatch } from '../main/ets/storage/HistoryBatch';
@@ -11,6 +11,8 @@ import { BIG_FILE_BYTES, PeerTraits } from '../main/ets/networking/PeerCaps';
 import { BleLinkPolicy } from '../main/ets/networking/LinkPolicy';
 import { LinkRate } from '../main/ets/networking/LinkRate';
 import { OutboxLane } from '../main/ets/networking/LinkOutbox';
+import { HEAD_SETTLE_MS, HeadMarks } from '../main/ets/networking/HeadMarks';
+import { DeletedEntry, DeletedForHead, tombstonesForHead } from '../main/ets/storage/DeletedEntries';
 
 interface Envelope {
   Type: string;
@@ -19,6 +21,16 @@ interface Envelope {
 
 interface KeysBody {
   Keys: string[];
+}
+
+// Tombstone records of these keys, oldest first.
+function records(keys: string[]): DeletedEntry[] {
+  return keys.map((key: string, i: number): DeletedEntry => ({ Key: key, DeletedAt: i }));
+}
+
+interface HeadBody {
+  Keys: string[];
+  Deleted: string[];
 }
 
 // An entry named by its signature; `minute` is its time (later is newer).
@@ -215,7 +227,9 @@ class Device {
         }
         return Promise.resolve(copy);
       },
-      deletedKeys: (limit: number) => Promise.resolve(this.tombstones.slice().reverse().slice(0, limit)),
+      // Every tombstone counts as appended this run, oldest first.
+      deletedForHead: (since: number | null, limit: number) => Promise.resolve(
+        tombstonesForHead(records(this.tombstones), this.tombstones.length, since, limit)),
       goneKeys: (keys: string[]) =>
         Promise.resolve(new Set<string>(keys.filter((k: string) => this.has(k) || this.tombstones.includes(k)))),
       isDeleted: (entry: ClipboardEntry) => Promise.resolve(this.tombstones.includes(entry.Signature ?? '')),
@@ -1484,8 +1498,153 @@ export default function historySyncTest() {
       d.engine.onRequest(port.link, buildKeysPayload(['big', 'f', 'small', 'older', 'a']));
       await flush();
       expect(sigs(port.ofType('history_batch')[0].entries())).assertEqual('small,a');
-      expect(port.lanes.join(',')).assertEqual('live,history');
+      // The head too: on BLE it goes behind live lines.
+      expect(port.lanes.join(',')).assertEqual('history,history');
       done();
+    });
+
+    // ---- a promoted standby's head (docs/ble-wire.md §10.4) ----
+
+    it('aPromotedStandbyWhoseLastHeadSettledSendsADelta', 0, async (done: Function) => {
+      const d: Device = new Device();
+      for (let i = 0; i < 40; i++) d.entries.push(local(i));
+      d.tombstones = ['old1', 'old2', 'old3'];
+      const ip: Port = d.port('ip', 2);
+      await d.engine.announce(ip.link);
+      expect((JSON.parse(ip.sent[0].payload) as HeadBody).Deleted.length).assertEqual(3);
+      d.clock += HEAD_SETTLE_MS;
+      d.tombstones.push('new1');
+      d.tombstones.push('new2');
+      d.engine.close(ip.link);
+
+      const ble: Port = d.port('ble', 2);
+      await d.engine.announce(ble.link, true);
+      const head: HeadBody = JSON.parse(ble.sent[0].payload) as HeadBody;
+      expect(head.Deleted.join(',')).assertEqual('new2,new1');
+      expect(head.Keys.length).assertEqual(PROMOTED_HEAD_KEYS);
+      expect(head.Keys[0]).assertEqual('l39');
+      expect(ble.lanes.join(',')).assertEqual('history');
+      done();
+    });
+
+    it('aPromotedStandbyWhoseLastHeadDidNotSettleSendsTheFullHead', 0, async (done: Function) => {
+      const d: Device = new Device();
+      for (let i = 0; i < 40; i++) d.entries.push(local(i));
+      d.tombstones = ['old1', 'old2'];
+      const ip: Port = d.port('ip', 2);
+      await d.engine.announce(ip.link);
+      d.clock += 5000;
+      d.engine.close(ip.link);
+      d.clock += HEAD_SETTLE_MS;
+
+      const ble: Port = d.port('ble', 2);
+      await d.engine.announce(ble.link, true);
+      const head: HeadBody = JSON.parse(ble.sent[0].payload) as HeadBody;
+      expect(head.Deleted.join(',')).assertEqual('old2,old1');
+      expect(head.Keys.length).assertEqual(40);
+      done();
+    });
+
+    it('aLinkThatIsNotAPromotedStandbyAlwaysSendsTheFullHead', 0, async (done: Function) => {
+      const d: Device = new Device();
+      for (let i = 0; i < 40; i++) d.entries.push(local(i));
+      d.tombstones = ['old1'];
+      const first: Port = d.port('first', 2);
+      await d.engine.announce(first.link, true); // nothing sent before: full
+      d.clock += HEAD_SETTLE_MS;
+      const second: Port = d.port('second', 2);
+      await d.engine.announce(second.link);
+      expect((JSON.parse(first.sent[0].payload) as HeadBody).Keys.length).assertEqual(40);
+      expect((JSON.parse(second.sent[0].payload) as HeadBody).Deleted.join(',')).assertEqual('old1');
+      expect((JSON.parse(second.sent[0].payload) as HeadBody).Keys.length).assertEqual(40);
+      done();
+    });
+
+    it('aRemovedPeersNextPromotedHeadIsFull', 0, async (done: Function) => {
+      const d: Device = new Device();
+      d.entries = [e('a', 1)];
+      d.tombstones = ['old1'];
+      const ip: Port = d.port('ip', 2);
+      await d.engine.announce(ip.link);
+      d.clock += HEAD_SETTLE_MS;
+      d.engine.forgetPeer(ip.link.peer.id);
+      const ble: Port = d.port('ble', 2);
+      await d.engine.announce(ble.link, true);
+      expect((JSON.parse(ble.sent[0].payload) as HeadBody).Deleted.join(',')).assertEqual('old1');
+      done();
+    });
+
+    it('aDeltaHeadDeletesOnlyWhatItListsAndAsksForWhatIsMissing', 0, async (done: Function) => {
+      const d: Device = new Device();
+      d.entries = [e('a', 1), e('b', 2), e('c', 3)];
+      const port: Port = d.port('ble', 2);
+      await d.engine.onHead(port.link, headJson(['n'], [9], ['b']));
+      await flush();
+      expect(d.keys()).assertEqual('a,c');
+      expect(port.ofType('history_request')[0].keys().join(',')).assertEqual('n');
+      done();
+    });
+  });
+
+  describe('HeadMarks', () => {
+    it('noHeadSentMeansAFullHead', 0, () => {
+      expect(new HeadMarks().deltaBase('p', 100000)).assertNull();
+    });
+
+    it('aHeadWhoseLinkClosedSoonAfterCountsAsNotReceived', 0, () => {
+      const marks: HeadMarks = new HeadMarks();
+      marks.sent('p', 'ip', 7, 1000);
+      marks.closed('ip', 6000);
+      expect(marks.deltaBase('p', 60000)).assertNull();
+    });
+
+    it('aHeadWhoseLinkStayedOpenLongEnoughIsTheBase', 0, () => {
+      const marks: HeadMarks = new HeadMarks();
+      marks.sent('p', 'ip', 7, 1000);
+      expect(marks.deltaBase('p', 1000 + HEAD_SETTLE_MS - 1)).assertNull();
+      expect(marks.deltaBase('p', 1000 + HEAD_SETTLE_MS)).assertEqual(7);
+      marks.closed('ip', 1000 + HEAD_SETTLE_MS);
+      expect(marks.deltaBase('p', 500000)).assertEqual(7);
+    });
+
+    it('aNewerHeadOnAnotherLinkReplacesTheMark', 0, () => {
+      const marks: HeadMarks = new HeadMarks();
+      marks.sent('p', 'ip', 7, 1000);
+      marks.sent('p', 'ble', 9, 30000);
+      marks.closed('ip', 31000);
+      expect(marks.deltaBase('p', 32000)).assertNull();
+      expect(marks.deltaBase('p', 30000 + HEAD_SETTLE_MS)).assertEqual(9);
+      marks.closed('ble', 35000);
+      expect(marks.deltaBase('p', 90000)).assertNull();
+    });
+
+    it('forgettingAPeerClearsOnlyItsMark', 0, () => {
+      const marks: HeadMarks = new HeadMarks();
+      marks.sent('p', 'ip', 7, 1000);
+      marks.sent('q', 'ip2', 3, 1000);
+      marks.forget('p');
+      expect(marks.deltaBase('p', 100000)).assertNull();
+      expect(marks.deltaBase('q', 100000)).assertEqual(3);
+    });
+  });
+
+  describe('DeletedEntries.forHead', () => {
+    it('withNoMarkListsTheNewestUpToTheLimit', 0, () => {
+      const got: DeletedForHead = tombstonesForHead(records(['a', 'b', 'c']), 2, null, 2);
+      expect(got.keys.join(',')).assertEqual('c,b');
+      expect(got.mark).assertEqual(2);
+    });
+
+    it('sinceAMarkListsOnlyTheKeysAppendedAfterIt', 0, () => {
+      // 'a' was loaded, 'b' and 'c' appended this run (mark 2); 'b' after mark 1.
+      expect(tombstonesForHead(records(['a', 'b', 'c']), 2, 1, 500).keys.join(',')).assertEqual('c');
+      expect(tombstonesForHead(records(['a', 'b', 'c']), 2, 2, 500).keys.length).assertEqual(0);
+      expect(tombstonesForHead(records(['a', 'b', 'c']), 2, 0, 1).keys.join(',')).assertEqual('c');
+    });
+
+    it('trimmedRecordsDoNotShiftWhatIsNew', 0, () => {
+      // 2 appended since the mark, though the oldest were dropped meanwhile.
+      expect(tombstonesForHead(records(['x', 'y']), 10, 8, 500).keys.join(',')).assertEqual('y,x');
     });
   });
 }
