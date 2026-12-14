@@ -82,7 +82,7 @@ public sealed partial class ClipLinkEngine
             if (peripheral != null)
             {
                 peripheral.CentralArrived -= OnCentralArrived;
-                try { peripheral.Advertise(false); } catch (Exception) { /* stopping */ }
+                try { peripheral.Advertise(null); } catch (Exception) { /* stopping */ }
             }
         }
     }
@@ -100,7 +100,7 @@ public sealed partial class ClipLinkEngine
             else if (scanning) central.StopScan();
             TraceBleCandidates(candidates, scan, now);
         }
-        if (peripheral != null) AdvertiseTick(peripheral);
+        if (peripheral != null) AdvertiseTick(peripheral, now);
         DrainTick(now);
         StandbyTick(now);
         ipLinks.Tick(now);

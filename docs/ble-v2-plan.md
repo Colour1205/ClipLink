@@ -25,8 +25,13 @@ Branch `feature/ble-fallback`. `W:` = `windows/ClipLink`, `H:` = `mobile/harmony
 - `GattServiceProvider` for service `81060000-…`:
   - Rx `81060002`: WriteWithoutResponse, Plain;
   - Tx `81060003`: Notify, Plain;
-  - `StartAdvertising(IsConnectable=true, IsDiscoverable=true)`, as in the field test that worked. Debug builds can try `false` without a rebuild: `ClipLink.exe --advert-discoverable false`.
-- The advert is **tokenless**. Flags (3) + 128-bit UUID list (18) = 21 bytes, and 128-bit service data with a 6-byte token is 24 more, which doesn't fit in 31. `ServiceData` has no scan-response control. A readable token characteristic costs a connection, which Ident costs anyway, so there isn't one.
+  - `StartAdvertising(IsConnectable=true, IsDiscoverable=true, ServiceData=token)`. Debug builds can try `IsDiscoverable=false` without a rebuild: `ClipLink.exe --advert-discoverable false`.
+- The advert **carries the token** (ble-wire §4, from this PC's own key in use) as `ServiceData`. The PC advert is whatever Windows builds plus an AD `0x21` section with the ClipLink UUID and the token (ble-wire §2). Field result (Windows 11 26200, Intel AX200):
+  - With no `ServiceData`, Windows lists every published GATT service's UUID (here `0x180A`, another app's 128-bit service and ClipLink's), which overflows 31 bytes: the status stays Aborted and nothing is on air.
+  - With `ServiceData`, the status still reads Aborted (sometimes StartedWithoutAllAdvertisementData), but the advert is on air and connectable, with the `0x21` section. The ClipLink UUID may be missing from the UUID lists.
+  - The PC uses a rotating private address.
+- Scanners must not rely on the UUID list or a service-UUID scan filter, and read service data from the raw advert bytes (HarmonyOS mislabels 128-bit keys in `serviceDataMap`).
+- The token changes with the salt (`AdvertSalt`: about every 10 minutes, never while a central is connected, and at each new start) or the key in use; a new token restarts the advert (`AdvertPlan`).
 - It advertises while all of these hold:
   - Bluetooth switch on;
   - radio on;
@@ -34,7 +39,8 @@ Branch `feature/ble-fallback`. `W:` = `windows/ClipLink`, `H:` = `mobile/harmony
   - `BleKeys.KeyInUse != null`;
   - at least one trusted, unblocked peer with keys.
 - The PC is on mains power, so it advertises whether or not anything is a candidate.
-- Restart the advert on `AdvertisementStatusChanged` Aborted or StoppedWithError (next 1 s tick), on radio On, and on resume from sleep. Nothing more.
+- Aborted and StartedWithoutAllAdvertisementData count as running. The advert starts again (next 1 s tick) when the status is Stopped or StoppedWithError, when the radio turns on, and when the PC resumes from sleep (`AdvertResets`). Since a lost advert also reads Aborted, one that reads Aborted with no central connected is restarted every 60 s (`AdvertPlan.Recheck`). Only a `StartAdvertising` or provider creation that throws is a failure; 3 throwing starts in a row make the provider again.
+- Never read the PC's own advert address.
 
 **Phone discovery.**
 - `BleAddressBook` (new, persisted in Preferences, 24 h TTL, 16 entries) maps `address -> deviceId`. An entry is written only after Ident succeeds.
@@ -137,7 +143,7 @@ Unchanged. The new IP link is deferred until proven (`LinkPrecedence.Decide` Def
 | Address book | 24 h, 16 entries, persisted |
 | Dual-send threshold | encrypted line ≤ 4 KiB; deletes always |
 | Transport icon debounce | IP shown after 3 s proven |
-| Advert restart | next 1 s tick, on radio On, on resume |
+| Advert restart | next 1 s tick, on radio On, on resume, every 60 s while Aborted with no central |
 
 ## 4. Wire changes (docs/ble-wire.md new §10, vectors)
 
@@ -165,8 +171,8 @@ Advert bytes, Ident, segments, UUIDs and the stream start are **byte-identical**
    - It gets no `history_head`, `history_request`, file asks or `ble_key` until promotion.
    - Promotion sends `history_head`.
 5. **§2 note.**
-   - A Windows peripheral advert is the platform's: flags + complete 128-bit UUID list, no service data, so it is tokenless.
-   - Scanners already accept any flags and treat no service data as tokenless.
+   - A Windows peripheral advert is the platform's packet plus a `0x21` section with the ClipLink UUID and the PC's token; the ClipLink UUID may be missing from the UUID lists.
+   - Scanners accept any flags, find the PC by its service data, and read it from the raw bytes.
 6. **§6 V table row.**
    - Windows peripheral Tx: `GattSubscribedClient.MaxNotificationSize`, re-read before each notify.
    - Rx packet size is the central's.
@@ -213,7 +219,7 @@ Vectors (`docs/tools/ble_vectors.py` -> `docs/ble-vectors.json`), a new block:
 
 | File | Change |
 |---|---|
-| `ble/BleController.ets` | Central candidate (:170-171): drop `fallback.isQuiet(id)`, use `!host.hasBleLink(id)` in place of `!host.hasLink(id)`. `sighted` (:182-204): use `BleAddressBook`; remove the pre-dial `quietAddress` (:193). The key-order rule (:202) applies to token matches only. `dial`: the drop check uses `hasBleLink`. `handOver` ok -> `book.learn`. `duty.urgent()` on IP loss with no standby and on BLE drop. The advert path keeps `isQuiet` (secondary). |
+| `ble/BleController.ets` | Central candidate (:170-171): drop `fallback.isQuiet(id)`, use `!host.hasBleLink(id)` in place of `!host.hasLink(id)`. `sighted` (:182-204): use `BleAddressBook`; remove the pre-dial `quietAddress` (:193). The key-order rule (:202) applies to token matches only, and only while this phone's own advert is on air (both sides can dial); otherwise a token match (the PC's advert) is dialled at once. `dial`: the drop check uses `hasBleLink`. `handOver` ok -> `book.learn`. `duty.urgent()` on IP loss with no standby and on BLE drop. The advert path keeps `isQuiet` (secondary). |
 | `ble/BleAddressBook.ets` **new, pure + store** | `learn`, `owner`, `forget(deviceId)` on unpair; 24 h TTL, 16 entries, Preferences. |
 | `ble/BleHost.ets`, `ble/BleAppWiring.ets` (:36-41) | `hasBleLink`; `reserveBle`/`releaseBle` on a new `bleDialing` set, separate from `connectingTo`. |
 | `ble/BleGattClient.ets` | `CONNECT_TIMEOUT_MS` 6000 (:110). `askMtu` (:222-228): log the result and any error code (today it is swallowed), retry once on 2900011, keep `BLEMtuChange` updating V. Before vs after discovery is a field test. |
@@ -268,7 +274,7 @@ Vectors (`docs/tools/ble_vectors.py` -> `docs/ble-vectors.json`), a new block:
 
 ## 9. Field test script
 JENNIE + SGT-AL10, BT headphones on A2DP throughout, ClipLink page visible, hdc hilog + PC console with timestamps.
-1. **Advert probe.** WWR-only Rx accepted? With `--advert-discoverable false` (debug), is the UUID still on air and does the phone filter match? Is the address public, and stable across restarts? Does the advert continue while a central is connected?
+1. **Advert probe.** WWR-only Rx accepted? With `--advert-discoverable false` (debug), is the `0x21` service data still on air? Does the token in it match the PC's key, and change at a restart? Does the advert continue while a central is connected?
 2. Wi-Fi on, page shown: `standby parked` on both sides within 3 s; `mtu=` logged on both (expect ≥ 185); the device row shows IP.
 3. Copy on the PC: goes over TCP, plus the dual-send line on BLE.
 4. **Phone Wi-Fi off.** `netLost` -> promoted in under 200 ms; the PC logs `ip_lost recv`. A copy within 100 ms of Wi-Fi off arrives in under 1 s, both ways. **Pass: the first copy after Wi-Fi off arrives in under 1 s.**
@@ -284,7 +290,8 @@ JENNIE + SGT-AL10, BT headphones on A2DP throughout, ClipLink page visible, hdc 
 ## 10. Risks and open questions
 - **MTU.** The cause of the field "23" is unknown: maybe Windows read `MaxPduSize` before the exchange, maybe `setBLEMtu` failed silently. Log first; test requesting before discovery only if V stays at 20. At V=20, text and pings still work and `LinkRate` shrinks the picture cap.
 - **Rx WWR-only.** If Windows or HarmonyOS refuses it, add `Write` and `Respond()` on the server.
-- **`IsDiscoverable`** may put the PC name on air. The default is `true` (field-proven). Adopt `false` only if step 1 shows the UUID stays on air and the phone's filtered scan still matches; otherwise accept the name and note it in the privacy section. A public PC address is trackable; accepted for a desktop.
+- **`IsDiscoverable`** puts the PC name in the scan response. The default is `true` (field-proven). Adopt `false` only if step 1 shows the service data stays on air; otherwise accept the name and note it in the privacy section. The PC address rotates.
+- **A real abort reads like a working advert.** Aborted counts as running, so an advert the radio lost can't be told from one on air. Radio on and resume restart it, and an Aborted advert with no central restarts every 60 s, so a loss with no event behind it lasts at most a minute. Check in field step 10.
 - **Windows can't kick a central.** A stranger holds a session until it leaves. Accepted.
 - **Local address on HarmonyOS.** Whether the TCP socket's local address can be read and tied to a `netHandle` needs checking. The fallback is to close all LAN IP links on `netLost` (BLE carries traffic, and IP reconnects).
 - **Standby cost.** A2DP coexistence and battery are field step 12. If it costs too much, request a low-power connection interval on standby and high power on promotion (`updateConnectionParam`), later.

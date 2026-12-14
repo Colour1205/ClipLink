@@ -70,4 +70,24 @@ public class BleAdvertTests
         otherUuid[0] ^= 0xFF;
         Assert.Null(AdvertPackets.TokenFromServiceData(otherUuid));
     }
+
+    // A PC advert as a phone captured it (advert and scan response joined):
+    // Windows' flags, 0x180A, another app's 128-bit service and the ClipLink
+    // 0x21 service data with the token; the ClipLink UUID list is missing.
+    private const string CapturedPcAdvert =
+        "02011a" + "03030a18" + "110724e67fa88ab71c8e7d423e7ecd501d3e"
+        + "1721" + "69fe7bab6424549a0946c4e600000681" + "a1b2c36a8b76";
+
+    [Fact]
+    public void The_token_is_read_from_a_captured_pc_advert()
+    {
+        byte[] raw = Convert.FromHexString(CapturedPcAdvert);
+        byte[]? token = null;
+        for (int at = 0; at + 1 < raw.Length && raw[at] > 0; at += 1 + raw[at])
+        {
+            if (raw[at + 1] == AdvertPackets.ServiceData128Type) token = AdvertPackets.TokenFromServiceData(raw.AsSpan(at + 2, raw[at] - 1));
+        }
+        Assert.Equal("a1b2c36a8b76", ToHex(token!));
+        Assert.True(AdvertToken.Matches(Get("advert").Hex("key"), token));
+    }
 }

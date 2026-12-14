@@ -9,53 +9,71 @@ namespace ClipLink.Bluetooth;
 // the ClipLink GATT service (Rx write without response, Tx notify, both
 // open) advertised connectable through GattServiceProvider, so phones that
 // can't advertise find this PC and dial it. Each GattSession is one central
-// with a WinServerLink of its own (ServerSessions). Advertise(true) runs every
-// engine tick, so an advert the platform stopped (Aborted,
-// the radio off and on again, sleep) starts again within a second; a provider
-// that keeps failing is let go of and made again.
+// with a WinServerLink of its own (ServerSessions).
+//
+// The advert carries the engine's token as the service's ServiceData (AD
+// 0x21, docs/ble-wire.md section 2). Without it Windows puts every published
+// GATT service's UUID in the packet, which overflows and never goes on air.
+// With it the advert is on air even while the status reads Aborted, so
+// Aborted counts as on air (AdvertPlan); only a start that throws is a
+// failure. Advertise runs every engine tick, so an advert the platform
+// stopped starts again within a second, and a new token restarts it; a
+// provider whose start keeps throwing is let go of and made again. Since
+// Aborted can't be told from a lost advert, radio on and resume restart it
+// (AdvertResets), and AdvertPlan restarts an Aborted one with no central
+// every minute.
 internal sealed class WinGattServer : IBlePeripheral, IDisposable
 {
     private static readonly TimeSpan AdapterRecheck = TimeSpan.FromSeconds(30);
-    // Ticks in a row the advert fails before the provider is made again.
+    // Throwing starts in a row before the provider is made again.
     private const int FailuresBeforeRemake = 3;
 
-    private sealed record Server(GattServiceProvider Provider, GattLocalCharacteristic Rx, GattLocalCharacteristic Tx);
+    private sealed record Server(GattServiceProvider Provider, GattLocalCharacteristic Rx, GattLocalCharacteristic Tx)
+    {
+        public AdvertPlan Plan { get; } = new();
+    }
 
     // Whether the advert asks to be discoverable: true, as in the field test
-    // that worked (it keeps the service UUID on air); debug builds can try
-    // false (--advert-discoverable false).
+    // that worked; debug builds can try false (--advert-discoverable false).
     private readonly bool discoverable;
     private readonly object gate = new();
     private readonly BleTrace trace = new();
     private readonly ServerSessions sessions = new();
+    private readonly AdvertResets resets = new();
     private Server? server;
     private bool creating;
-    private bool wanted;
+    private byte[]? wanted;
     private int failures;
     // No provider is made before this (an adapter that can't, or a failed try).
     private DateTime? createAfter;
     private volatile bool supported = true;
 
-    public WinGattServer(bool discoverable = true) => this.discoverable = discoverable;
+    public WinGattServer(bool discoverable = true)
+    {
+        this.discoverable = discoverable;
+        resets.Reset += OnAdvertReset;
+    }
 
     public bool Supported => supported;
 
+    public bool HasCentral => sessions.Links().Count > 0;
+
     public event Action<IBleServerLink>? CentralArrived;
 
-    public void Advertise(bool on)
+    public void Advertise(byte[]? token)
     {
         Server? ready;
         lock (gate)
         {
-            wanted = on;
+            wanted = token;
             ready = server;
-            if (on && ready == null && !creating && (createAfter is not { } after || DateTime.UtcNow >= after))
+            if (token != null && ready == null && !creating && (createAfter is not { } after || DateTime.UtcNow >= after))
             {
                 creating = true;
                 _ = Task.Run(CreateAsync);
             }
         }
-        if (ready != null) Apply(ready, on);
+        if (ready != null) Apply(ready, token);
     }
 
     public void Dispose()
@@ -63,39 +81,81 @@ internal sealed class WinGattServer : IBlePeripheral, IDisposable
         Server? old;
         lock (gate)
         {
-            wanted = false;
+            wanted = null;
             old = server;
             server = null;
         }
+        resets.Reset -= OnAdvertReset;
+        resets.Dispose();
         if (old != null) Release(old);
         foreach (var link in sessions.Links()) link.Drop();
     }
 
-    private void Apply(Server ready, bool on)
+    private void Apply(Server ready, byte[]? token)
     {
-        bool failed;
-        try
+        bool failed = false;
+        lock (ready.Plan)
         {
-            var status = ready.Provider.AdvertisementStatus;
-            bool running = status == GattServiceProviderAdvertisementStatus.Started
-                || (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 18362) && status == GattServiceProviderAdvertisementStatus.StartedWithoutAllAdvertisementData);
-            failed = on && status == GattServiceProviderAdvertisementStatus.Aborted;
-            if (on && !running)
+            try
             {
-                ready.Provider.StartAdvertising(new GattServiceProviderAdvertisingParameters { IsConnectable = true, IsDiscoverable = discoverable });
-                trace.Changed("start", $"advert starting (was {status}, discoverable={discoverable})");
+                var status = ready.Provider.AdvertisementStatus;
+                switch (ready.Plan.Next(token, StateOf(status), HasCentral))
+                {
+                    case AdvertStep.Start:
+                        Start(ready, token!, status);
+                        break;
+                    case AdvertStep.Restart:
+                        ready.Provider.StopAdvertising();
+                        ready.Plan.Stopped();
+                        Start(ready, token!, status);
+                        break;
+                    case AdvertStep.Stop:
+                        ready.Provider.StopAdvertising();
+                        ready.Plan.Stopped();
+                        break;
+                }
             }
-            else if (!on && status != GattServiceProviderAdvertisementStatus.Stopped && status != GattServiceProviderAdvertisementStatus.Created)
+            catch (Exception ex)
             {
-                ready.Provider.StopAdvertising();
+                failed = true;
+                trace.Changed("start", $"advert can't start: {ex.GetType().Name}: {ex.Message}");
             }
-        }
-        catch (Exception ex)
-        {
-            failed = true;
-            trace.Changed("start", $"advert can't start: {ex.GetType().Name}: {ex.Message}");
         }
         if (KeepsFailing(ready, failed)) Remake(ready);
+    }
+
+    private void Start(Server ready, byte[] token, GattServiceProviderAdvertisementStatus was)
+    {
+        ready.Provider.StartAdvertising(new GattServiceProviderAdvertisingParameters
+        {
+            IsConnectable = true,
+            IsDiscoverable = discoverable,
+            ServiceData = token.AsBuffer(),
+        });
+        ready.Plan.Started(token);
+        trace.Changed("start", $"advert starting (was {was}, discoverable={discoverable})");
+    }
+
+    // Aborted and StartedWithoutAllAdvertisementData are on air: with service
+    // data set Windows reports them for an advert that works. Aborted is also
+    // what a lost advert reads, so it is only Unconfirmed.
+    private static AdvertState StateOf(GattServiceProviderAdvertisementStatus status) => status switch
+    {
+        GattServiceProviderAdvertisementStatus.Created => AdvertState.Idle,
+        GattServiceProviderAdvertisementStatus.Started
+            or GattServiceProviderAdvertisementStatus.StartedWithoutAllAdvertisementData => AdvertState.Running,
+        GattServiceProviderAdvertisementStatus.Aborted => AdvertState.Unconfirmed,
+        _ => AdvertState.Stopped,
+    };
+
+    // The next tick restarts the advert.
+    private void OnAdvertReset(string why)
+    {
+        Server? ready;
+        lock (gate) ready = server;
+        if (ready == null) return;
+        lock (ready.Plan) ready.Plan.Stopped();
+        trace.Changed("reset", $"advert restarts after {why}");
     }
 
     // Counts the ticks in a row ready failed; true when it is to be let go of.
@@ -114,7 +174,7 @@ internal sealed class WinGattServer : IBlePeripheral, IDisposable
 
     private void Remake(Server old)
     {
-        trace.Changed("create", $"the advert failed {FailuresBeforeRemake} times - making the GATT server again");
+        trace.Changed("create", $"the advert failed to start {FailuresBeforeRemake} times - making the GATT server again");
         Release(old);
         foreach (var link in sessions.Links()) link.Drop(); // on the old service
     }
@@ -139,6 +199,12 @@ internal sealed class WinGattServer : IBlePeripheral, IDisposable
         Server? made = null;
         try
         {
+            if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 18362))
+            {
+                supported = false;
+                trace.Changed("create", "this Windows can't put service data in a GATT advert - not advertising");
+                return;
+            }
             var adapter = await BluetoothAdapter.GetDefaultAsync();
             if (adapter == null || !adapter.IsPeripheralRoleSupported)
             {
@@ -147,6 +213,7 @@ internal sealed class WinGattServer : IBlePeripheral, IDisposable
                 return;
             }
             supported = true;
+            resets.Watch(await adapter.GetRadioAsync());
             made = await MakeServer();
         }
         catch (Exception ex)
@@ -155,16 +222,16 @@ internal sealed class WinGattServer : IBlePeripheral, IDisposable
         }
         finally
         {
-            bool on;
+            byte[]? token;
             lock (gate)
             {
                 creating = false;
                 failures = 0;
                 if (made != null) server = made;
                 createAfter = made == null ? DateTime.UtcNow + AdapterRecheck : null;
-                on = wanted;
+                token = wanted;
             }
-            if (made != null) Apply(made, on);
+            if (made != null) Apply(made, token);
         }
     }
 

@@ -40,6 +40,7 @@ import bleFallbackTest from './BleFallback.test';
 import bleGateTest from './BleGate.test';
 import bleStandbyTest from './BleStandby.test';
 import bleCentralTest from './BleCentral.test';
+import bleScanTest from './BleScan.test';
 import linkWorkTest from './LinkWork.test';
 
 export default function testsuite() {
@@ -85,5 +86,6 @@ export default function testsuite() {
   bleGateTest();
   bleStandbyTest();
   bleCentralTest();
+  bleScanTest();
   linkWorkTest();
 }

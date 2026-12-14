@@ -21,7 +21,7 @@ import { tokenOwner } from './AdvertToken';
 import { BleTrace } from './BleTrace';
 import { traceMatch } from './BleMatchTrace';
 import { BleAddressBook } from './BleAddressBook';
-import { CandidateChecks, TokenlessDial, centralCandidates, tokenlessDial } from './BleCandidates';
+import { CandidateChecks, TokenlessDial, centralCandidates, tokenDialNow, tokenlessDial } from './BleCandidates';
 import { BleKeyRing } from '../identity/BleKeyRing';
 import { BleFallback } from '../networking/BleFallback';
 import { BleBackoff } from '../networking/BleBackoff';
@@ -58,6 +58,8 @@ export class BleController implements Startable {
   // at its next step and undoes what it set up.
   private generation: number = 0;
   private dialing: boolean = false;
+  // This phone's own advert is on air, as of the last match.
+  private advertising: boolean = false;
   private evaluating: boolean = false;
   private timer: number = -1;
   private setups: Set<SetupResult> = new Set<SetupResult>();
@@ -199,6 +201,7 @@ export class BleController implements Startable {
     const quiet: boolean = trusted.some((id: string) => ring.hasBothKeys(id) && this.fallback.isQuiet(id)
       && !this.backoff.isBackedOff(id) && !this.host.hasLink(id));
     const advert: Uint8Array | null = quiet ? ring.ownInUse() : null;
+    this.advertising = advert !== null;
     await this.radio.advertise(advert, this.dialing);
     if (!this.live(run)) return;
     const scan: boolean = this.duty.wanted(this.candidates.length > 0) && !this.dialing;
@@ -227,8 +230,8 @@ export class BleController implements Startable {
     if (owner === null) return;
     this.tokenless.tokenSeen();
     this.duty.hit();
-    // The larger key dials, as on IP; the other waits for the dial fallback.
-    if (owner >= this.host.ownDeviceId() && !this.dialFallback.due(owner)) return;
+    const due = (id: string): boolean => this.dialFallback.due(id);
+    if (!tokenDialNow(owner, this.host.ownDeviceId(), this.advertising, due)) return;
     await this.dial(sighting.deviceId, owner);
   }
 

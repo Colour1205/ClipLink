@@ -21,6 +21,12 @@ public interface IBlePeripheral
     // before any of its packets, so a handler that attaches at once misses none.
     event Action<IBleServerLink>? CentralArrived;
 
-    // Idempotent. On also restarts an advert the platform stopped.
-    void Advertise(bool on);
+    // Whether a central is connected now (the advert token then stays).
+    bool HasCentral { get; }
+
+    // Idempotent. token: the 6-byte advert token to put on air as the
+    // ClipLink service data, or null for no advert. A different token
+    // restarts the advert; the same one restarts an advert the platform
+    // stopped.
+    void Advertise(byte[]? token);
 }

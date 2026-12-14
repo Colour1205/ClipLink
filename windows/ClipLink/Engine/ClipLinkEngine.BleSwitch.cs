@@ -18,7 +18,7 @@ public sealed partial class ClipLinkEngine
         if (on) WakeBle();
         else
         {
-            try { options.BlePeripheral?.Advertise(false); } catch (Exception) { /* the next tick tries */ }
+            try { options.BlePeripheral?.Advertise(null); } catch (Exception) { /* the next tick tries */ }
             CloseBleLinks();
         }
     }

@@ -11,13 +11,22 @@ namespace ClipLink.EngineTests;
 // The fake GATT server the engine advertises with: a test hands it a central.
 internal sealed class FakePeripheral : IBlePeripheral
 {
-    public volatile bool Advertising;
+    private volatile byte[]? token;
+
+    // The token on air now, null when not advertising.
+    public byte[]? Token => token;
+
+    public bool Advertising => token != null;
+
+    public volatile bool Connected;
 
     public bool Supported => true;
 
+    public bool HasCentral => Connected;
+
     public event Action<IBleServerLink>? CentralArrived;
 
-    public void Advertise(bool on) => Advertising = on;
+    public void Advertise(byte[]? token) => this.token = token;
 
     public void Arrive(IBleServerLink link) => CentralArrived?.Invoke(link);
 }

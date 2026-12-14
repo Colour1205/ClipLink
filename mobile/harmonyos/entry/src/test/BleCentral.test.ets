@@ -1,6 +1,7 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { BOOK_MAX, BOOK_TTL_MS, BleAddressBook, BookStore } from '../main/ets/ble/BleAddressBook';
-import { CandidateChecks, TokenlessDial, centralCandidates, tokenlessDial, whyNot } from '../main/ets/ble/BleCandidates';
+import { CandidateChecks, TokenlessDial, centralCandidates, tokenDialNow, tokenlessDial,
+  whyNot } from '../main/ets/ble/BleCandidates';
 import { BleDialReservations } from '../main/ets/ble/BleDialReservations';
 import { BleBackoff } from '../main/ets/networking/BleBackoff';
 import { BleScanDuty, CONTINUOUS_MS, DUTY_WINDOW_MS } from '../main/ets/networking/BleScanDuty';
@@ -95,6 +96,22 @@ export default function bleCentralTest() {
       expect(tokenlessDial('CC', ['pc'], book, budget).dial).assertFalse();
       clock.t += TOKENLESS_EVERY_MS;
       expect(tokenlessDial('CC', ['pc'], book, budget).dial).assertTrue();
+    });
+
+    it('aLargerPeersTokenIsDialledAtOnceWhileThePhoneIsNotAdvertising', 0, () => {
+      let asked: number = 0;
+      const due = (id: string): boolean => { asked++; return false; };
+      expect(tokenDialNow('peer-zz', 'peer-aa', false, due)).assertTrue();
+      expect(asked).assertEqual(0);
+    });
+
+    it('whileAdvertisingALargerPeersTokenWaitsForTheDialFallback', 0, () => {
+      expect(tokenDialNow('peer-zz', 'peer-aa', true, (id: string): boolean => false)).assertFalse();
+      expect(tokenDialNow('peer-zz', 'peer-aa', true, (id: string): boolean => id === 'peer-zz')).assertTrue();
+    });
+
+    it('aSmallerPeersTokenIsAlwaysDialled', 0, () => {
+      expect(tokenDialNow('peer-aa', 'peer-zz', true, (id: string): boolean => false)).assertTrue();
     });
 
     it('aFailedIdentQuietsTheAddress', 0, () => {

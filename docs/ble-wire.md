@@ -46,7 +46,25 @@ Through platform APIs the service data value is just the 6 token bytes (Android 
 
 A scanner reads a token only when the service data UUID is the ClipLink UUID and the value is exactly 6 bytes. Anything else is treated as tokenless.
 
-**Windows peripheral advert (tokenless).** A Windows PC advertises through `GattServiceProvider.StartAdvertising`, and the platform builds the packet: its own flags and the ClipLink service UUID in a 128-bit UUID list, with no service data. So a Windows advert carries no token. Flags (3) and the UUID list (18) take 21 of the 31 bytes, and the 24-byte service data won't fit beside them; Windows offers no way to put it in the scan response. If `IsDiscoverable` is true the platform may add the PC's name; scanners ignore it. Scanners already accept any flags value and treat an advert with no ClipLink service data as tokenless (above). Who sent a tokenless advert is found by Ident (section 5); a scanner may use a remembered address to pick which key to try first.
+**Windows peripheral advert.** A Windows PC advertises through `GattServiceProvider.StartAdvertising` with `IsConnectable` and `IsDiscoverable` true and `ServiceData` = its 6-byte token (section 4). Windows builds the packets itself, so they don't follow the tables above:
+
+- The advert holds Windows' own flags (seen: `1a`) and the UUID lists Windows chooses, which may include other apps' GATT services (seen: `0x180A` and a third-party 128-bit UUID), plus a `0x21` section with the ClipLink UUID (LE) ‖ token. Advert and scan response together, as a scanner reports them, for example:
+
+  ```
+  02 01 1a                                   flags
+  03 03 0a18                                 16-bit UUIDs: 0x180A
+  11 07 24e67fa88ab71c8e7d423e7ecd501d3e     128-bit UUIDs: another app's service
+  17 21 69fe7bab6424549a0946c4e600000681     service data: ClipLink UUID (LE)
+        a1b2c36a8b76                         token
+  ```
+
+- **The ClipLink UUID may be missing from every UUID list.** Scanners find a PC by its `0x21` section, not by a UUID list or a scan filter on the service UUID.
+- The PC name goes in the scan response; scanners ignore it.
+- The address is a rotating private address. Neither side may rely on it staying the same, and the PC never reads its own.
+- Without `ServiceData` Windows puts every published service's UUID in the advert, which overflows 31 bytes: the status stays `Aborted` and nothing goes on air. With it the advert is on air and connectable even while the status reads `Aborted` (or `StartedWithoutAllAdvertisementData`), so those count as running. Only a `StartAdvertising` that throws is a failure. A lost advert also reads `Aborted`, so the PC restarts it on radio on, on resume, and every 60 s while it reads `Aborted` with no central connected.
+- A PC with no key in use doesn't advertise.
+
+**Reading service data.** HarmonyOS `ScanResult.serviceDataMap` reports 128-bit service data under a wrong key (the 16-bit form `81060000-0000-1000-8000-00805F9B34FB`). A HarmonyOS scanner reads the token from the raw bytes (`ScanResult.data`, advert and scan response joined) by walking the length-type sections for a `0x21` one, and falls back to the map. On Windows the `0x21` data section already holds UUID ‖ token. A phone scanner uses one empty filter (`[{}]`; an empty array is refused) and keeps a connectable result only if it carries a ClipLink token, or, for a phone that advertises properly, has the ClipLink UUID in its UUID list (tokenless).
 
 ## 3. BLE key
 

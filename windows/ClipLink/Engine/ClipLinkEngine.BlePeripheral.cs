@@ -5,17 +5,24 @@ namespace ClipboardDaemon.Engine;
 // The BLE peripheral side (docs/ble-v2-plan.md, section 2): this PC
 // advertises the ClipLink service and phones dial it, since many phones can't
 // put an advert on air. It advertises while the Bluetooth switch is on, this
-// PC has a key in use and a trusted, unblocked device has BLE keys. A central
+// PC has a key in use and a trusted, unblocked device has BLE keys. The
+// advert carries this PC's token (docs/ble-wire.md, section 4) as service
+// data; a new salt (AdvertSalt) or key gives a new token, which restarts it. A central
 // that arrives runs Ident as the peripheral, then the ordinary handshake
 // (strangers refused, the device must be the one Ident found), and its link
 // registers like any other: into the map, or parked beside IP as the standby.
 public sealed partial class ClipLinkEngine
 {
-    private void AdvertiseTick(IBlePeripheral peripheral)
+    private readonly AdvertSalt advertSalt = new();
+
+    private void AdvertiseTick(IBlePeripheral peripheral, DateTime now)
     {
-        bool want = WantsAdvert();
-        peripheral.Advertise(want);
-        bleTrace.Changed("advert", $"advert={Flag(want)}{(peripheral.Supported ? "" : " (no peripheral role)")}");
+        byte[]? token = WantsAdvert() && BleKeys.KeyInUse is { } key
+            ? AdvertToken.Make(key, advertSalt.Current(now, peripheral.HasCentral))
+            : null;
+        if (token == null) advertSalt.Reset();
+        peripheral.Advertise(token);
+        bleTrace.Changed("advert", $"advert={Flag(token != null)}{(peripheral.Supported ? "" : " (no peripheral role)")}");
     }
 
     private bool WantsAdvert()

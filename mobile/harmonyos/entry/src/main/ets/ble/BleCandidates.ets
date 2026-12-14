@@ -44,3 +44,13 @@ export function tokenlessDial(address: string, candidates: string[], book: BleAd
   if (owner !== null) return { dial: candidates.includes(owner), owner: owner };
   return { dial: budget.take(), owner: null };
 }
+
+// A token match to `owner`. While this phone advertises, both sides can dial,
+// so the larger key dials, as on IP, and the other waits for the dial
+// fallback. While it doesn't (a PC's advert seen from a busy phone), nobody
+// else will dial: dial at once.
+export function tokenDialNow(owner: string, ownId: string, advertising: boolean,
+  fallbackDue: (deviceId: string) => boolean): boolean {
+  if (!advertising || owner < ownId) return true;
+  return fallbackDue(owner);
+}
