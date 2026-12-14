@@ -9,7 +9,9 @@ namespace ClipboardDaemon.Networking;
 //
 // The lines are what the StreamReader gave, so nothing on the wire changes:
 // ReadLineAsync ends a line at "\n", "\r" or "\r\n" (every build sends
-// "\n" or "\r\n"), and a last line with no ending is still a line.
+// "\n" or "\r\n"), and a last line with no ending is still a line, unless
+// DropsUnendedLast (a BLE stream: one that ends mid-line was cut off by a
+// lost packet, and its tail is not a line).
 // ReadHandshakeLineAsync keeps the handshake's own rules (see there).
 //
 // One reader per stream, used by one caller at a time: the handshake, then
@@ -30,6 +32,13 @@ public sealed class LineReader : IDisposable
     // Every byte read from the stream so far, lines finished or not. Safe to
     // read from another thread (the heartbeat's).
     public long BytesRead => Interlocked.Read(ref bytesRead);
+
+    // At the end of the stream, bytes after the last line ending are dropped
+    // (counted in DroppedBytes) instead of handed out as a line.
+    public bool DropsUnendedLast { get; init; }
+
+    // The bytes of an unended last line dropped (see DropsUnendedLast).
+    public int DroppedBytes { get; private set; }
 
     public LineReader(Stream stream, int initialSize = InitialSize)
     {
@@ -72,7 +81,9 @@ public sealed class LineReader : IDisposable
                 if (start == end) return null;
                 var rest = buffer.AsMemory(start, end - start);
                 start = end;
-                return rest;
+                if (!DropsUnendedLast) return rest;
+                DroppedBytes = rest.Length;
+                return null;
             }
         }
     }

@@ -20,6 +20,7 @@ internal sealed class WinServerLink : IBleServerLink
     private readonly Action<WinServerLink, bool> onEnded;
     private readonly TaskCompletionSource subscribed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly object gate = new();
+    private readonly ArrivalOrder arrivals;
     private List<byte[]>? held = new();
     private Action<byte[]>? received;
     private volatile GattSubscribedClient? client;
@@ -30,6 +31,7 @@ internal sealed class WinServerLink : IBleServerLink
         Session = session;
         this.tx = tx;
         this.onEnded = onEnded;
+        arrivals = new ArrivalOrder(Receive);
     }
 
     public GattSession Session { get; }
@@ -75,8 +77,15 @@ internal sealed class WinServerLink : IBleServerLink
         }
     }
 
-    // One Rx write, in the order its handler finished.
-    public void Receive(byte[] packet)
+    // An Rx write has come: its number in arrival order, taken before its
+    // request is read.
+    public long Arrive() => arrivals.Take();
+
+    // The write numbered ticket was read (null: it failed). Writes go on in
+    // the order they came, whatever order their reads finish in.
+    public void Arrived(long ticket, byte[]? packet) => arrivals.Done(ticket, packet);
+
+    private void Receive(byte[] packet)
     {
         if (HasEnded) return;
         lock (gate)

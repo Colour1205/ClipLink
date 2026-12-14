@@ -42,6 +42,7 @@ import bleStandbyTest from './BleStandby.test';
 import bleCentralTest from './BleCentral.test';
 import bleScanTest from './BleScan.test';
 import linkWorkTest from './LinkWork.test';
+import bleSendRetryTest from './BleSendRetry.test';
 
 export default function testsuite() {
   localUnitTest();
@@ -88,4 +89,5 @@ export default function testsuite() {
   bleCentralTest();
   bleScanTest();
   linkWorkTest();
+  bleSendRetryTest();
 }

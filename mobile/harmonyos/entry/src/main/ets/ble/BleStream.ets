@@ -3,6 +3,12 @@
 // ReorderBuffer, and CLOSE both ways (docs/ble-wire.md §6). No retransmit:
 // a gap, a bad packet or too much unread closes the stream, and the layer
 // above reconnects.
+//
+// So a sequence number is never skipped: a packet the pipe refuses is sent
+// again, the same bytes under the same number, every pauseMs; once giveUpMs
+// have passed the stream closes instead. Going on with the next line, as it
+// once did, left a hole the peer could only close on, and the PC read the
+// cut line as a bad one (the sim-loss field test).
 
 import { PacketPipe } from './PacketPipe';
 import { ReorderBuffer, StreamClose, UNREAD_LIMIT_BYTES } from './ReorderBuffer';
@@ -11,9 +17,21 @@ import { CloseReason, SegmentWriter, closePacket } from './SegmentCodec';
 // How often a parked gap is checked between packets (wire spec: "on a timer").
 const GAP_CHECK_MS: number = 250;
 
+export interface SendRetry {
+  pauseMs: number;
+  giveUpMs: number;
+}
+
+export const SEND_RETRY: SendRetry = { pauseMs: 15, giveUpMs: 1500 };
+
+function pause(ms: number): Promise<void> {
+  return new Promise<void>((resolve: () => void) => { setTimeout(resolve, ms); });
+}
+
 export class BleStream {
   private pipe: PacketPipe;
   private now: () => number;
+  private retry: SendRetry;
   private writer: SegmentWriter = new SegmentWriter();
   private reorder: ReorderBuffer;
   private writeChain: Promise<void> = Promise.resolve();
@@ -25,9 +43,10 @@ export class BleStream {
   private ended: StreamClose | null = null;
   private gapTimer: number = -1;
 
-  constructor(pipe: PacketPipe, now: () => number = Date.now) {
+  constructor(pipe: PacketPipe, now: () => number = Date.now, retry: SendRetry = SEND_RETRY) {
     this.pipe = pipe;
     this.now = now;
+    this.retry = retry;
     this.reorder = new ReorderBuffer(0, UNREAD_LIMIT_BYTES, () => this.heldBytes + this.readerUnread());
     pipe.onPacket((packet: Uint8Array) => this.receive(packet));
     pipe.onDrop(() => this.finish({ by: 'peer', reason: CloseReason.Normal }));
@@ -86,7 +105,24 @@ export class BleStream {
       // V is read again for every packet: it can grow once the MTU exchange ends.
       const packet: Uint8Array = this.writer.next(bytes, at, this.pipe.valueBytes());
       at += packet.length - 1;
-      await this.pipe.send(packet);
+      await this.sendPacket(packet);
+    }
+  }
+
+  private async sendPacket(packet: Uint8Array): Promise<void> {
+    const started: number = this.now();
+    for (;;) {
+      try {
+        await this.pipe.send(packet);
+        return;
+      } catch (e) {
+        if (this.ended !== null) throw e as Error;
+        if (this.now() - started >= this.retry.giveUpMs) {
+          this.close(CloseReason.Normal);
+          throw e as Error;
+        }
+        await pause(this.retry.pauseMs);
+      }
     }
   }
 

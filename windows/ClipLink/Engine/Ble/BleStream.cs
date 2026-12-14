@@ -132,6 +132,7 @@ public sealed class BleStream : Stream
     {
         if (Interlocked.Exchange(ref ended, 1) == 1) return;
         EndedWith = close;
+        BleTrace.Line($"stream ended: {(close.ByPeer ? "peer" : "self")} {(CloseReason)close.Reason}");
         gapTimer.Dispose();
         link.PacketReceived -= OnPacket;
         link.Dropped -= OnDropped;

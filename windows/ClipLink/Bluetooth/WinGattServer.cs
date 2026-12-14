@@ -271,22 +271,46 @@ internal sealed class WinGattServer : IBlePeripheral, IDisposable
     private void OnAdvertStatusChanged(GattServiceProvider sender, GattServiceProviderAdvertisementStatusChangedEventArgs args) =>
         trace.Changed("status", $"advert {args.Status}{(args.Error != BluetoothError.Success ? $" ({args.Error})" : "")}");
 
-    // Writes are taken in the order they come; one whose request completes
-    // late is put back in place by the segment sequence (ReorderBuffer).
+    // Writes go to the link in the order they come, numbered before the
+    // await: their requests can finish in any order, and a burst of them
+    // can finish further apart than the reorder window (ArrivalOrder).
     private async void OnWriteRequested(GattLocalCharacteristic sender, GattWriteRequestedEventArgs args)
     {
         using var deferral = args.GetDeferral();
+        WinServerLink? link = null;
+        long ticket = 0;
+        byte[]? packet = null;
         try
         {
-            var link = LinkFor(args.Session);
+            link = LinkFor(args.Session);
+            if (link == null) return;
+            ticket = link.Arrive();
             var request = await args.GetRequestAsync();
-            if (request == null || link == null) return;
+            if (request == null) return;
             if (request.Option == GattWriteOption.WriteWithResponse) request.Respond();
-            link.Receive(request.Value.ToArray());
+            packet = request.Value.ToArray();
         }
         catch (Exception ex)
         {
             trace.Changed("write", $"an Rx write failed: {ex.GetType().Name}: {ex.Message}");
+        }
+        finally
+        {
+            DeliverArrived(link, ticket, packet);
+        }
+    }
+
+    // Hands the write on in arrival order. Caught here: this runs at the end
+    // of an async void handler, where a throw would end the process.
+    private void DeliverArrived(WinServerLink? link, long ticket, byte[]? packet)
+    {
+        try
+        {
+            link?.Arrived(ticket, packet);
+        }
+        catch (Exception ex)
+        {
+            trace.Changed("write", $"an Rx write couldn't be delivered: {ex.GetType().Name}: {ex.Message}");
         }
     }
 

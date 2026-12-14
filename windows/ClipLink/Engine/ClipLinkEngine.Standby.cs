@@ -8,8 +8,8 @@ namespace ClipboardDaemon.Engine;
 // BLE link proven while IP is up is parked in the standby slot beside it,
 // carrying only pings, dual-sent entry and delete lines and ip_lost. When the
 // IP link closes, for any reason, the standby takes its place at once
-// (PromoteDrained), sends history_head, and ip_lost when this side found the
-// loss. What finds it: a local address gone (NetWatch), the peer's ip_lost,
+// (PromoteDrained), sends ip_lost when this side found the loss, then
+// history_head. What finds it: a local address gone (NetWatch), the peer's ip_lost,
 // or IP silent while the standby still hears the peer (StandbyTick).
 public sealed partial class ClipLinkEngine
 {
@@ -30,10 +30,13 @@ public sealed partial class ClipLinkEngine
         if (!HasIpLink(conn.PeerDeviceId)) PromoteSlot(conn.PeerDeviceId, ip: null, tellIpLost: false);
     }
 
-    // ble took the map's place of ip (null: no IP link was there).
+    // ble took the map's place of ip (null: no IP link was there). ip_lost
+    // goes first: a history_head of tens of KB takes seconds over BLE, and
+    // the stream sends one line at a time.
     private void Promoted(PeerConnection ble, PeerConnection? ip, bool tellIpLost)
     {
         BleTrace.Line($"promoted {DeviceLabel.ShortId(ble.PeerDeviceId)}");
+        if (tellIpLost && ip != null) SendIpLost(ble, ip);
         try
         {
             SendHistory(ble);
@@ -43,7 +46,6 @@ public sealed partial class ClipLinkEngine
             Console.WriteLine($"[ble] couldn't send history to {DeviceLabel.ShortId(ble.PeerDeviceId)}: {ex.Message}");
         }
         RunParkedHead(ble);
-        if (tellIpLost && ip != null) SendIpLost(ble, ip);
     }
 
     // The peer's history_head on a parked link is kept (the newest wins) and

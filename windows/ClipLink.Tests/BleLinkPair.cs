@@ -15,6 +15,8 @@ internal sealed class MemoryPacketLink : IBlePacketLink
     public int ValueMax { get; set; } = 20;
     // While set, what this end writes is kept but never reaches the other.
     public volatile bool Muted;
+    // Packets this says yes to are kept but lost on the way, as a radio may.
+    public Func<byte[], bool>? Loses;
     public bool IsIdentified { get; private set; }
     public bool IsDisposed => disposed;
 
@@ -40,7 +42,7 @@ internal sealed class MemoryPacketLink : IBlePacketLink
         if (disposed) throw new IOException("disposed");
         byte[] copy = packet.ToArray();
         lock (gate) written.Add(copy);
-        if (!Muted) other?.Receive(copy);
+        if (!Muted && Loses?.Invoke(copy) != true) other?.Receive(copy);
         return Task.CompletedTask;
     }
 

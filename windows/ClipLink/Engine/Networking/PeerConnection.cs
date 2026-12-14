@@ -267,7 +267,7 @@ public class PeerConnection
         // Bytes, not a StreamReader, from the first line on: whatever the
         // peer sends straight after its handshake is already in this
         // reader's buffer, and Listen goes on from there.
-        var reader = new LineReader(stream);
+        var reader = new LineReader(stream) { DropsUnendedLast = transport.Kind == LinkTransport.Ble };
         var writer = new StreamWriter(stream) { AutoFlush = true };
 
         using var ecdh = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
@@ -437,6 +437,10 @@ public class PeerConnection
             {
                 if (await reader.ReadLineAsync() is not { } line)
                 {
+                    if (reader.DroppedBytes > 0)
+                    {
+                        Console.WriteLine($"[conn] read loop for {DeviceLabel.ShortId(PeerDeviceId)} ended mid-line: {reader.DroppedBytes} byte(s) dropped");
+                    }
                     EndedByPeer = !closedHere; // peer closed cleanly
                     break;
                 }
