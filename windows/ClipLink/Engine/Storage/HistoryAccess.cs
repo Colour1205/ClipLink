@@ -153,15 +153,15 @@ public class HistoryAccess
 
     // The head this device sends a version 2 peer on connect: the keys and times
     // of its history that peer may be offered (see PeerSync), and its latest
-    // tombstones. Taken under the lock a delete holds, so a key is never in
-    // both lists. since: a delta head (see HeadMarks) lists only the
+    // tombstones (fewer of both on BLE: see LinkPolicy.HeadKeys). Taken under
+    // the lock a delete holds, so a key is never in both lists. since: a delta head (see HeadMarks) lists only the
     // tombstones recorded after that mark, and at most maxKeys keys. Mark:
     // DeletedEntries.Mark as this head saw it.
     public (HistoryHead.SyncHead Head, long Mark) SyncHead(PeerSync peer, long? since = null, int maxKeys = HistoryHead.MaxKeys)
     {
         lock (gate)
         {
-            var (deleted, mark) = deletedEntries.ForHead(since, HistoryHead.MaxDeleted);
+            var (deleted, mark) = deletedEntries.ForHead(since, peer.HeadDeleted);
             return (peer.Head(inMemoryHistory, deleted, maxKeys), mark);
         }
     }

@@ -37,7 +37,7 @@ import {
   GROUP_MIN_ITEMS, MergeResult, applyBatch, applyHead, buildHeadPayload, isFresh, newestOf, newestStamp, parseHead
 } from '../storage/HistoryBatch';
 import {
-  ConvenienceMemory, MAX_HEAD_DELETED, MAX_HEAD_KEYS_V2, MAX_V1_BATCH_ITEMS, PROMOTED_HEAD_KEYS, PROTOCOL_VERSION, PendingKeys, REQUEST_TIMEOUT_MS, SentRequest, answerFor,
+  ConvenienceMemory, MAX_HEAD_KEYS_V2, MAX_V1_BATCH_ITEMS, PROMOTED_HEAD_KEYS, PROTOCOL_VERSION, PendingKeys, REQUEST_TIMEOUT_MS, SentRequest, answerFor,
   buildHeadV2Payload, buildKeysPayload, newestFirst, parseHeadV2, parseKeysPayload, requestPieces, splitKeys, unixMillis, wantedKeys
 } from './SyncProtocol';
 import { LEGACY_HEAD_KEYS, NEW_PEER, PeerTraits, entriesFor, newestTimeOf } from './PeerCaps';
@@ -260,7 +260,8 @@ export class HistorySync {
   // head of the old form when there are 2 or more entries, then the history's
   // newest MAX_V1_BATCH_ITEMS entries. Only what the peer can take is named
   // (see PeerCaps.entriesFor): a legacy-25 peer's head lists at most
-  // LEGACY_HEAD_KEYS keys, none at or before its floor.
+  // LEGACY_HEAD_KEYS keys, none at or before its floor; a head on BLE lists
+  // fewer keys and tombstones (LinkPolicy.headKeys, headDeleted).
   //
   // promoted: link is a parked standby taking the IP link's place. When the
   // peer surely heard an earlier head (HeadMarks.deltaBase) its head is a
@@ -273,8 +274,8 @@ export class HistorySync {
     const history: ClipboardEntry[] = link.policy.headEntries(entriesFor(await this.host.getHistory(), link.peer, floor));
     if (link.protocol >= PROTOCOL_VERSION) {
       const since: number | null = promoted ? this.marks.deltaBase(link.peer.id, this.host.now()) : null;
-      const deleted: DeletedForHead = await this.host.deletedForHead(since, MAX_HEAD_DELETED);
-      const fullKeys: number = link.peer.legacy25 ? LEGACY_HEAD_KEYS : MAX_HEAD_KEYS_V2;
+      const deleted: DeletedForHead = await this.host.deletedForHead(since, link.policy.headDeleted);
+      const fullKeys: number = Math.min(link.policy.headKeys, link.peer.legacy25 ? LEGACY_HEAD_KEYS : MAX_HEAD_KEYS_V2);
       const maxKeys: number = since === null ? fullKeys : Math.min(fullKeys, PROMOTED_HEAD_KEYS);
       if (since !== null) {
         this.host.log(`delta head to ${link.label}: ${Math.min(maxKeys, history.length)} keys, ${deleted.keys.length} deleted`);

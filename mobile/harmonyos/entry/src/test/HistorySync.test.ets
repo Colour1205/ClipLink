@@ -8,7 +8,7 @@ import { MergeResult, buildHeadPayload, mergeBatch } from '../main/ets/storage/H
 import { ClipboardEntry } from '../main/ets/crypto/Signing';
 import { ApplyResult } from '../main/ets/clipboard/ClipboardApply';
 import { BIG_FILE_BYTES, PeerTraits } from '../main/ets/networking/PeerCaps';
-import { BleLinkPolicy } from '../main/ets/networking/LinkPolicy';
+import { BLE_HEAD_DELETED, BLE_HEAD_KEYS, BleLinkPolicy } from '../main/ets/networking/LinkPolicy';
 import { LinkRate } from '../main/ets/networking/LinkRate';
 import { OutboxLane } from '../main/ets/networking/LinkOutbox';
 import { HEAD_SETTLE_MS, HeadMarks } from '../main/ets/networking/HeadMarks';
@@ -1500,6 +1500,27 @@ export default function historySyncTest() {
       expect(sigs(port.ofType('history_batch')[0].entries())).assertEqual('small,a');
       // The head too: on BLE it goes behind live lines.
       expect(port.lanes.join(',')).assertEqual('history,history');
+      done();
+    });
+
+    it('aHeadOnBleListsOnlyTheNewestKeysAndTombstonesAndOnIpAllOfThem', 0, async (done: Function) => {
+      const d: Device = new Device();
+      for (let i = 0; i < 40; i++) d.entries.push(local(i));
+      for (let i = 0; i < 300; i++) d.tombstones.push(`gone${i}`);
+      const ble: Port = d.port('ble', 2);
+      ble.link.policy = new BleLinkPolicy(new LinkRate());
+      await d.engine.announce(ble.link);
+      const head: HeadBody = JSON.parse(ble.sent[0].payload) as HeadBody;
+      expect(head.Keys.length).assertEqual(BLE_HEAD_KEYS);
+      expect(head.Keys[0]).assertEqual('l39');
+      expect(head.Deleted.length).assertEqual(BLE_HEAD_DELETED);
+      expect(head.Deleted[0]).assertEqual('gone299');
+
+      const ip: Port = d.port('ip', 2);
+      await d.engine.announce(ip.link);
+      const full: HeadBody = JSON.parse(ip.sent[0].payload) as HeadBody;
+      expect(full.Keys.length).assertEqual(40);
+      expect(full.Deleted.length).assertEqual(300);
       done();
     });
 

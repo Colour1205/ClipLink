@@ -5,7 +5,7 @@ namespace ClipboardDaemon.Ble;
 public static class BleUuids
 {
     public static readonly Guid Service = Guid.Parse("81060000-e6c4-4609-9a54-2464ab7bfe69");
-    // Central to peripheral: Write Without Response only.
+    // Central to peripheral: Write, and Write Without Response.
     public static readonly Guid Rx = Guid.Parse("81060002-e6c4-4609-9a54-2464ab7bfe69");
     // Peripheral to central: Notify only.
     public static readonly Guid Tx = Guid.Parse("81060003-e6c4-4609-9a54-2464ab7bfe69");

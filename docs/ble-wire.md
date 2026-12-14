@@ -11,13 +11,13 @@ Conventions: hex is lowercase. `‖` joins byte strings. `[a..b]` is bytes a up 
 | Name | UUID | Properties | Permissions |
 |---|---|---|---|
 | Service | `81060000-e6c4-4609-9a54-2464ab7bfe69` | primary | |
-| Rx, central to peripheral | `81060002-e6c4-4609-9a54-2464ab7bfe69` | Write Without Response (0x04) only | open |
+| Rx, central to peripheral | `81060002-e6c4-4609-9a54-2464ab7bfe69` | Write (0x08) and Write Without Response (0x04) | open |
 | Tx, peripheral to central | `81060003-e6c4-4609-9a54-2464ab7bfe69` | Notify (0x10) only | open |
 | Tx CCCD | `00002902-0000-1000-8000-00805f9b34fb` | | open (read and write) |
 
 - The base was drawn at random once (**decided in spec**, replacing the design's placeholder). The service, Rx and Tx differ only in bytes 2 and 3.
 - No attribute needs encryption, authentication, MITM or signing. Nothing ever calls `createBond` or pairs.
-- Rx has no Read and no Write With Response. Tx has no Read and no Indicate.
+- Rx has no Read. It takes writes with and without response (section 7). Tx has no Read and no Indicate.
 - In an advert a 128-bit UUID goes little-endian, the string's 16 bytes reversed: `69fe7bab6424549a0946c4e600000681`.
 
 ## 2. Advert
@@ -185,6 +185,8 @@ Unknown reason bytes mean the same as `00`. Whoever sends CLOSE then drops the l
 4. The peripheral sends nothing (no P1) until that central has written the CCCD with the notify bit set. It may read C1 before then.
 5. P1, C2, P2 as in section 5, then the ClipLink bytes.
 
+**Rx writes (decided in spec).** A peripheral MUST accept Rx writes both with response (ATT Write Request) and without (Write Command): its Rx characteristic has both the Write and the Write Without Response properties. For a write with response it answers success once it has taken the value, and answers even for a connection it ignores (after CLOSE, say), so the central never waits on it; if it could not take the value it answers with an error, and the central sends that packet again. A central SHOULD write Rx with response, one packet in flight, and MUST do so on HarmonyOS: there a write without response can be dropped by the stack while its promise still resolves (hilog `GattStatusFromService ... status: -19`). In the field a fresh link's 85 KB `history_head` lost hundreds of packets that way, even spaced 15 ms apart, and the peripheral could only close on the hole, every 5 to 10 s. A refused write is sent again under the same sequence number (section 6) until it goes or the sender gives up and closes. The Windows central may keep writing without response: `WriteValueWithResultAsync` reports a write it could not send.
+
 **Windows as the peripheral.** Windows may be the peripheral (section 10). It follows the same steps, with the same bytes and the same roles as a phone's GATT server: the central sends C1 and C2, Windows sends P1 and P2 and then writes its handshake line first. Windows-specific points (**decided in spec**):
 - Each `GattSession` is one connection with its own state, sequence counters and reorder buffer. Notifications go to that session's `GattSubscribedClient` only, never to all subscribers.
 - The stream opens for sending when that client appears in `SubscribedClientsChanged`. C1 written before then is kept and read as usual.
@@ -197,6 +199,7 @@ Unknown reason bytes mean the same as `00`. Whoever sends CLOSE then drops the l
 - After P2 the stream carries exactly what TCP carries: UTF-8 lines ended by `\n` (readers accept `\r\n`). First the plain handshake JSON lines, then the Base64 AES-GCM lines, heartbeats included.
 - The central is the dialer and the peripheral the acceptor. So the peripheral writes its handshake line first, right after P2, as on TCP.
 - Lines and packets are independent. A line takes as many DATA packets as it needs, and a packet may hold the end of one line and the start of the next.
+- **Small heads on BLE (decided in spec).** A `history_head` sent over a BLE link, by either side and in either role, lists at most the newest 20 `Keys` (with their `Times`) and the 50 most recent tombstones in `Deleted`. A full head (100 keys, 500 tombstones) is about 85 KB, which held a fresh link for seconds and, in the field, was the burst that lost Rx packets (section 7). Heads over IP are unchanged. Receivers need nothing new: both lists are "at most" lists (docs/protocol.md), and the next IP link's head carries the rest. A promoted standby's delta head (10.4) keeps its own rule within the same caps.
 - Example, vector `line_v20`: the 43-byte line `{"EphemeralPublicKey":"AAAA","Protocol":2}\n` at V = 20 (and sequence starting at 0) gives three packets: `007b22457068656d6572616c5075626c69634b65`, `0179223a2241414141222c2250726f746f636f6c` and `02223a327d0a`. In a real connection, Ident bytes come first and take sequence numbers 0 and up.
 - What may go on a BLE link (text, images under the cap, no files) is decided above this layer. See the design's section 5.
 

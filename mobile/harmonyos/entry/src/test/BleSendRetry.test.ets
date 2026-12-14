@@ -1,7 +1,6 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { PacketPipe } from '../main/ets/ble/PacketPipe';
-import { BleStream } from '../main/ets/ble/BleStream';
-import { WritePacer } from '../main/ets/ble/WritePacer';
+import { BleStream, CLOSE_DROP_MS } from '../main/ets/ble/BleStream';
 
 // A pipe whose radio refuses the sends `refuses` says no to, as HarmonyOS
 // did under a burst in the sim-loss field test. Taken packets are kept.
@@ -9,10 +8,13 @@ class RefusingPipe implements PacketPipe {
   taken: Uint8Array[] = [];
   tries: number = 0;
   refuses: (tryNumber: number, packet: Uint8Array) => boolean = () => false;
+  // A write with response whose answer never comes.
+  hangs: boolean = false;
   dropped: boolean = false;
 
   send(packet: Uint8Array): Promise<void> {
     this.tries++;
+    if (this.hangs) return new Promise<void>(() => {});
     if (this.refuses(this.tries, packet)) return Promise.reject(new Error('refused'));
     this.taken.push(packet.slice());
     return Promise.resolve();
@@ -39,6 +41,10 @@ function bytes(n: number): Uint8Array {
   const out: Uint8Array = new Uint8Array(n);
   for (let i = 0; i < n; i++) out[i] = i & 0xff;
   return out;
+}
+
+function pause(ms: number): Promise<void> {
+  return new Promise<void>((resolve: () => void) => { setTimeout(resolve, ms); });
 }
 
 async function failed(write: Promise<void>): Promise<boolean> {
@@ -80,23 +86,16 @@ export default function bleSendRetryTest() {
       expect(pipe.dataSeqs().join(',')).assertEqual('0');
     });
 
-    it('thePacerSpacesABurstAndLetsAnIdleWriteGoAtOnce', 0, async () => {
-      let clock: number = 1000;
-      const slept: number[] = [];
-      const pacer: WritePacer = new WritePacer(15, () => clock, (ms: number) => {
-        slept.push(ms);
-        clock += ms;
-        return Promise.resolve();
-      });
+    it('aStreamThisSideEndsDropsItsLinkEvenWhenTheCloseNeverGoes', 0, async () => {
+      const pipe: RefusingPipe = new RefusingPipe();
+      pipe.hangs = true;
+      const stream: BleStream = new BleStream(pipe);
 
-      await pacer.wait();
-      await pacer.wait();
-      clock += 4;
-      await pacer.wait();
-      clock += 100;
-      await pacer.wait();
+      stream.close();
+      expect(pipe.dropped).assertFalse();
+      await pause(CLOSE_DROP_MS + 200);
 
-      expect(slept.join(',')).assertEqual('15,11');
+      expect(pipe.dropped).assertTrue();
     });
   });
 }

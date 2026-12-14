@@ -27,6 +27,18 @@ public sealed class LinkPolicy
 
     public bool CarriesFiles => Transport == LinkTransport.Tcp;
 
+    // How much a history_head over this link lists at most (docs/ble-wire.md,
+    // section 8): on BLE the newest BleHeadKeys keys and BleHeadDeleted
+    // tombstones, so a fresh link's first message is a few KB, not the 85 KB
+    // of a full head. Receivers read both lists as "at most"; the next IP
+    // link's head carries the rest.
+    public const int BleHeadKeys = 20;
+    public const int BleHeadDeleted = 50;
+
+    public int HeadKeys => Transport == LinkTransport.Ble ? BleHeadKeys : HistoryHead.MaxKeys;
+
+    public int HeadDeleted => Transport == LinkTransport.Ble ? BleHeadDeleted : HistoryHead.MaxDeleted;
+
     public bool Takes(ClipboardEntry entry)
     {
         if (Rate is null) return true;

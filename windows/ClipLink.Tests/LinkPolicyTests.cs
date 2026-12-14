@@ -124,6 +124,21 @@ public class LinkPolicyTests
         Assert.Equal(new[] { "sig-3", "sig-1" }, head.Keys);
     }
 
+    [Fact]
+    public void A_head_on_ble_lists_the_newest_20_keys_and_50_tombstones_and_on_tcp_all()
+    {
+        var history = Enumerable.Range(1, 40).Select(Text).ToList();
+        var deleted = Enumerable.Range(1, 300).Select(n => $"gone-{n}").Reverse().ToList();
+
+        var ble = new PeerSync(Legacy25: false, BigFiles: true, Link: Ble()).Head(history, deleted);
+        Assert.Equal(Enumerable.Range(21, 20).Reverse().Select(n => $"sig-{n}"), ble.Keys);
+        Assert.Equal(deleted.Take(LinkPolicy.BleHeadDeleted), ble.Deleted);
+
+        var tcp = new PeerSync(Legacy25: false, BigFiles: true).Head(history, deleted);
+        Assert.Equal(40, tcp.Keys.Count);
+        Assert.Equal(300, tcp.Deleted.Count);
+    }
+
     [Theory]
     [InlineData("", 0)]
     [InlineData("QQ==", 1)]

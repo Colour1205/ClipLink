@@ -1,14 +1,20 @@
 // The central's side of one link (docs/ble-wire.md §7): connect to a fresh
 // scan result, discover the ClipLink service, ask for MTU 517, subscribe to
-// Tx, then write Rx without response, one operation at a time. A connect gets
-// 6 s (docs/ble-v2-plan.md §3.8); the caller retries once.
+// Tx, then write Rx, one operation at a time. A connect gets 6 s
+// (docs/ble-v2-plan.md §3.8); the caller retries once.
+//
+// Rx is written with response (a Write Request), one packet in flight: the
+// promise resolves once the peripheral answered. Written without response,
+// HarmonyOS dropped packets under a burst while their promises still
+// resolved (hilog "GattStatusFromService status: -19"; a 85 KB head on a
+// fresh link, the BLE-only field test), and the peer could only close on the
+// hole. A refused write is sent again by BleStream under the same sequence.
 
 import { ble, constant } from '@kit.ConnectivityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { RX_UUID, SERVICE_UUID, TX_UUID, sameUuid } from './BleUuids';
 import { GattOpQueue } from './GattOpQueue';
 import { PacketPipe } from './PacketPipe';
-import { WritePacer } from './WritePacer';
 import { DEFAULT_VALUE_BYTES } from './SegmentCodec';
 
 export const CONNECT_TIMEOUT_MS: number = 6000;
@@ -18,11 +24,12 @@ const MTU_OVERHEAD: number = 5;
 const MTU_BUSY: number = 2900011;
 // A refused Rx write is logged once per this many, not every time.
 const REFUSALS_PER_NOTE: number = 50;
+// How Rx is written (see above).
+export const RX_WRITE_TYPE: ble.GattWriteType = ble.GattWriteType.WRITE;
 
 export class BleGattClient implements PacketPipe {
   private device: ble.GattClientDevice;
   private ops: GattOpQueue = new GattOpQueue();
-  private pacer: WritePacer = new WritePacer();
   private refusals: number = 0;
   private rx: ble.BLECharacteristic | null = null;
   private valueSize: number = DEFAULT_VALUE_BYTES;
@@ -87,10 +94,7 @@ export class BleGattClient implements PacketPipe {
       serviceUuid: rx.serviceUuid, characteristicUuid: rx.characteristicUuid,
       characteristicValue: packet.slice().buffer as ArrayBuffer, descriptors: []
     };
-    return this.ops.run(async () => {
-      await this.pacer.wait();
-      await this.device.writeCharacteristicValue(value, ble.GattWriteType.WRITE_NO_RESPONSE);
-    }).catch((e: Error) => {
+    return this.ops.run(() => this.device.writeCharacteristicValue(value, RX_WRITE_TYPE)).catch((e: Error) => {
       if (this.refusals++ % REFUSALS_PER_NOTE === 0) {
         this.note(`ble write refused code=${(e as BusinessError)?.code ?? -1} (${this.refusals} so far)`);
       }

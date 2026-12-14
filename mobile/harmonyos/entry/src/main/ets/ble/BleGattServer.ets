@@ -1,5 +1,5 @@
 // The peripheral's GATT server (docs/ble-wire.md §1, §7): the ClipLink service
-// with Rx (write without response) and Tx (notify, with its CCCD), every
+// with Rx (written with or without response) and Tx (notify, with its CCCD), every
 // attribute open. State is kept per central, by deviceId, and each central is
 // notified on its own, never all subscribers. A central counts as ClipLink's
 // only once it touches the service, so other centrals linked to this phone (a
@@ -43,7 +43,7 @@ function rxCharacteristic(): ble.BLECharacteristic {
   return {
     serviceUuid: SERVICE_UUID, characteristicUuid: RX_UUID, characteristicValue: new ArrayBuffer(1),
     descriptors: [],
-    properties: { write: false, writeNoResponse: true, read: false, notify: false, indicate: false }, permissions: { read: true, write: true }
+    properties: { write: true, writeNoResponse: true, read: false, notify: false, indicate: false }, permissions: { read: true, write: true }
   };
 }
 

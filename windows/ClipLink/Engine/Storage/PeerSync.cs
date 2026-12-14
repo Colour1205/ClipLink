@@ -47,12 +47,17 @@ public sealed record PeerSync(bool Legacy25, bool BigFiles, long? Floor = null, 
     public bool Takes(ClipboardEntry entry) => (BigFiles || !IsBig(entry)) && (Link?.Takes(entry) ?? true);
 
     // The version 2 head for this peer, listing at most maxKeys keys (fewer
-    // for a legacy-25 peer).
+    // for a legacy-25 peer, or on BLE) and at most HeadDeleted tombstones.
     public HistoryHead.SyncHead Head(IEnumerable<ClipboardEntry> history, IEnumerable<string> deletedNewestFirst, int maxKeys = HistoryHead.MaxKeys)
     {
-        var listed = (Link ?? LinkPolicy.Tcp).ForHead(history.Where(entry => Takes(entry) && AboveFloor(entry)));
-        return HistoryHead.ForSync(listed, deletedNewestFirst, Math.Min(maxKeys, Legacy25 ? LegacyMaxKeys : HistoryHead.MaxKeys));
+        var link = Link ?? LinkPolicy.Tcp;
+        var listed = link.ForHead(history.Where(entry => Takes(entry) && AboveFloor(entry)));
+        int keys = Math.Min(Math.Min(maxKeys, link.HeadKeys), Legacy25 ? LegacyMaxKeys : HistoryHead.MaxKeys);
+        return HistoryHead.ForSync(listed, deletedNewestFirst.Take(HeadDeleted), keys);
     }
+
+    // How many tombstones a head to this peer lists, by its link.
+    public int HeadDeleted => (Link ?? LinkPolicy.Tcp).HeadDeleted;
 
     private bool AboveFloor(ClipboardEntry entry) =>
         !Legacy25 || Floor is not { } floor || HistoryHead.UnixMs(entry.Timestamp) > floor;

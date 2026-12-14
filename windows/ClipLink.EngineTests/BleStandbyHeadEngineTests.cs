@@ -8,7 +8,8 @@ using Xunit;
 namespace ClipLink.EngineTests;
 
 // The head a promoted standby sends (docs/ble-wire.md, section 10.4): a delta
-// when the peer surely heard the last one, else the full head; and on BLE it
+// when the peer surely heard the last one, else the full head, which on BLE
+// lists the newest 20 keys and 50 tombstones (section 8); and on BLE it
 // waits behind live lines.
 [Collection("engine log")]
 public class BleStandbyHeadEngineTests
@@ -85,7 +86,7 @@ public class BleStandbyHeadEngineTests
     }
 
     [Fact]
-    public async Task Ip_lost_before_its_head_settled_sends_the_full_head()
+    public async Task Ip_lost_before_its_head_settled_sends_the_full_ble_head()
     {
         var (node, device, phone, peripheral) = Setup("hfull", TimeSpan.FromSeconds(60));
         using var _node = node;
@@ -97,12 +98,12 @@ public class BleStandbyHeadEngineTests
 
         Assert.True(await Wait.Until(() => OnBle(node, device.Id)));
         var head = await PromotedHead(phone);
-        Assert.Equal(Seeded, head.Deleted.Count);
-        Assert.Equal(40, head.Keys.Count);
+        Assert.Equal(LinkPolicy.BleHeadDeleted, head.Deleted.Count);
+        Assert.Equal(LinkPolicy.BleHeadKeys, head.Keys.Count);
     }
 
     [Fact]
-    public async Task A_fresh_ble_link_gets_the_full_head()
+    public async Task A_fresh_ble_link_gets_a_small_head()
     {
         var (node, device, phone, peripheral) = Setup("hfresh", TimeSpan.FromMilliseconds(1));
         using var _node = node;
@@ -113,8 +114,8 @@ public class BleStandbyHeadEngineTests
         Assert.True(await phone.DialAsync(node, peripheral));
 
         var head = await PromotedHead(phone);
-        Assert.Equal(Seeded, head.Deleted.Count);
-        Assert.Equal(40, head.Keys.Count);
+        Assert.Equal(LinkPolicy.BleHeadDeleted, head.Deleted.Count);
+        Assert.Equal(LinkPolicy.BleHeadKeys, head.Keys.Count);
     }
 
     [Fact]

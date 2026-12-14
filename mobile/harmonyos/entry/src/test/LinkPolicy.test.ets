@@ -1,6 +1,9 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { ClipboardEntry } from '../main/ets/crypto/Signing';
-import { ANSWER_TEXT_BYTES, BleLinkPolicy, IP_LINK_POLICY, base64RawBytes } from '../main/ets/networking/LinkPolicy';
+import {
+  ANSWER_TEXT_BYTES, BLE_HEAD_DELETED, BLE_HEAD_KEYS, BleLinkPolicy, IP_LINK_POLICY, base64RawBytes
+} from '../main/ets/networking/LinkPolicy';
+import { MAX_HEAD_DELETED, MAX_HEAD_KEYS_V2 } from '../main/ets/networking/SyncProtocol';
 import {
   LinkRate, MAX_CAP_BYTES, MEASURED_LINE_BYTES, MIN_CAP_BYTES, PeerRates, START_CAP_BYTES
 } from '../main/ets/networking/LinkRate';
@@ -45,6 +48,14 @@ export default function linkPolicyTest() {
       expect(IP_LINK_POLICY.allows(entry('file', '{}', 1))).assertTrue();
       expect(IP_LINK_POLICY.carriesFiles).assertTrue();
       expect(IP_LINK_POLICY.headEntries([entry('file', '{}', 1)]).length).assertEqual(1);
+    });
+
+    it('aBleHeadListsFewerKeysAndTombstonesThanAnIpHead', 0, () => {
+      const ble: BleLinkPolicy = new BleLinkPolicy(new LinkRate());
+      expect(ble.headKeys).assertEqual(BLE_HEAD_KEYS);
+      expect(ble.headDeleted).assertEqual(BLE_HEAD_DELETED);
+      expect(IP_LINK_POLICY.headKeys).assertEqual(MAX_HEAD_KEYS_V2);
+      expect(IP_LINK_POLICY.headDeleted).assertEqual(MAX_HEAD_DELETED);
     });
 
     it('rawBytesOfBase64', 0, () => {

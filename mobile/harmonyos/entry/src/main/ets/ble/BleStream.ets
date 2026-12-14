@@ -24,6 +24,11 @@ export interface SendRetry {
 
 export const SEND_RETRY: SendRetry = { pauseMs: 15, giveUpMs: 1500 };
 
+// A stream this side ends drops its connection after this long even when the
+// CLOSE packet has not gone: Rx is written with response, and a write whose
+// answer never comes would otherwise hold the CLOSE, and the drop, for good.
+export const CLOSE_DROP_MS: number = 1000;
+
 function pause(ms: number): Promise<void> {
   return new Promise<void>((resolve: () => void) => { setTimeout(resolve, ms); });
 }
@@ -160,7 +165,11 @@ export class BleStream {
     this.ended = close;
     clearInterval(this.gapTimer);
     if (close.by === 'self') {
-      this.pipe.send(closePacket(close.reason)).catch(() => {}).finally(() => this.pipe.drop());
+      const dropTimer: number = setTimeout(() => this.pipe.drop(), CLOSE_DROP_MS);
+      this.pipe.send(closePacket(close.reason)).catch(() => {}).finally(() => {
+        clearTimeout(dropTimer);
+        this.pipe.drop();
+      });
     } else {
       this.pipe.drop();
     }

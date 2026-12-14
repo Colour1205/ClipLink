@@ -6,8 +6,8 @@ using Windows.Devices.Bluetooth.GenericAttributeProfile;
 namespace ClipLink.Bluetooth;
 
 // This PC as a BLE peripheral (IBlePeripheral, docs/ble-v2-plan.md section 2):
-// the ClipLink GATT service (Rx write without response, Tx notify, both
-// open) advertised connectable through GattServiceProvider, so phones that
+// the ClipLink GATT service (Rx write with or without response, Tx notify,
+// both open) advertised connectable through GattServiceProvider, so phones that
 // can't advertise find this PC and dial it. Each GattSession is one central
 // with a WinServerLink of its own (ServerSessions).
 //
@@ -246,7 +246,7 @@ internal sealed class WinGattServer : IBlePeripheral, IDisposable
         var made = created.ServiceProvider;
         var rx = await made.Service.CreateCharacteristicAsync(BleUuids.Rx, new GattLocalCharacteristicParameters
         {
-            CharacteristicProperties = GattCharacteristicProperties.WriteWithoutResponse,
+            CharacteristicProperties = GattCharacteristicProperties.Write | GattCharacteristicProperties.WriteWithoutResponse,
             WriteProtectionLevel = GattProtectionLevel.Plain,
         });
         var notify = await made.Service.CreateCharacteristicAsync(BleUuids.Tx, new GattLocalCharacteristicParameters
@@ -274,20 +274,31 @@ internal sealed class WinGattServer : IBlePeripheral, IDisposable
     // Writes go to the link in the order they come, numbered before the
     // await: their requests can finish in any order, and a burst of them
     // can finish further apart than the reorder window (ArrivalOrder).
+    // A write with response is answered once its value is taken, also for a
+    // session this side ignores, so its central never waits on it
+    // (docs/ble-wire.md, section 7).
     private async void OnWriteRequested(GattLocalCharacteristic sender, GattWriteRequestedEventArgs args)
     {
         using var deferral = args.GetDeferral();
         WinServerLink? link = null;
         long ticket = 0;
         byte[]? packet = null;
+        GattWriteRequest? request = null;
         try
         {
             link = LinkFor(args.Session);
-            if (link == null) return;
-            ticket = link.Arrive();
-            var request = await args.GetRequestAsync();
+            if (link != null) ticket = link.Arrive();
+        }
+        catch (Exception ex)
+        {
+            // Still read and answered below, so its central isn't left waiting.
+            link = null;
+            trace.Changed("write", $"an Rx write found no link: {ex.GetType().Name}: {ex.Message}");
+        }
+        try
+        {
+            request = await args.GetRequestAsync();
             if (request == null) return;
-            if (request.Option == GattWriteOption.WriteWithResponse) request.Respond();
             packet = request.Value.ToArray();
         }
         catch (Exception ex)
@@ -296,7 +307,25 @@ internal sealed class WinGattServer : IBlePeripheral, IDisposable
         }
         finally
         {
+            Answer(request, taken: packet != null);
             DeliverArrived(link, ticket, packet);
+        }
+    }
+
+    // Answers a write with response: success once its value was taken, else
+    // an error, so the central sends that packet again. Nothing to answer for
+    // a write without response.
+    private void Answer(GattWriteRequest? request, bool taken)
+    {
+        if (request == null || request.Option != GattWriteOption.WriteWithResponse) return;
+        try
+        {
+            if (taken) request.Respond();
+            else request.RespondWithProtocolError(GattProtocolError.UnlikelyError);
+        }
+        catch (Exception ex)
+        {
+            trace.Changed("write", $"an Rx write couldn't be answered: {ex.GetType().Name}: {ex.Message}");
         }
     }
 

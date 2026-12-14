@@ -1,7 +1,7 @@
 // The ClipLink GATT service (docs/ble-wire.md §1).
 
 export const SERVICE_UUID: string = '81060000-e6c4-4609-9a54-2464ab7bfe69';
-// Central to peripheral, write without response only.
+// Central to peripheral, written with or without response.
 export const RX_UUID: string = '81060002-e6c4-4609-9a54-2464ab7bfe69';
 // Peripheral to central, notify only.
 export const TX_UUID: string = '81060003-e6c4-4609-9a54-2464ab7bfe69';
