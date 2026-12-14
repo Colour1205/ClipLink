@@ -4,6 +4,7 @@ import { window } from '@kit.ArkUI';
 import { enqueueShares, intakeShare, isShareWant, SHARED_IN_EVENT, SharedIn, sweepShareCopies } from '../share/ShareIntake';
 import { PAIRING_ACTION_EVENT, PairingAnswer, readPairingAnswer } from '../networking/PairingActions';
 import { PAIRING_LINK_EVENT, queuePairingLink, readPairingLink } from '../networking/PairingLink';
+import { acceptDebugCopy } from '../clipboard/DebugCopy';
 
 const DOMAIN = 0x0000;
 
@@ -33,6 +34,7 @@ export default class EntryAbility extends UIAbility {
     this.acceptShare(want, launchParam);
     this.acceptPairingAnswer(want);
     this.acceptPairingLink(want);
+    acceptDebugCopy(want);
   }
 
   // A scanner read another device's pairing QR code, which is a link to the
