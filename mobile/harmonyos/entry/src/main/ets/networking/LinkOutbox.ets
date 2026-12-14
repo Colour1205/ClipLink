@@ -5,8 +5,8 @@
 
 export type OutboxLane = 'live' | 'history';
 
-// Writes one line and gives the bytes it put on the link.
-export type OutboxJob = () => Promise<number>;
+// Writes one line.
+export type OutboxJob = () => Promise<void>;
 
 interface Waiting {
   job: OutboxJob;
@@ -19,15 +19,6 @@ export class LinkOutbox {
   private history: Waiting[] = [];
   private busy: boolean = false;
   private closed: boolean = false;
-  private onSent: (bytes: number, ms: number) => void;
-  private now: () => number;
-
-  // onSent: a line of `bytes` took `ms` (for LinkRate).
-  constructor(onSent: (bytes: number, ms: number) => void, now: () => number = Date.now) {
-    this.onSent = onSent;
-    this.now = now;
-  }
-
   get waiting(): number {
     return this.live.length + this.history.length;
   }
@@ -60,9 +51,7 @@ export class LinkOutbox {
     const item: Waiting | undefined = this.live.length > 0 ? this.live.shift() : this.history.shift();
     if (item === undefined) return;
     this.busy = true;
-    const started: number = this.now();
-    item.job().then((bytes: number) => {
-      this.onSent(bytes, this.now() - started);
+    item.job().then(() => {
       item.resolve();
     }, (e: Error) => {
       item.reject(e);

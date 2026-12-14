@@ -24,9 +24,8 @@ import { OpenedLine, nonceKey, openLine } from './LineOpener';
 import { PROTOCOL_VERSION, negotiatedProtocol, peerProtocolOf } from './SyncProtocol';
 import { OWN_CAPS, acksFiles, peerCapsOf } from './FileFlow';
 import { PeerTraits, traitsOf } from './PeerCaps';
-import { BleLinkPolicy, IP_LINK_POLICY, LinkPolicy } from './LinkPolicy';
+import { BLE_LINK_POLICY, IP_LINK_POLICY, LinkPolicy } from './LinkPolicy';
 import { LinkOutbox, OutboxLane } from './LinkOutbox';
-import { LinkRate } from './LinkRate';
 import { StandbyLink } from './StandbyLinks';
 import { sessionTag } from './StandbySignals';
 
@@ -845,11 +844,10 @@ export class PeerConnection implements StandbyLink {
   }
 
   // Makes this connection a BLE link, before listen(): what it carries follows
-  // BleLinkPolicy, and its lines go through a two-lane outbox, one at a time,
-  // each timed for `rate`.
-  useBleLink(rate: LinkRate): void {
-    this.policy = new BleLinkPolicy(rate);
-    this.outbox = new LinkOutbox((bytes: number, ms: number) => rate.add(bytes, ms));
+  // BLE_LINK_POLICY, and its lines go through a two-lane outbox, one at a time.
+  useBleLink(): void {
+    this.policy = BLE_LINK_POLICY;
+    this.outbox = new LinkOutbox();
   }
 
   // The bytes received and not yet read (see TcpLineChannel.unreadBytes).
@@ -1036,17 +1034,12 @@ export class PeerConnection implements StandbyLink {
   // everything live (see LinkOutbox). TCP has no lanes.
   send(message: string, lane: OutboxLane = 'live'): Promise<void> {
     if (this.outbox === null) return this.channel.writeLineBytes(this.sealLine(message), true, true);
-    return this.outbox.push(lane, () => this.writeTimedLine(message));
+    return this.outbox.push(lane, () => this.writeLine(message));
   }
 
-  // One line through the channel, giving the bytes it took (with its '\n').
-  private writeTimedLine(message: string | Uint8Array): Promise<number> {
-    let length: number = 0;
-    const line: Promise<Uint8Array> = this.sealLine(message).then((bytes: Uint8Array) => {
-      length = bytes.length + 1;
-      return bytes;
-    });
-    return this.channel.writeLineBytes(line, true, true).then((): number => length);
+  // One line through the channel.
+  private writeLine(message: string | Uint8Array): Promise<void> {
+    return this.channel.writeLineBytes(this.sealLine(message), true, true);
   }
 
   // send for a message that is UTF-8 bytes already: a file chunk, made
@@ -1055,7 +1048,7 @@ export class PeerConnection implements StandbyLink {
   // must be its own, and not be used again.
   sendBytes(message: Uint8Array): Promise<void> {
     if (this.outbox === null) return this.channel.writeLineBytes(this.sealLine(message), true, true);
-    return this.outbox.push('live', () => this.writeTimedLine(message));
+    return this.outbox.push('live', () => this.writeLine(message));
   }
 
   // The line's bytes are its own, for writeLineBytes to free once sent; so

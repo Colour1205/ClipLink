@@ -77,13 +77,4 @@ public class LinkOutboxTests
         await Assert.ThrowsAsync<IOException>(() => outbox.Enqueue(Line("a"), OutboxLane.Live));
         await outbox.Enqueue(Line("b"), OutboxLane.Live).WaitAsync(TimeSpan.FromSeconds(5));
     }
-
-    [Fact]
-    public async Task Big_lines_feed_the_rate()
-    {
-        var rate = new LinkRate();
-        var outbox = new LinkOutbox(async _ => await Task.Delay(20), rate);
-        await outbox.Enqueue(new byte[LinkRate.MinSampleBytes], OutboxLane.History).WaitAsync(TimeSpan.FromSeconds(5));
-        Assert.NotNull(rate.BytesPerSecond);
-    }
 }

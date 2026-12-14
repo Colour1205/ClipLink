@@ -1,5 +1,3 @@
-using System.Diagnostics;
-
 namespace ClipboardDaemon.Networking;
 
 // Which queue a line waits in on a BLE link. Live: new entries, deletes,
@@ -9,13 +7,11 @@ public enum OutboxLane { Live, History }
 
 // The outbox of a BLE link (design section 5): two lanes, one line in flight.
 // The live lane always goes first, so fresh text waits at most for the line
-// already being written, never behind a backlog of history. Each line's write
-// time feeds rate, which sets the link's picture cap. Lines are written by
-// write, one at a time, in lane order and in the order queued within a lane.
+// already being written, never behind a backlog of history. Lines are written
+// by write, one at a time, in lane order and in the order queued within a lane.
 public sealed class LinkOutbox
 {
     private readonly Func<ReadOnlyMemory<byte>, Task> write;
-    private readonly LinkRate? rate;
     private readonly object gate = new();
     private readonly Queue<Item> live = new();
     private readonly Queue<Item> history = new();
@@ -24,11 +20,7 @@ public sealed class LinkOutbox
 
     private sealed record Item(ReadOnlyMemory<byte> Line, TaskCompletionSource Done);
 
-    public LinkOutbox(Func<ReadOnlyMemory<byte>, Task> write, LinkRate? rate = null)
-    {
-        this.write = write;
-        this.rate = rate;
-    }
+    public LinkOutbox(Func<ReadOnlyMemory<byte>, Task> write) => this.write = write;
 
     // Whether a line is being written now: a heartbeat skips its ping then.
     public bool Busy
@@ -74,9 +66,7 @@ public sealed class LinkOutbox
         {
             try
             {
-                long started = Stopwatch.GetTimestamp();
                 await write(item.Line);
-                rate?.Record(item.Line.Length, Stopwatch.GetElapsedTime(started));
                 item.Done.TrySetResult();
             }
             catch (Exception ex)

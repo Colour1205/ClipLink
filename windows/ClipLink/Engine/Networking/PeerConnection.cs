@@ -138,8 +138,7 @@ public class PeerConnection
     // shows for a connected device. Null if it couldn't be read.
     public string? RemoteAddress => transport.RemoteAddress;
 
-    // What this link carries (see LinkPolicy): TCP everything, BLE text and
-    // pictures under its cap.
+    // What this link carries (see LinkPolicy): TCP everything, BLE text only.
     public LinkPolicy Link { get; }
 
     // A BLE link's lines wait here, in two lanes (see LinkOutbox); null on TCP,
@@ -200,7 +199,7 @@ public class PeerConnection
     private PeerConnection(ILinkTransport transport, LineReader reader, Stream stream, byte[] sessionKey, string peerDeviceId, bool wasAlreadyTrusted, bool newlyTrustedViaPassphrase, string? peerDeviceName, int peerProtocol, int ownProtocol, IReadOnlyList<string>? peerCaps, IReadOnlyList<string> ownCaps, LinkPolicy link)
     {
         Link = link;
-        if (link.Transport == LinkTransport.Ble) outbox = new LinkOutbox(WriteLine, link.Rate);
+        if (link.Transport == LinkTransport.Ble) outbox = new LinkOutbox(WriteLine);
         this.transport = transport;
         this.reader = reader;
         this.stream = stream;

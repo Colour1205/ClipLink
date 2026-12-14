@@ -47,9 +47,8 @@ public class BleOutboxConnectionTests
         await connecting;
         listener.Stop();
 
-        var rate = new LinkRate();
         var pair = await Task.WhenAll(
-            central.Handshake(dialled, peripheral, LinkPolicy.Ble(rate)),
+            central.Handshake(dialled, peripheral, LinkPolicy.Ble),
             peripheral.Handshake(accepted, central, LinkPolicy.Tcp));
         var sender = pair[0]!;
         var receiver = pair[1]!;
@@ -82,7 +81,6 @@ public class BleOutboxConnectionTests
         Assert.Equal(new[] { "h1", "h2", "h3", "li" }.Order(), order.Order());
         // At most the line already in flight goes first.
         Assert.True(order.IndexOf("li") <= 1, string.Join(",", order));
-        Assert.NotNull(rate.BytesPerSecond);
 
         sender.Close();
         receiver.Close();

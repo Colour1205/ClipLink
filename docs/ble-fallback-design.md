@@ -13,7 +13,7 @@ Status: design only. Nothing has been built or tested. Items marked **TEST** nee
   - The Windows peripheral role, iOS background operation and L2CAP CoC are deferred to phase 2.
 - The primary advert carries only the flags and the fixed ClipLink 128-bit service UUID. The scan response carries a 6-byte salted token as 128-bit service data under the same UUID. No company id is needed.
 - After connecting, an Ident exchange runs as the first bytes of the stream. It tells each side who the other is without putting a stable id on air.
-- Text always goes over BLE. Images go up to a per-link cap set from measured throughput, starting at 1 MiB raw. Files stay off BLE and arrive through the normal v2 history sync once IP comes back.
+- BLE carries text only. Pictures and files stay off BLE, in every direction, and arrive through the normal v2 history sync once IP comes back.
 - No characteristic needs encryption or authentication, so no OS pairing ever happens. ClipLink's own crypto protects the data.
 
 ## 1. When the fallback starts and stops
@@ -270,22 +270,17 @@ Each packet is `header(1) ‖ payload`. Bits 7..6 give the type, bits 5..0 a DAT
 Each link exposes `Transport = Tcp | Ble`. One `LinkPolicy` per app decides what may go on a link. It is checked where caps are checked today (Windows `ClipboardSync` and history sends, Android `SyncManager`, HarmonyOS `SyncManager.offerable`/`HistorySync`, iOS `mayOffer`) **and** when answering `history_request`, because a peer may ask for keys it learned elsewhere.
 
 - **Text:** always.
-- **Images:** raw size ≤ the link's cap.
-  - The cap is `clamp(rate × 40 s / 1.8, 128 KiB, 2 MiB)`.
-  - `rate` is an EWMA of this link's measured send throughput, taken from lines of 16 KB or more.
-  - Until a measurement exists, the cap starts at 1 MiB, or at the last rate measured for this peer in this app run. At 50 KB/s, 1 MiB takes about 37 s.
-  - A slow pair, such as an iPad at about 8 KB/s, ends up with a small cap on its own.
-  - The receiver doesn't enforce the cap; it accepts anything under `maxLineBytes`.
-  - Receivers can't re-encode, because entries are signed and keyed by content. A smaller copy can only come from the origin device, which is a separate feature.
+- **Pictures:** never over BLE (user decision). Not as a live entry, not dual-sent to a parked standby, not listed in a head, not in a history answer. They stay in history and sync over the next IP link, as files do.
+  - The receiver doesn't enforce this; it accepts anything under `maxLineBytes`.
 - **Files, `file_chunk`, `file_request`:** never over BLE.
 - **History on BLE:**
-  - `history_head` lists text keys plus at most the newest image that fits the cap.
-  - `history_batch` replies carry text in batches up to 4 KiB (the newest text always), and images one per line.
+  - `history_head` lists text keys only.
+  - `history_batch` replies carry text up to 4 KiB (the newest text always).
   - When IP returns, the new link's head lists everything and the peer fetches the rest.
 - **Outbox:** each BLE link has a two-lane outbox with one line in flight.
   - The **live** lane holds new entries, deletes, unpair and the key envelopes.
   - The **history** lane holds history replies and `history_head`.
-  - The live lane always drains first, so fresh text waits at most one line, never a whole backlog. A line already in flight still blocks; at the cap that is up to about 40 s, which is accepted.
+  - The live lane always drains first, so fresh text waits at most one line, never a whole backlog. A line already in flight still blocks; with text only that is short.
 
 ## 6. Permissions, onboarding and background
 
@@ -331,7 +326,7 @@ UI rule: an icon plus a one-word label and an allow pill. No subtitles or helper
 ### Windows (`windows/ClipLink`)
 1. `Engine/Networking/ILinkTransport.cs` with `Stream`, `RemoteLabel`, `Kind`, `PeerHungUp()` and `Close()`. `TcpLinkTransport.cs` wraps `TcpClient`. `PeerConnection.CreateAsync` takes `ILinkTransport`.
 2. Heartbeat fixes: activity on any bytes read; the ping skips when a send is busy.
-3. Pure pieces in `Engine/Ble/`: `BleUuids.cs`, `SegmentCodec.cs`, `ReorderBuffer.cs`, `AdvertToken.cs`, `BleIdent.cs`, `BleFallbackPolicy.cs` (candidates, duty cycle, backoff, hysteresis). In `Engine/Networking`: `LinkPolicy.cs`, `LinkRate.cs`, `LinkOutbox.cs`.
+3. Pure pieces in `Engine/Ble/`: `BleUuids.cs`, `SegmentCodec.cs`, `ReorderBuffer.cs`, `AdvertToken.cs`, `BleIdent.cs`, `BleFallbackPolicy.cs` (candidates, duty cycle, backoff, hysteresis). In `Engine/Networking`: `LinkPolicy.cs`, `LinkOutbox.cs`.
 4. `Engine/Identity/BleKeyStore.cs` (DPAPI), plus the `ble` cap, `ble_key` and `ble_key_ack` in `Wire.cs`/`HandshakeMessage.cs`.
 5. `Engine/Ble/BleStream.cs`: a `Stream` over the segment layer, using `System.IO.Pipelines`.
 6. `Engine/Ble/WinBleCentral.cs`:
@@ -349,17 +344,17 @@ UI rule: an icon plus a one-word label and an allow pill. No subtitles or helper
 10. Optional: raise the TFM to `net10.0-windows10.0.22000.0` for connection parameters and PHY, behind `ApiInformation` guards. Min OS stays 17763.
 
 Tests:
-- `ClipLink.Tests`: vectors, reorder, policy, rate, outbox lanes.
+- `ClipLink.Tests`: vectors, reorder, policy, outbox lanes.
 - `ClipLink.EngineTests`, two engines over an in-memory `BleStream` pair:
   - handshake and Ident mismatch;
-  - entry sync and the image cap;
+  - entry sync, text only;
   - history filtering on `history_request`;
   - IP replaces BLE with draining and promote-back;
   - BLE never replaces IP.
 
 ### Android (`mobile/android/ClipLink`)
 1. `net/ByteChannel.kt` (input, output, `setReadTimeout`, `close`, `remoteLabel`, `kind`) and `net/TcpByteChannel.kt`. `PeerConnection.create` takes `ByteChannel`, and `PeerLink` gains `transport`.
-2. Pure pieces in `ble/`: `BleUuids`, `SegmentCodec`, `ReorderBuffer`, `AdvertToken`, `BleIdent`. Also `engine/BleFallback.kt`, and `net/LinkPolicy.kt`, `LinkRate.kt`, `LinkOutbox.kt`.
+2. Pure pieces in `ble/`: `BleUuids`, `SegmentCodec`, `ReorderBuffer`, `AdvertToken`, `BleIdent`. Also `engine/BleFallback.kt`, and `net/LinkPolicy.kt`, `LinkOutbox.kt`.
 3. `store/BleKeyStore.kt` (Keystore-wrapped), plus the cap and envelopes in `Protocol.kt`.
 4. `ble/` I/O pieces:
    - `BleByteChannel.kt`
@@ -375,7 +370,7 @@ Tests: JVM tests for the pure pieces against the vectors; `PeerFramingTest`/`Int
 
 ### HarmonyOS (`mobile/harmonyos/entry`)
 1. Widen `TcpLike` to transport-neutral types (`onBytes(ArrayBuffer)`, `send(string | ArrayBuffer)`) and update the two TCP adapters.
-2. Pure pieces in `ets/ble/`: `BleUuids`, `SegmentCodec`, `ReorderBuffer`, `AdvertToken`, `BleIdent`. Also `networking/BleFallback.ets`, `LinkPolicy.ets`, `LinkRate.ets`, `LinkOutbox.ets`.
+2. Pure pieces in `ets/ble/`: `BleUuids`, `SegmentCodec`, `ReorderBuffer`, `AdvertToken`, `BleIdent`. Also `networking/BleFallback.ets`, `LinkPolicy.ets`, `LinkOutbox.ets`.
 3. `identity/BleKeyStore.ets` (HUKS), plus the cap and envelopes in `PeerCaps.ets`/`SyncProtocol.ets`.
 4. `ble/` I/O pieces:
    - `BleLinkAdapter.ets`, which implements `TcpLike`.
@@ -425,7 +420,7 @@ What will not work in v1:
 - iOS in the background, or after a force-quit.
 - HarmonyOS in the background.
 - A sleeping PC.
-- Files, and images over the link cap, until IP returns.
+- Files and pictures, until IP returns.
 - Devices that haven't had a session since both updated.
 
 Tests on JENNIE, the Android tablet and SGT-AL10:
@@ -436,10 +431,9 @@ Tests on JENNIE, the Android tablet and SGT-AL10:
 3. **Scan response:** does each scanner, HarmonyOS above all, receive the service-data token? Log scan records in debug builds.
 4. **Address rotation:** does every advert restart bring a new address on Android and HarmonyOS?
 5. **Throughput** in both directions per pair:
-   - log the MTU, segment size `V`, PHY and KB/s;
-   - check the rate-based cap against real screenshots.
+   - log the MTU, segment size `V`, PHY and KB/s.
 6. **Ordering and loss:** do reorder or gap closes ever fire on the HarmonyOS server callbacks or under Android write pressure? This decides whether the reserved credit type is needed.
-7. **Heartbeat** on every app during a line near the cap, after the Windows fixes.
+7. **Heartbeat** on every app during a long text line, after the Windows fixes.
 8. **Precedence:** IP takeover with draining, promote-back when IP dies, no flapping. Also both phones dialling at once.
 9. **Android survival:** whether the OEM battery manager kills the FGS, the rate of GATT 133, and scan throttling under the duty cycle.
 10. **Coexistence:** 2.4 GHz Wi-Fi and BLE on one combo chip on a client-isolation network.
@@ -447,7 +441,7 @@ Tests on JENNIE, the Android tablet and SGT-AL10:
 12. **Squatting:** a stranger central holding a HarmonyOS (below 26) or iOS peripheral slot.
 13. **iOS, once a Mac exists:**
     - iOS 26 / iPhone 17 advertising regressions;
-    - an iPad at about 8 KB/s (the cap should shrink on its own);
+    - an iPad at about 8 KB/s;
     - whether a Windows central triggers ANCS/AMS prompts.
 14. **Unknown caps:** confirm every app ignores unknown caps.
 

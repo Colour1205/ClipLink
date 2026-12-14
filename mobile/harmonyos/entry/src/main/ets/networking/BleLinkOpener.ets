@@ -1,14 +1,12 @@
 // The ClipLink handshake over an identified BLE link (docs/ble-fallback-design.md
 // §3, After Ident): strangers are refused outright, the handshake's identity
-// must be the device Ident found, and the link becomes a BLE PeerConnection
-// with its throughput remembered per peer for the app run.
+// must be the device Ident found, and the link becomes a BLE PeerConnection.
 
 import { common } from '@kit.AbilityKit';
 import { DeviceIdentity } from '../identity/DeviceIdentity';
 import { PassphraseKeyStore } from '../identity/PassphraseKeyStore';
 import { TrustStore } from '../identity/TrustStore';
 import { BleLinkAdapter } from '../ble/BleLinkAdapter';
-import { LinkRate, PeerRates } from './LinkRate';
 import { PeerConnection, sameIdentityKey } from './PeerConnection';
 import { deviceFingerprint } from '../identity/DeviceName';
 
@@ -26,7 +24,6 @@ export interface BleOpenerDeps {
 
 export class BleLinkOpener {
   private deps: BleOpenerDeps;
-  private rates: PeerRates = new PeerRates();
   private log: (message: string) => void;
 
   constructor(deps: BleOpenerDeps, log: (message: string) => void = (message: string) => {}) {
@@ -49,12 +46,8 @@ export class BleLinkOpener {
       conn.close();
       return false;
     }
-    const rate: LinkRate = this.rates.start(conn.peerDeviceId);
-    conn.useBleLink(rate);
-    conn.onClosed(() => {
-      this.rates.remember(conn.peerDeviceId, rate);
-      d.closed(conn.peerDeviceId);
-    });
+    conn.useBleLink();
+    conn.onClosed(() => d.closed(conn.peerDeviceId));
     d.register(conn);
     return true;
   }

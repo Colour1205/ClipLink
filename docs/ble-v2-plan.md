@@ -97,7 +97,7 @@ Every trigger closes the IP map entry. Its existing teardown then promotes the s
 
 Supporting changes:
 - Windows `HeartbeatIntervalMs` 5000 -> 3000 (W:Engine/Networking/PeerConnection.cs:25). HarmonyOS is already 3000. Watchdogs are unchanged.
-- **Dual-send.** While P has a standby and named the cap, every live `entry` whose encrypted line is ≤ 4 KiB, and every `delete`, also goes on the standby's live lane.
+- **Dual-send.** While P has a standby and named the cap, every live text `entry` whose encrypted line is ≤ 4 KiB, and every `delete`, also goes on the standby's live lane.
   - This is the only part that makes PC-side Wi-Fi loss and silent IP death instant for text.
   - 4 KiB keeps BLE airtime small next to A2DP.
 - **Sender order rule (receiver).** A live entry from P is applied to the clipboard only if its `Timestamp` ≥ the newest `Timestamp` this run has applied from **P**. Otherwise it goes into history only.
@@ -107,7 +107,7 @@ Supporting changes:
 
 ### 3.5 Resend on promotion
 - There are no per-item acks, and none are added.
-- On promotion, the promoted link sends `history_head`: W `SendHistory(conn, promoted: true)`; H opens the SyncLink, then `sync.announce(link, true)`. The peer asks for what it lacks under `LinkPolicy` (text, and pictures under the cap).
+- On promotion, the promoted link sends `history_head`: W `SendHistory(conn, promoted: true)`; H opens the SyncLink, then `sync.announce(link, true)`. The peer asks for what it lacks under `LinkPolicy` (text only; pictures and files wait for IP).
 - That head is a delta when the last head sent to the peer settled (its link stayed open 24 s after it): only the tombstones recorded since it (`DeletedEntries` mark, W/H `HeadMarks`) and the newest 20 keys, about 3 KB in place of about 85 KB. It goes on the history lane, so a clip copied just after the switch is not stuck behind it (ble-wire.md §10.4).
 - Files keep the existing `AbandonTransfersFrom`/`retryFile` path and come back over IP.
 - Duplicates are harmless: `addToHistory` returns false for a known key on both sides.
@@ -289,7 +289,7 @@ JENNIE + SGT-AL10, BT headphones on A2DP throughout, ClipLink page visible, hdc 
 12. 30 min idle standby: no audio stutter; phone battery against a baseline.
 
 ## 10. Risks and open questions
-- **MTU.** The cause of the field "23" is unknown: maybe Windows read `MaxPduSize` before the exchange, maybe `setBLEMtu` failed silently. Log first; test requesting before discovery only if V stays at 20. At V=20, text and pings still work and `LinkRate` shrinks the picture cap.
+- **MTU.** The cause of the field "23" is unknown: maybe Windows read `MaxPduSize` before the exchange, maybe `setBLEMtu` failed silently. Log first; test requesting before discovery only if V stays at 20. At V=20, text and pings still work (BLE carries text only).
 - **Rx WWR-only.** If Windows or HarmonyOS refuses it, add `Write` and `Respond()` on the server.
 - **`IsDiscoverable`** puts the PC name in the scan response. The default is `true` (field-proven). Adopt `false` only if step 1 shows the service data stays on air; otherwise accept the name and note it in the privacy section. The PC address rotates.
 - **A real abort reads like a working advert.** Aborted counts as running, so an advert the radio lost can't be told from one on air. Radio on and resume restart it, and an Aborted advert with no central restarts every 60 s, so a loss with no event behind it lasts at most a minute. Check in field step 10.

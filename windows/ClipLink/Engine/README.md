@@ -57,9 +57,8 @@ daemon process, so the iOS interop harness and old notes still line up.
   `Storage/HistoryFloors.cs`). A peer whose `Caps` lack `big-files` is never
   offered a file over 1 GiB (no live entry, head, answer or stream). Both rules
   are `Storage/PeerSync.cs`, wired in `ClipLinkEngine.Compat.cs`. So is what a
-  link carries (`Networking/LinkPolicy.cs`): a BLE link takes text, pictures up
-  to a cap from its measured rate (`Networking/LinkRate.cs`) and no files, and
-  writes through a two-lane outbox (`Networking/LinkOutbox.cs`). The BLE wire
+  link carries (`Networking/LinkPolicy.cs`): a BLE link takes text only (no
+  pictures, no files), and writes through a two-lane outbox (`Networking/LinkOutbox.cs`). The BLE wire
   pieces (UUIDs, advert token, Ident, segments) are in `Ble/`, checked against
   `docs/ble-vectors.json`. The BLE keys are swapped over proven sessions with
   peers that name the `ble` cap (`ClipLinkEngine.BleKeys.cs`), kept by

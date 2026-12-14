@@ -34,9 +34,6 @@ public sealed partial class ClipLinkEngine
     // dial never holds up an IP one.
     private readonly ConcurrentDictionary<string, byte> bleDialingPeers = new();
     private readonly TokenlessBudget tokenlessBudget = new();
-    // The last rate measured on a BLE link per peer in this run: a new link's
-    // picture cap starts from it.
-    private readonly ConcurrentDictionary<string, double> bleRates = new();
     // Released to run the loop at once (an IP dial just failed).
     private readonly SemaphoreSlim bleWake = new(0, 1);
 
@@ -314,7 +311,6 @@ public sealed partial class ClipLinkEngine
     // only when it throws.
     private async Task<bool> HandshakeBle(BleStream stream, string peer)
     {
-        var link = LinkPolicy.Ble(new LinkRate(bleRates.TryGetValue(peer, out double rate) ? rate : null));
         PeerConnection? conn = null;
         try
         {
@@ -322,7 +318,7 @@ public sealed partial class ClipLinkEngine
             timeout.CancelAfter(HandshakeTimeout);
             conn = await PeerConnection.CreateAsync(new BleLinkTransport(stream), identity, trustStore, passphraseKeyStore, deviceName.Current,
                 isBlocked: blockStore.IsBlocked, protocol: options.Protocol, caps: options.Caps, cancellationToken: timeout.Token,
-                acceptsStrangers: () => false, link: link);
+                acceptsStrangers: () => false, link: LinkPolicy.Ble);
         }
         catch (Exception ex)
         {
@@ -343,10 +339,6 @@ public sealed partial class ClipLinkEngine
             conn.Close(); // switched off while it was being dialled
             return true;
         }
-        conn.Disconnected += () =>
-        {
-            if (link.Rate?.BytesPerSecond is { } measured) bleRates[peer] = measured;
-        };
         Console.WriteLine($"[ble] linked to {DeviceLabel.ShortId(peer)} over Bluetooth");
         HandleNewConnection(conn, null);
         return true;

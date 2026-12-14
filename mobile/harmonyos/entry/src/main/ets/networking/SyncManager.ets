@@ -99,7 +99,7 @@ function sendQuietly(conn: PeerConnection, json: string): void {
 
 // Whether the entry may go to this peer over this connection: not a file over
 // 1 GiB to a peer that refuses one (PeerCaps.ets), and only what the link
-// carries (LinkPolicy.ets: no files and no image over the cap on BLE).
+// carries (LinkPolicy.ets: text only on BLE).
 function mayOffer(entry: ClipboardEntry, conn: PeerConnection): boolean {
   return offerable(entry, conn.peerTraits) && conn.linkPolicy.allows(entry);
 }

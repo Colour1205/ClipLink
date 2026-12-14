@@ -123,7 +123,7 @@ export class SyncLink {
   // never offered one.
   peer: PeerTraits = NEW_PEER;
   // What the link carries (see LinkPolicy.ets): a BLE link's head and answers
-  // leave out files and the images over its cap.
+  // hold text only.
   policy: LinkPolicy = IP_LINK_POLICY;
   private sender: (json: string, lane: OutboxLane) => Promise<void>;
   // The requests sent on this connection and not answered yet, oldest first.

@@ -8,8 +8,7 @@ import { MergeResult, buildHeadPayload, mergeBatch } from '../main/ets/storage/H
 import { ClipboardEntry } from '../main/ets/crypto/Signing';
 import { ApplyResult } from '../main/ets/clipboard/ClipboardApply';
 import { BIG_FILE_BYTES, PeerTraits } from '../main/ets/networking/PeerCaps';
-import { BLE_HEAD_DELETED, BLE_HEAD_KEYS, BleLinkPolicy } from '../main/ets/networking/LinkPolicy';
-import { LinkRate } from '../main/ets/networking/LinkRate';
+import { BLE_HEAD_DELETED, BLE_HEAD_KEYS, BLE_LINK_POLICY } from '../main/ets/networking/LinkPolicy';
 import { OutboxLane } from '../main/ets/networking/LinkOutbox';
 import { HEAD_SETTLE_MS, HeadMarks } from '../main/ets/networking/HeadMarks';
 import { DeletedEntry, DeletedForHead, tombstonesForHead } from '../main/ets/storage/DeletedEntries';
@@ -1479,25 +1478,19 @@ export default function historySyncTest() {
       done();
     });
 
-    it('aBleLinkOffersTextAndOneImageUnderItsCapAndNoFiles', 0, async (done: Function) => {
+    it('aBleLinkOffersTextOnly', 0, async (done: Function) => {
       const d: Device = new Device();
-      // Raw sizes: 'big' 3 MiB, over the 1 MiB starting cap; 'small' 3 KiB.
-      const big: ClipboardEntry = { Content: 'A'.repeat(4 * 1024 * 1024), Type: 'image', DeviceId: 'peer',
-        Timestamp: '2026-01-01T10:06:00.0000000Z', Signature: 'big' };
-      const small: ClipboardEntry = { Content: 'A'.repeat(4096), Type: 'image', DeviceId: 'peer',
-        Timestamp: '2026-01-01T10:04:00.0000000Z', Signature: 'small' };
-      const older: ClipboardEntry = { Content: 'A'.repeat(4096), Type: 'image', DeviceId: 'peer',
-        Timestamp: '2026-01-01T10:02:00.0000000Z', Signature: 'older' };
-      d.entries = [e('a', 1), older, small, big, fileEntry('f', 5), e('b', 7)];
+      const picture: ClipboardEntry = { Content: 'AAAA', Type: 'image', DeviceId: 'peer',
+        Timestamp: '2026-01-01T10:04:00.0000000Z', Signature: 'picture' };
+      d.entries = [e('a', 1), picture, fileEntry('f', 5), e('b', 7)];
       const port: Port = d.port('ble', 2);
-      port.link.policy = new BleLinkPolicy(new LinkRate());
+      port.link.policy = BLE_LINK_POLICY;
       await d.engine.announce(port.link);
-      expect(headKeys(port.sent[0]).join(',')).assertEqual('b,small,a');
-      // Asked for by key anyway: only what the link carries, one picture per
-      // answer (the newest), and on the history lane.
-      d.engine.onRequest(port.link, buildKeysPayload(['big', 'f', 'small', 'older', 'a']));
+      expect(headKeys(port.sent[0]).join(',')).assertEqual('b,a');
+      // Asked for by key anyway: only text, and on the history lane.
+      d.engine.onRequest(port.link, buildKeysPayload(['picture', 'f', 'a']));
       await flush();
-      expect(sigs(port.ofType('history_batch')[0].entries())).assertEqual('small,a');
+      expect(sigs(port.ofType('history_batch')[0].entries())).assertEqual('a');
       // The head too: on BLE it goes behind live lines.
       expect(port.lanes.join(',')).assertEqual('history,history');
       done();
@@ -1508,7 +1501,7 @@ export default function historySyncTest() {
       for (let i = 0; i < 40; i++) d.entries.push(local(i));
       for (let i = 0; i < 300; i++) d.tombstones.push(`gone${i}`);
       const ble: Port = d.port('ble', 2);
-      ble.link.policy = new BleLinkPolicy(new LinkRate());
+      ble.link.policy = BLE_LINK_POLICY;
       await d.engine.announce(ble.link);
       const head: HeadBody = JSON.parse(ble.sent[0].payload) as HeadBody;
       expect(head.Keys.length).assertEqual(BLE_HEAD_KEYS);

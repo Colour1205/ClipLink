@@ -6,8 +6,7 @@ namespace ClipboardDaemon.Engine;
 // What older peers are spared, from what their handshake named (see
 // PeerSync): a legacy-25 peer's heads are cut to 25 keys above its floor, and
 // a peer without "big-files" is never offered a file over 1 GiB. And what a
-// link can carry (see LinkPolicy): a BLE link takes no files and only
-// pictures under its cap.
+// link can carry (see LinkPolicy): a BLE link takes text only.
 public sealed partial class ClipLinkEngine
 {
     // What conn may be sent of this PC's history.
