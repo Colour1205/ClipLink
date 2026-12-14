@@ -97,7 +97,7 @@ before any real app-building starts.
 
 ## First launch
 
-A first-launch sheet (`ui/onboarding`; at the bottom on a phone, centred on a wider window) has three steps: Welcome (with the website link above Next), privacy consent, and permissions. Nothing is asked and no setting is touched before the privacy policy is agreed to (`DeviceSettings` privacy-agreed flag). The permissions step offers clipboard access ("Auto-send clipboard in foreground", READ_PASTEBOARD) and "New item notifications" (`requestEnableNotification`), each with an Allow button; back on the consent step goes back to Welcome.
+A first-launch sheet (`ui/onboarding`; at the bottom on a phone, centred on a wider window) has three steps: Welcome (with the website link above Next), privacy consent (Disagree closes the app), and permissions. Nothing is asked and no setting is touched before the privacy policy is agreed to (`DeviceSettings` privacy-agreed flag). The permissions step offers clipboard access ("Auto-send clipboard in foreground", READ_PASTEBOARD) and "New item notifications" (`requestEnableNotification`), each with an Allow button; back on the consent step goes back to Welcome.
 
 ## Clipboard access (READ_PASTEBOARD)
 
