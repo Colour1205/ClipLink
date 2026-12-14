@@ -51,8 +51,22 @@ internal static partial class FlyoutNative
     private static extern nint GetWindowLongPtr(nint hwnd, int index);
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
     private static extern nint SetWindowLongPtr(nint hwnd, int index, nint value);
-    private const int GWL_EXSTYLE = -20;
+    private const int GWL_STYLE = -16, GWL_EXSTYLE = -20;
     private const nint WS_EX_TOOLWINDOW = 0x80;
+    private const nint WS_CAPTION = 0x00C00000, WS_THICKFRAME = 0x00040000;
+
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int width, int height, uint flags);
+    private const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0x10, SWP_FRAMECHANGED = 0x20;
+
+    // No frame of its own: a borderless WinUI window keeps WS_DLGFRAME, a
+    // few pixels Windows paints white inside the rounded border, in straight
+    // lines that cut across its corners. Windows' own thin border stays.
+    public static void RemoveFrame(nint hwnd)
+    {
+        SetWindowLongPtr(hwnd, GWL_STYLE, GetWindowLongPtr(hwnd, GWL_STYLE) & ~(WS_CAPTION | WS_THICKFRAME));
+        SetWindowPos(hwnd, 0, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    }
 
     // Not on the taskbar, nor in Alt+Tab.
     public static void MakeToolWindow(nint hwnd) =>
