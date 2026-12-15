@@ -255,9 +255,9 @@ public sealed partial class ClipLinkEngine
 
     // ---- pairing -----------------------------------------------------
 
-    // Ends every quiet time (see RequestQuiet): the app calls it when its
-    // pairing screen opens - somebody is expecting requests now, so no device
-    // stays held back.
+    // Ends every quiet time (see RequestQuiet) - somebody is expecting
+    // requests now, so no device stays held back. The app's pairing view does
+    // this through SetPairingScreenOpen.
     public void LiftRequestQuiet() => requestQuiet.Clear();
 
     // The pairing request waiting for Accept/Reject, or null. The same thing

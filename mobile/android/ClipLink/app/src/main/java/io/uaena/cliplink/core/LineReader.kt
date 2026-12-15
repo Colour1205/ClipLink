@@ -102,6 +102,14 @@ class LineReader(
         }
     }
 
+    /**
+     * Whether there is more to read: true at once if bytes are buffered,
+     * otherwise one read, its bytes kept for [readLine]. False at the end of
+     * the stream. Throws what the stream throws - a timeout leaves nothing
+     * consumed.
+     */
+    fun hasMore(): Boolean = position < limit || fill()
+
     /** False at the end of the stream. */
     private fun fill(): Boolean {
         while (true) {

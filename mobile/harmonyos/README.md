@@ -97,7 +97,7 @@ before any real app-building starts.
 
 ## First launch
 
-A first-launch sheet (`ui/onboarding`; at the bottom on a phone, centred on a wider window) has three steps: Welcome, privacy consent (Disagree closes the app), and permissions. Nothing is asked and no setting is touched before the privacy policy is agreed to (`DeviceSettings` privacy-agreed flag). The permissions step offers clipboard access ("Auto-send clipboard in foreground", READ_PASTEBOARD) and "New item notifications" (`requestEnableNotification`), each with an Allow button; back on the consent step goes back to Welcome.
+A first-launch sheet (`ui/onboarding`; at the bottom on a phone, centred on a wider window) has three steps: Welcome (with the website link above Next), privacy consent (Disagree closes the app), and permissions. Nothing is asked and no setting is touched before the privacy policy is agreed to (`DeviceSettings` privacy-agreed flag). The permissions step offers clipboard access ("Auto-send clipboard in foreground", READ_PASTEBOARD) and "New item notifications" (`requestEnableNotification`), each with an Allow button; back on the consent step goes back to Welcome.
 
 ## Clipboard access (READ_PASTEBOARD)
 
@@ -116,6 +116,10 @@ The QR code on the Pairing screen is a link to the website, `https://cliplink.ua
 - `module.json5` has a skill for `https://cliplink.uaena.io/pair` with `domainVerify: true` (App Linking). `EntryAbility` takes the link from the Want in `onCreate` (a cold start) and `onNewWant` (the app is running), queues it (`queuePairingLink`) and emits `PAIRING_LINK_EVENT`; `Index.ets` (`drainPairingLink`) opens the Pairing screen and starts pairing, as if the code had been scanned in the app, once the device key exists. Both devices still have to trust each other.
 - The system only hands the link to the app after it has verified the site's `/.well-known/applinking.json`, which names the app by its `appIdentifier` (`site/.well-known/applinking.json`; `bm dump -n io.uaena.cliplink` shows the installed build's). **Check that it matches the build you publish** (AppGallery Connect > the app > App information) - until it does, or before the site file is live, the link opens the browser. Testing the app's side without the verification: `aa start -b io.uaena.cliplink -m entry -a EntryAbility -A ohos.want.action.viewData -U "https://cliplink.uaena.io/pair/#<info>"`.
 - "Get ClipLink" (the website's address, one tap to open it) is at the end of the Pairing screen and of the Devices tab.
+
+## Discoverability
+
+Me > **Discoverability** / 可被发现 (also in the Pair a device title bar): **On** (the default, how every build before it behaved), **When pairing** / 配对时, or **Off**. Off hides this device from devices that don't trust it: no broadcast beacon, a beacon reply only to trusted devices, and a stranger's pairing request dropped without a word. When pairing is Off except while the pairing screen is open and the app is in front. Hidden never means deaf: beacons are still heard, trusted devices are still dialled, and pairing started from here (Nearby, QR, address, link) always works. The rule is `identity/Discoverability.ets` (`visibleToStrangers`), the same as `windows/ClipLink/Engine/Discoverability.cs` and Android's `engine/Discoverability.kt`: change them together. The iOS app has no such setting yet.
 
 ## Toasts
 

@@ -25,9 +25,9 @@ public sealed partial class TrayFlyout : Window, IItemFeedback
         SetUpChrome();
         // Let go before a drag got going (see Item_DragStarting).
         Root.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, _) => releasedWhileStarting = true), true);
-        // A pen drags a tile or a clip out, as the mouse does, rather than
-        // panning the strip or the list.
-        _ = new PenDrag(Root, at => at as FlyoutItem, Body, TileScroller);
+        // A pen, or a finger held on it, drags a tile or a clip out, as the
+        // mouse does, rather than panning the strip or the list.
+        _ = new ScrollerDrag(Root, at => at as FlyoutItem, Body, TileScroller);
     }
 
     // ---- while it shows ------------------------------------------------------

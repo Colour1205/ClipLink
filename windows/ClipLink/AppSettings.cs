@@ -19,6 +19,11 @@ internal sealed class AppSettings
     // The navigation pane is collapsed to icons only.
     public bool NavPaneCollapsed { get; set; }
 
+    // How wide the user dragged Synced's preview pane and Devices' detail
+    // pane (epx, PaneSplitter). Null: the pane's own width (WideLayout).
+    public double? SyncedPaneWidth { get; set; }
+    public double? DevicesPaneWidth { get; set; }
+
     // A notification when an item arrives from another device while the window
     // isn't in front (PairingNotifications.ShowReceived). Off until chosen:
     // everything copied on a phone would otherwise announce itself.
@@ -40,10 +45,11 @@ internal sealed class AppSettings
 
     private string path = "";
 
+    public static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ClipLink");
+
     public static AppSettings Load(AppOptions options)
     {
-        string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ClipLink");
-        string path = Path.Combine(folder, options.IsDefaultLabel ? "settings.json" : $"settings-{options.Label}.json");
+        string path = Path.Combine(Folder, options.IsDefaultLabel ? "settings.json" : $"settings-{options.Label}.json");
         AppSettings? settings = null;
         try
         {

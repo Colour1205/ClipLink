@@ -29,6 +29,10 @@ final class AppSettings: ObservableObject {
     @Published var cardTransparency: Double { didSet { defaults.set(cardTransparency, forKey: "card_transparency") } }
     @Published var syncedLayout: SyncedLayout { didSet { defaults.set(syncedLayout.rawValue, forKey: "synced_layout") } }
     @Published var haptics: Bool { didSet { defaults.set(haptics, forKey: "haptics") } }
+    /// The first-launch privacy consent - privacy_agreed, as on HarmonyOS and
+    /// Android. Absent on installs from before the onboarding, so those see
+    /// the consent once too; nothing syncs until it is true.
+    @Published var privacyAgreed: Bool { didSet { defaults.set(privacyAgreed, forKey: "privacy_agreed") } }
 
     init() {
         let defaults = UserDefaults.standard
@@ -43,6 +47,7 @@ final class AppSettings: ObservableObject {
         cardTransparency = defaults.object(forKey: "card_transparency") as? Double ?? Self.defaultCardTransparency
         syncedLayout = SyncedLayout(rawValue: defaults.string(forKey: "synced_layout") ?? "") ?? .grid
         haptics = bool("haptics", true)
+        privacyAgreed = bool("privacy_agreed", false)
         #if DEBUG
         // Screenshots: `-ClipLinkDebugCardTransparency 50` for this launch.
         if let text = defaults.string(forKey: "ClipLinkDebugCardTransparency"), let value = Double(text) {

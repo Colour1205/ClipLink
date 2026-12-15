@@ -20,3 +20,28 @@ public class DragStartTests
         Assert.True(DragStart.HasMoved(100, 100, 40, 300));
     }
 }
+
+// Who drags at once, and when a finger drags rather than scrolls.
+public class DragStartPointerTests
+{
+    [Fact]
+    public void Mouse_and_pen_drag_at_once()
+    {
+        Assert.True(DragStart.Drags(DragStart.Pointer.Mouse, TimeSpan.Zero));
+        Assert.True(DragStart.Drags(DragStart.Pointer.Pen, TimeSpan.Zero));
+    }
+
+    [Fact]
+    public void A_finger_that_moves_straight_away_scrolls()
+    {
+        Assert.False(DragStart.Drags(DragStart.Pointer.Touch, TimeSpan.Zero));
+        Assert.False(DragStart.Drags(DragStart.Pointer.Touch, DragStart.TouchHold - TimeSpan.FromMilliseconds(1)));
+    }
+
+    [Fact]
+    public void A_finger_held_still_first_drags()
+    {
+        Assert.True(DragStart.Drags(DragStart.Pointer.Touch, DragStart.TouchHold));
+        Assert.True(DragStart.Drags(DragStart.Pointer.Touch, TimeSpan.FromSeconds(3)));
+    }
+}

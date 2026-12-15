@@ -33,7 +33,7 @@ Every app has the same parts:
 | Clipboard watcher | Notices when you copy something on this device, and puts items received from other devices on the clipboard |
 | History | The last 100 items, and the files they point to, kept on the device |
 | Sharing | Decides what to send: a new copy goes out straight away, and the history goes out when a device connects |
-| Identity and trust | The device's key, the list of devices it trusts, the devices it has blocked, and Auto connect with its optional passcode |
+| Identity and trust | The device's key, the list of devices it trusts, the devices it has blocked, Discoverability (who can find this device and ask to pair: On, When pairing or Off; not on iOS yet), and Auto connect with its optional passcode |
 
 ## Each platform
 
@@ -46,14 +46,14 @@ Every app has the same parts:
 
 A phone cannot stay connected for ever. So phones are built to catch up when they are opened, and catching up from the other devices is what makes that safe: a phone that was closed for two days is fully up to date the next time it opens near any of your devices.
 
-The first time the HarmonyOS app opens, it shows a short welcome, the privacy policy to agree to, and the permissions it uses (clipboard and notifications). Nothing starts before you agree: no discovery, no connections and no clipboard reads.
+The first time a phone app opens, it shows a short welcome, the privacy policy to agree to, and the permissions it uses (clipboard and notifications, plus local network access on Android 17 and later). Nothing starts before you agree: no discovery, no connections and no clipboard reads. (The iOS onboarding has not been built and tested yet.)
 
 ## The Windows app
 
 One program, `ClipLink.exe`. Inside it:
 
 - **The sync engine** (`windows/ClipLink/Engine`) does the whole job: discovery, connections, the clipboard watcher, history, trust and pairing. The window and the tray icon only ask it for things and listen for what changes.
-- **The window** has a side bar: *Synced* (the history, with Copy, Open, Show in folder and Delete; files and pictures in a strip at the top, and a preview on the right when the window is wide), *Devices* (paired devices, with the chosen device's details on the right when the window is wide), then one row for each device, which shows *Synced* for that device only. *Settings* sits at the bottom of the side bar: device name, fingerprint, Auto connect, the Tailscale address (when there is one), start at sign-in, the File Explorer share menu, notifications for new items, clear history, updates (what's new, check now, install, and Auto-check for the daily check) and Quit. Pairing opens from *Add device* on *Devices*: nearby devices, or this PC's QR code and fingerprint with a button to copy the pairing info, plus buttons to paste pairing info, enter an address and open Auto connect.
+- **The window** has a side bar: *Synced* (the history, with Copy, Open, Show in folder and Delete; files and pictures in a strip at the top, and a preview on the right when the window is wide. Drag the divider to make the preview wider or narrower; a double click on it puts it back), *Devices* (paired devices, with the chosen device's details on the right when the window is wide), then one row for each device, which shows *Synced* for that device only. *Settings* sits at the bottom of the side bar: device name, fingerprint, Discoverability, Auto connect, the Tailscale address (when there is one), start at sign-in, the File Explorer share menu, notifications for new items, clear history, updates (what's new, check now, install, and Auto-check for the daily check) and Quit. Pairing opens from *Add device* on *Devices*: nearby devices, or this PC's QR code and fingerprint with a button to copy the pairing info, plus buttons to paste pairing info, enter an address and open Auto connect. While it is on screen, a PC set to Discoverability *When pairing* can be found.
 - **The tray icon** opens a small flyout on a left click: the recent history, where a click copies an item, you can drag an item out, and you can drop things in to send them. A double click opens the window, and a right click has Open and Quit. Closing the window hides it. Quit (from the tray or Settings) is what closes the app.
 - **One copy at a time.** If you start ClipLink a second time, the new copy hands its job to the one already running (open the window, share a file, quit) and exits.
 - **If the port is taken**, the engine says so in the window, with a Try again button, instead of closing.

@@ -1418,7 +1418,11 @@ public sealed partial class ClipLinkEngine
     // (ConnectToPeer, AcceptConnection, PairByAddress) ends up here: a
     // replayed handshake gets this far too. It's stored once the connection
     // proves its session - see RememberProvenName.
-    private PairOutcome HandleNewConnection(PeerConnection conn, string? address)
+    //
+    // inbound: the connection was dialled in (AcceptConnection). Only those
+    // are turned away while this PC is hidden; what the user starts from here
+    // never is.
+    private PairOutcome HandleNewConnection(PeerConnection conn, string? address, bool inbound = false)
     {
         if (stopping.IsCancellationRequested)
         {
@@ -1470,6 +1474,16 @@ public sealed partial class ClipLinkEngine
             RegisterConnection(conn);
             return conn.NewlyTrustedViaPassphrase ? PairOutcome.PairedByPasscode : PairOutcome.Connected;
         }
+        if (inbound && !VisibleToStrangers())
+        {
+            // Hidden since its handshake began (CreateAsync refuses one that
+            // starts while hidden). Closed without "unpair": if it is the
+            // user's own new device, its trust in this PC stays, and the
+            // pairing can finish once this PC can be found.
+            Console.WriteLine($"[pair] request from {DeviceLabel.ShortId(conn.PeerDeviceId)} dropped - this PC is hidden");
+            conn.Close();
+            return PairOutcome.Busy;
+        }
         if (requestQuiet.IsQuiet(conn.PeerDeviceId, out bool wasRemoved))
         {
             // Ignored, or removed, a little while ago: no new prompt for it (see
@@ -1501,6 +1515,17 @@ public sealed partial class ClipLinkEngine
             pairingState.TakePending()?.conn.Close();
             return PairOutcome.NotRunning;
         }
+        if (inbound && !VisibleToStrangers())
+        {
+            // Turned hidden after the check above and before the park: its
+            // OnVisibilityChanged may have found nothing to drop. Asked again
+            // now it is parked, one of the two always catches it - the mode
+            // or pairing view changes before OnVisibilityChanged takes the
+            // pending request. Closed without "unpair", as above.
+            Console.WriteLine($"[pair] request from {DeviceLabel.ShortId(conn.PeerDeviceId)} dropped - this PC turned hidden");
+            pairingState.TakePendingIf(conn)?.conn.Close();
+            return PairOutcome.Busy;
+        }
         Console.WriteLine($"[pair] pairing request from {DeviceLabel.ShortId(conn.PeerDeviceId)} ({address ?? "unknown address"}) - waiting for Trust/Ignore");
         Raise(PairingRequested, new PendingPairing(conn.PeerDeviceId, NameOfCandidate(conn), address), nameof(PairingRequested));
         _ = IgnoreWhenUnanswered(conn);
@@ -1515,14 +1540,24 @@ public sealed partial class ClipLinkEngine
     // notification the app posts for it times out at the same moment.
     private static readonly TimeSpan PairingRequestTtl = TimeSpan.FromMinutes(3);
 
+    // How often a waiting request checks that its device is still on the line.
+    private static readonly TimeSpan PendingHangUpCheck = TimeSpan.FromSeconds(1);
+
     // Ignores conn's request if it is still the one waiting when the time is
     // up (TakePendingIf: the timer of a request that was answered long ago
-    // must not take the slot of the next one).
+    // must not take the slot of the next one) - or sooner, once its device
+    // hangs up: a device that dialled this PC on its own and found it isn't
+    // trusted closes at once, and its request must not stay on screen.
     private async Task IgnoreWhenUnanswered(PeerConnection conn)
     {
+        DateTime deadline = DateTime.UtcNow + PairingRequestTtl;
+        bool hungUp = false;
         try
         {
-            await Task.Delay(PairingRequestTtl, stopping.Token);
+            while (pairingState.IsPending(conn) && DateTime.UtcNow < deadline && !(hungUp = conn.PeerHungUp()))
+            {
+                await Task.Delay(PendingHangUpCheck, stopping.Token);
+            }
         }
         catch (OperationCanceledException)
         {
@@ -1530,7 +1565,9 @@ public sealed partial class ClipLinkEngine
         }
         var taken = pairingState.TakePendingIf(conn);
         if (taken == null) return;
-        Console.WriteLine($"[pair] the request from {DeviceLabel.ShortId(conn.PeerDeviceId)} went unanswered and was ignored");
+        Console.WriteLine(hungUp
+            ? $"[pair] {DeviceLabel.ShortId(conn.PeerDeviceId)} hung up before its request was answered - dropped it"
+            : $"[pair] the request from {DeviceLabel.ShortId(conn.PeerDeviceId)} went unanswered and was ignored");
         conn.Close(); // not quiet: nobody refused it, and a later request is a fresh one
         RaisePairingResolved(conn.PeerDeviceId, PairingDecision.Abandoned);
     }
@@ -1567,9 +1604,11 @@ public sealed partial class ClipLinkEngine
     // Dials out to a peer at a known address and wires it up exactly the same
     // way regardless of how that address was found — LAN discovery or a
     // cached off-LAN (Tailscale) address from the trust store. Only ever
-    // used for peers we already expect to be trusted (the id we dial is
-    // exactly the id we require back) - PairByAddress below is the
-    // counterpart for a genuinely new, not-yet-identified pairing target.
+    // used for peers we already expect to be trusted, and only for dials this
+    // PC makes on its own (the beacon dial and the off-LAN reconnect loop):
+    // whatever answers is kept only if it is trusted (AutoDialAnswer), never
+    // made a pairing request. PairByAddress below is the counterpart for a
+    // genuinely new, not-yet-identified pairing target the user dials.
     private async Task ConnectToPeer(string peerDeviceId, string address, int port, CancellationToken cancellationToken = default)
     {
         TcpClient client = new TcpClient();
@@ -1645,6 +1684,21 @@ public sealed partial class ClipLinkEngine
                 Console.WriteLine($"[conn] {address} answered as {DeviceLabel.ShortId(conn.PeerDeviceId)}, not {DeviceLabel.ShortId(peerDeviceId)} - not its stored address, kept that");
             }
         }
+        // Asked before HandleNewConnection, which stores a passphrase trust:
+        // an answer nobody asked to pair with mustn't pair, by prompt or proof.
+        // Uses the handshake's own view of trust, as HandleNewConnection does:
+        // trust granted to the same id mid-handshake (the user tapping Trust on
+        // its inbound request) would otherwise send this answer down the
+        // pending-request branch. The live check keeps a just-untrusted one out.
+        bool answeredTrusted = conn.WasAlreadyTrusted
+            && !conn.NewlyTrustedViaPassphrase
+            && trustStore.IsTrusted(conn.PeerDeviceId);
+        if (AutoDialAnswers.Classify(peerDeviceId, conn.PeerDeviceId, answeredTrusted) == AutoDialAnswer.Drop)
+        {
+            Console.WriteLine($"[conn] {address} answered as {DeviceLabel.ShortId(conn.PeerDeviceId)}, which isn't trusted - closed, no pairing request");
+            conn.Close();
+            return;
+        }
 
         HandleNewConnection(conn, address);
     }
@@ -1683,17 +1737,19 @@ public sealed partial class ClipLinkEngine
 
             using var timeout = new CancellationTokenSource(HandshakeTimeout);
             var conn = await PeerConnection.CreateAsync(client, identity, trustStore, passphraseKeyStore, deviceName.Current,
-                    isBlocked: blockStore.IsBlocked, protocol: options.Protocol, caps: options.Caps, cancellationToken: timeout.Token);
+                    isBlocked: blockStore.IsBlocked, protocol: options.Protocol, caps: options.Caps, cancellationToken: timeout.Token,
+                    acceptsStrangers: VisibleToStrangers);
             if (conn == null)
             {
-                // handshake failed - it disconnected, sent a bad handshake, or
-                // is blocked - refuse at the connection level, not just per-message
-                Console.WriteLine($"[listen] handshake from {remoteAddress} rejected or incomplete (blocked, or it disconnected / sent a bad handshake)");
+                // handshake failed - it disconnected, sent a bad handshake, is
+                // blocked, or is a stranger while this PC is hidden - refuse at
+                // the connection level, not just per-message
+                Console.WriteLine($"[listen] handshake from {remoteAddress} rejected or incomplete (blocked, a stranger while hidden, or it disconnected / sent a bad handshake)");
                 client.Close();
                 return;
             }
 
-            HandleNewConnection(conn, remoteAddress);
+            HandleNewConnection(conn, remoteAddress, inbound: true);
         }
         catch (OperationCanceledException)
         {

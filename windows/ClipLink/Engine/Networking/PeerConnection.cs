@@ -220,7 +220,7 @@ public class PeerConnection
     // closed the socket, and that failure was then nobody's - logged as an
     // unobserved task error, stack and all, on every redial of a peer that
     // accepts TCP and never answers.
-    public static async Task<PeerConnection?> CreateAsync(TcpClient client, DeviceIdentity myIdentity, TrustStore trustStore, PassphraseKeyStore passphraseKeyStore, string? myDeviceName = null, Action? answeredAsSelf = null, Func<string, bool>? isBlocked = null, int protocol = HandshakeMessage.CurrentProtocol, CancellationToken cancellationToken = default, IReadOnlyList<string>? caps = null)
+    public static async Task<PeerConnection?> CreateAsync(TcpClient client, DeviceIdentity myIdentity, TrustStore trustStore, PassphraseKeyStore passphraseKeyStore, string? myDeviceName = null, Action? answeredAsSelf = null, Func<string, bool>? isBlocked = null, int protocol = HandshakeMessage.CurrentProtocol, CancellationToken cancellationToken = default, IReadOnlyList<string>? caps = null, Func<bool>? acceptsStrangers = null)
     {
         caps ??= HandshakeMessage.CurrentCaps;
         Stream stream = client.GetStream();
@@ -288,6 +288,10 @@ public class PeerConnection
         // it becomes a pairing request (WasAlreadyTrusted = false) that the
         // user answers. Its signature still has to verify below.
         bool effectivelyTrusted = alreadyTrusted || passphraseVerified;
+        // Unless this PC is hidden (Discoverability; acceptsStrangers is only
+        // given for connections dialled in): then a stranger is refused here,
+        // before the signature work, and never becomes a request.
+        if (!effectivelyTrusted && acceptsStrangers?.Invoke() == false) return null;
 
         byte[] theirEphemeralPublicKeyBytes;
         byte[] theirSignature;
@@ -456,6 +460,22 @@ public class PeerConnection
     {
         heartbeatTimer?.Dispose();
         heartbeatTimer = null;
+    }
+
+    // Whether the other end has closed the connection, found without reading
+    // from it: a pending pairing request isn't read until it's accepted, so
+    // nothing else notices its dialler hanging up.
+    public bool PeerHungUp()
+    {
+        try
+        {
+            var socket = client.Client;
+            return socket.Poll(0, SelectMode.SelectRead) && socket.Available == 0;
+        }
+        catch (Exception ex) when (ex is ObjectDisposedException or SocketException or NullReferenceException)
+        {
+            return true; // closed here already
+        }
     }
 
     // Actively tears down the connection — used when a device gets untrusted

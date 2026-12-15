@@ -58,6 +58,13 @@ class ShareReceiverActivity : ComponentActivity() {
         }
 
         val engine = ClipLinkApplication.engine()
+        // Nothing is read or sent before the privacy policy is agreed to: a
+        // share before then opens ClipLink, whose first-launch sheet asks.
+        if (!engine.deviceSettings.privacyAgreed) {
+            runCatching { startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            finish()
+            return
+        }
         engine.start()
         // With keep-alive on, the service is what keeps the process - and
         // the upload to the peers - going once this activity is gone.

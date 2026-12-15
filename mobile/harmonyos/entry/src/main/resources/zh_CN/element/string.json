@@ -657,12 +657,28 @@
       "value": "自动连接"
     },
     {
+      "name": "me_discoverability",
+      "value": "可被发现"
+    },
+    {
+      "name": "discoverability_pairing",
+      "value": "配对时"
+    },
+    {
+      "name": "discoverability_with_mode",
+      "value": "可被发现：%1$s"
+    },
+    {
       "name": "pairing_this_device",
       "value": "本机"
     },
     {
       "name": "onb_tagline",
       "value": "跨设备剪贴板"
+    },
+    {
+      "name": "onb_next",
+      "value": "下一步"
     },
     {
       "name": "onb_start",
@@ -723,10 +739,6 @@
     {
       "name": "onb_allowed",
       "value": "已允许"
-    },
-    {
-      "name": "onb_done",
-      "value": "完成"
     },
     {
       "name": "privacy_url",

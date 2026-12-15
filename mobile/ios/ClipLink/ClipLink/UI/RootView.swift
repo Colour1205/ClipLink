@@ -12,6 +12,8 @@ struct RootView: View {
     enum Tab: Hashable { case synced, devices, me }
 
     @State private var tab: Tab = RootView.initialTab
+    /// The first-launch sheet; until its Agree nothing syncs (AppModel).
+    @StateObject private var onboarding = OnboardingModel(app: AppModel.shared)
 
     private static var initialTab: Tab {
         #if DEBUG
@@ -45,6 +47,7 @@ struct RootView: View {
             }
         }
         .accentColor(settings.accentTheme.color)
+        .onboardingSheet(onboarding)
         // Toasts get a window of their own, above this sheet and anything
         // else presented over the app.
         .background(ToastWindowHost(model: model))

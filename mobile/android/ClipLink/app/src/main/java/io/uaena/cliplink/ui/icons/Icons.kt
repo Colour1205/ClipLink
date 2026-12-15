@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.DefaultFillType
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathBuilder
+import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
 
@@ -42,6 +43,14 @@ object Icons {
     object Filled
 
     object Outlined
+
+    /**
+     * Fluent UI System Icons (microsoft/fluentui-system-icons, MIT), for the
+     * few places that must look like the Windows app's Segoe Fluent glyph:
+     * the Discoverability eye is the same eye on every platform, and the
+     * file picker's folder matches the other apps' folder glyph.
+     */
+    object Fluent
 
     /** The icons that mirror themselves in a right-to-left layout. */
     object AutoMirrored {
@@ -86,3 +95,12 @@ internal inline fun ImageVector.Builder.materialPath(
 
 /** Every Material icon is 24 by 24. */
 internal const val MATERIAL_ICON_DIMENSION = 24f
+
+/** One Fluent icon from its SVG path: 24 by 24 dp, filled, so [androidx.compose.material3.Icon] tints it like the Material ones. */
+internal fun fluentIcon(name: String, pathData: String): ImageVector = ImageVector.Builder(
+    name = name,
+    defaultWidth = MATERIAL_ICON_DIMENSION.dp,
+    defaultHeight = MATERIAL_ICON_DIMENSION.dp,
+    viewportWidth = MATERIAL_ICON_DIMENSION,
+    viewportHeight = MATERIAL_ICON_DIMENSION,
+).addPath(pathData = addPathNodes(pathData), fill = SolidColor(Color.Black)).build()

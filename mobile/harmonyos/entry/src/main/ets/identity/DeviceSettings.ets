@@ -13,6 +13,7 @@ import { preferences } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
 import fs from '@ohos.file.fs';
 import { autoConnectAtFirstRun } from './AutoConnect';
+import { DEFAULT_DISCOVERABILITY, Discoverability, parseDiscoverability } from './Discoverability';
 import { InstallTraces, notifyReceivedAtFirstRun } from './InstallAge';
 import { PREFERENCES_NAME as TRUST_STORE_NAME } from './TrustStore';
 import { HISTORY_FILE } from '../storage/HistoryAccess';
@@ -46,6 +47,9 @@ const DEVICE_NAME_KEY = 'device_name';
 // Auto connect (the passcode's auto-trust) on or off; see AutoConnect.ets.
 // Absent until the first run of the build that added it.
 const AUTO_CONNECT_KEY = 'auto_connect';
+// Discoverability, 'on' | 'pairing' | 'off' (see Discoverability.ets).
+// Absent until the first run of the build that added it.
+const DISCOVERABILITY_KEY = 'discoverability';
 // The privacy policy was agreed to in the first-launch sheet (see
 // onboarding/OnboardingSheet.ets). Until it is, the app reads no clipboard,
 // asks for no permission and starts no networking.
@@ -260,6 +264,23 @@ export class DeviceSettings {
 
   setAutoConnect(context: common.UIAbilityContext, value: boolean): Promise<void> {
     return this.setBool(context, AUTO_CONNECT_KEY, value);
+  }
+
+  // Synchronous because discovery must know it before its first beacon: a
+  // hidden device would otherwise leak the start-up burst. Stored on the
+  // first read, as getAutoConnectSync is, so a later default never changes it.
+  getDiscoverabilitySync(context: common.UIAbilityContext): Discoverability {
+    const prefs = preferences.getPreferencesSync(context, { name: PREFERENCES_NAME });
+    if (prefs.hasSync(DISCOVERABILITY_KEY)) return parseDiscoverability(prefs.getSync(DISCOVERABILITY_KEY, '') as string);
+    prefs.putSync(DISCOVERABILITY_KEY, DEFAULT_DISCOVERABILITY);
+    void prefs.flush();
+    return DEFAULT_DISCOVERABILITY;
+  }
+
+  async setDiscoverability(context: common.UIAbilityContext, mode: Discoverability): Promise<void> {
+    const prefs = await this.getPrefs(context);
+    prefs.putSync(DISCOVERABILITY_KEY, mode);
+    await prefs.flush();
   }
 
   async getTailscaleIp(context: common.UIAbilityContext): Promise<string> {

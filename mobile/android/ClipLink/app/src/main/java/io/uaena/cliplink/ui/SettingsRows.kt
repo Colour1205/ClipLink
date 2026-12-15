@@ -66,14 +66,14 @@ fun SettingsDivider() {
     )
 }
 
-/** A label and a stock switch; the whole row flips it. */
+/** A label and a stock switch; the whole row flips it, unless [enabled] is false. */
 @Composable
-fun ToggleRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+fun ToggleRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit, enabled: Boolean = true) {
     RowFrame(
-        Modifier.toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange),
+        Modifier.toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange),
     ) {
         RowLabel(label, Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = null)
+        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }
 
@@ -129,7 +129,7 @@ fun InfoRow(label: String, value: String) {
 
 /** A row's frame: one tap target, 52 dp tall at least, 16 dp sides, 12 dp between its parts. */
 @Composable
-private fun RowFrame(modifier: Modifier, content: @Composable RowScope.() -> Unit) {
+internal fun RowFrame(modifier: Modifier, content: @Composable RowScope.() -> Unit) {
     Row(
         modifier
             .fillMaxWidth()
@@ -142,6 +142,6 @@ private fun RowFrame(modifier: Modifier, content: @Composable RowScope.() -> Uni
 }
 
 @Composable
-private fun RowLabel(text: String, modifier: Modifier, color: Color = MaterialTheme.colorScheme.onSurface) {
+internal fun RowLabel(text: String, modifier: Modifier, color: Color = MaterialTheme.colorScheme.onSurface) {
     Text(text, fontSize = 15.sp, color = color, modifier = modifier)
 }

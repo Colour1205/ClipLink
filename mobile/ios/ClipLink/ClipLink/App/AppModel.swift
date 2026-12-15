@@ -136,13 +136,22 @@ final class AppModel: ObservableObject {
     private var pasteboardObserver: NSObjectProtocol?
     private var protectedDataObserver: NSObjectProtocol?
     private let logger = Logger(subsystem: "io.uaena.ClipLink", category: "ClipLinkNet")
+    /// The privacy consent as this launch found it: one given in the
+    /// onboarding says nothing about an earlier install (see FreshInstall).
+    private var consentedBefore = false
 
     /// Images bigger than this as PNG go as a file instead: every
     /// history_batch re-sends inline images.
     static let maxInlineImageBytes = 24 * 1024 * 1024
 
     private init() {
-        startEngine()
+        // Before anything can load an identity or store a file: a reinstall
+        // must not come back with the Keychain items of the last install.
+        consentedBefore = settings.privacyAgreed
+        try? FreshInstall.settle(consentedBefore: consentedBefore)
+        // No identity, no node, no discovery before the privacy consent
+        // (see agreeToPrivacy): the first launch only shows the onboarding.
+        if settings.privacyAgreed { startEngine() }
         promptPresenter.onTrust = { [weak self] in self?.acceptRequest($0) }
         promptPresenter.onIgnore = { [weak self] in self?.ignoreRequest($0) }
         promptPresenter.nameFor = { [weak self] in self?.name(for: $0) ?? DeviceLabel.short($0) }
@@ -179,6 +188,7 @@ final class AppModel: ObservableObject {
     private func startEngine() {
         guard engine == nil else { return }
         do {
+            try FreshInstall.settle(consentedBefore: consentedBefore)
             let identity = try KeychainIdentity.loadOrCreate()
             identityIsHardwareBacked = identity.isHardwareBacked
             var config = EngineConfig(storageDirectory: Self.storageDirectory())
@@ -251,7 +261,9 @@ final class AppModel: ObservableObject {
     }
 
     private func becameActive() {
-        guard !isActive else { return }
+        // Before the consent the app stays inert; agreeToPrivacy comes back
+        // here once it is given.
+        guard !isActive, settings.privacyAgreed else { return }
         if startupError != nil { retryStartup() }
         isActive = true
         refreshPrompt()
@@ -354,7 +366,9 @@ final class AppModel: ObservableObject {
         BackgroundSync.schedule(enabled: enabled, hasPendingFiles: false)
     }
 
-    func setNotifyBackgroundItems(_ enabled: Bool) {
+    /// `then` hears whether the system allowed notifications (the
+    /// onboarding's Allow shows the answer).
+    func setNotifyBackgroundItems(_ enabled: Bool, then: ((Bool) -> Void)? = nil) {
         guard enabled else {
             settings.notifyBackgroundItems = false
             return
@@ -362,7 +376,23 @@ final class AppModel: ObservableObject {
         Notifier.requestAuthorization { [weak self] granted in
             self?.settings.notifyBackgroundItems = granted
             if !granted { self?.showToast(String(localized: "Allow notifications in Settings.")) }
+            then?(granted)
         }
+    }
+
+    // MARK: - Privacy consent
+
+    /// The onboarding's Agree: kept, then the app starts for real - the
+    /// engine comes up (and with it iOS' Local Network prompt) and, if we are
+    /// on screen, the foreground node, as at any other launch.
+    func agreeToPrivacy() {
+        guard !settings.privacyAgreed else { return }
+        settings.privacyAgreed = true
+        // Whatever was copied before Agree stays unread, as on a first launch
+        // (and no "Allow Paste?" over the onboarding sheet).
+        clipboard.markSeen()
+        startEngine()
+        if UIApplication.shared.applicationState == .active { becameActive() }
     }
 
     // MARK: - Clipboard → peers
@@ -996,7 +1026,9 @@ final class AppModel: ObservableObject {
     /// the code only says where to dial.)
     func openPairingLink(_ url: URL) {
         let link = url.absoluteString
-        guard PairingLink.isLink(link) else { return }
+        // Before the consent there is no engine to pair with, and the
+        // onboarding sheet is up.
+        guard PairingLink.isLink(link), settings.privacyAgreed else { return }
         pairingPresented = true
         pair(with: link)
     }

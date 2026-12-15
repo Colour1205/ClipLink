@@ -51,8 +51,10 @@ enum BackgroundSync {
         DispatchQueue.main.async {
             let model = AppModel.shared
             // Keep the chain going: the next refresh is scheduled now, not
-            // only when the app is next backgrounded.
-            schedule(enabled: model.settings.backgroundRefresh, hasPendingFiles: false)
+            // only when the app is next backgrounded. Before the privacy
+            // consent (an install from before the onboarding, a task still
+            // queued) the chain stops instead: nothing runs until Agree.
+            schedule(enabled: model.settings.backgroundRefresh && model.settings.privacyAgreed, hasPendingFiles: false)
             // Launched into the background before the first unlock, the
             // Keychain was locked; it may not be any more.
             model.retryStartup()

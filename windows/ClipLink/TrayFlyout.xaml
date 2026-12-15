@@ -33,35 +33,42 @@
                                   ToolTipService.ToolTip="{x:Bind local:FlyoutLook.TileTip(IsFile, FileName, Origin), Mode=OneWay}"
                                   Invoked="Item_Invoked" Tapped="Item_Tapped" DoubleTapped="Item_DoubleTapped" KeyDown="Item_KeyDown"
                                   CanDrag="True" DragStarting="Item_DragStarting" DropCompleted="Item_DropCompleted">
-                    <Grid CornerRadius="6" BorderThickness="1"
-                          Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                          BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
-                        <Grid Opacity="{x:Bind local:FlyoutLook.Dim(IsReceiving), Mode=OneWay}">
-                            <Border Visibility="{x:Bind HasThumbnail, Mode=OneWay}">
-                                <Border.Background>
-                                    <ImageBrush ImageSource="{x:Bind Thumbnail, Mode=OneWay}" Stretch="UniformToFill" />
-                                </Border.Background>
-                            </Border>
-                            <StackPanel Padding="6,0" Spacing="4" VerticalAlignment="Center" Visibility="{x:Bind ShowsTileName, Mode=OneWay}">
-                                <SymbolIcon Symbol="{x:Bind TileSymbol, Mode=OneWay}" HorizontalAlignment="Center"
-                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                <TextBlock Text="{x:Bind FileName, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}"
-                                           TextAlignment="Center" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
-                                           Visibility="{x:Bind local:FlyoutLook.Unless(TransferShowsBar), Mode=OneWay}" />
+                    <!-- The marks are over the card, not in it: inside its
+                         stroke they would be a smaller box than the card.
+                         (A Grid's corners don't clip what is in it: the
+                         picture is rounded itself, 5 inside the 1 of stroke,
+                         or its square corners show past the card's.) -->
+                    <Grid>
+                        <Grid CornerRadius="6" BorderThickness="1"
+                              Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                              BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                            <Grid Opacity="{x:Bind local:FlyoutLook.Dim(IsReceiving), Mode=OneWay}">
+                                <Border CornerRadius="5" Visibility="{x:Bind HasThumbnail, Mode=OneWay}">
+                                    <Border.Background>
+                                        <ImageBrush ImageSource="{x:Bind Thumbnail, Mode=OneWay}" Stretch="UniformToFill" />
+                                    </Border.Background>
+                                </Border>
+                                <StackPanel Padding="6,0" Spacing="4" VerticalAlignment="Center" Visibility="{x:Bind ShowsTileName, Mode=OneWay}">
+                                    <SymbolIcon Symbol="{x:Bind TileSymbol, Mode=OneWay}" HorizontalAlignment="Center"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    <TextBlock Text="{x:Bind FileName, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}"
+                                               TextAlignment="Center" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                                               Visibility="{x:Bind local:FlyoutLook.Unless(TransferShowsBar), Mode=OneWay}" />
+                                </StackPanel>
+                            </Grid>
+                            <!-- Still arriving: how far along, on the tile. -->
+                            <StackPanel VerticalAlignment="Bottom" Padding="8,0,8,8" Spacing="3"
+                                        Visibility="{x:Bind ShowsTransfer, Mode=OneWay}"
+                                        AutomationProperties.Name="{x:Bind TransferAutomationName, Mode=OneWay}">
+                                <TextBlock Text="{x:Bind TransferRight, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}"
+                                           HorizontalAlignment="Center" Typography.NumeralAlignment="Tabular" />
+                                <local:TransferBar Height="3" CornerRadius="1.5"
+                                                   Value="{x:Bind TransferFraction, Mode=OneWay}"
+                                                   Visibility="{x:Bind TransferShowsBar, Mode=OneWay}"
+                                                   Background="{ThemeResource ControlStrokeColorDefaultBrush}"
+                                                   Fill="{ThemeResource AccentFillColorDefaultBrush}" />
                             </StackPanel>
                         </Grid>
-                        <!-- Still arriving: how far along, on the tile. -->
-                        <StackPanel VerticalAlignment="Bottom" Padding="8,0,8,8" Spacing="3"
-                                    Visibility="{x:Bind ShowsTransfer, Mode=OneWay}"
-                                    AutomationProperties.Name="{x:Bind TransferAutomationName, Mode=OneWay}">
-                            <TextBlock Text="{x:Bind TransferRight, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}"
-                                       HorizontalAlignment="Center" Typography.NumeralAlignment="Tabular" />
-                            <local:TransferBar Height="3" CornerRadius="1.5"
-                                               Value="{x:Bind TransferFraction, Mode=OneWay}"
-                                               Visibility="{x:Bind TransferShowsBar, Mode=OneWay}"
-                                               Background="{ThemeResource ControlStrokeColorDefaultBrush}"
-                                               Fill="{ThemeResource AccentFillColorDefaultBrush}" />
-                        </StackPanel>
                         <Border x:Name="HoverFill" Style="{StaticResource HoverMark}" />
                         <Border Style="{StaticResource CurrentMark}" BorderThickness="2"
                                 Visibility="{x:Bind IsCurrent, Mode=OneWay}" />
@@ -194,9 +201,7 @@
 
             <!-- Nothing yet: as the Synced page says it. -->
             <StackPanel x:Name="EmptyState" Grid.Row="1" VerticalAlignment="Center" Margin="0,0,0,40">
-                <Border Style="{StaticResource EmptyStateDisc}">
-                    <FontIcon Glyph="&#xE77F;" FontSize="34" />
-                </Border>
+                <FontIcon Glyph="&#xE77F;" Style="{StaticResource EmptyStateGlyph}" />
                 <TextBlock Text="Nothing synced yet" Style="{StaticResource EmptyStateTitle}" />
             </StackPanel>
         </Grid>

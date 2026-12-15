@@ -657,12 +657,28 @@
       "value": "Auto connect"
     },
     {
+      "name": "me_discoverability",
+      "value": "Discoverability"
+    },
+    {
+      "name": "discoverability_pairing",
+      "value": "When pairing"
+    },
+    {
+      "name": "discoverability_with_mode",
+      "value": "Discoverability: %1$s"
+    },
+    {
       "name": "pairing_this_device",
       "value": "This device"
     },
     {
       "name": "onb_tagline",
       "value": "Copy on one device, paste on another"
+    },
+    {
+      "name": "onb_next",
+      "value": "Next"
     },
     {
       "name": "onb_start",
@@ -723,10 +739,6 @@
     {
       "name": "onb_allowed",
       "value": "Allowed"
-    },
-    {
-      "name": "onb_done",
-      "value": "Done"
     },
     {
       "name": "privacy_url",

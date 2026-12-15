@@ -15,8 +15,11 @@ cd ClipLink
 
 For a phone you use every day, or to judge how smooth the app is, build
 `./gradlew :app:assembleProfile` instead: release code (R8, not debuggable)
-signed with the debug key, so `adb install -r` puts it over a debug build and
-keeps the data. A debuggable build runs Compose several times slower. On a
+signed with the debug key, so `adb install -r` puts it over an earlier profile
+build and keeps the data. A debug build has its own app id,
+`io.uaena.cliplink.debug` ("ClipLink Debug" in the launcher), so it installs
+beside the profile or release build rather than over it, with its own history,
+identity and trusted devices. A debuggable build runs Compose several times slower. On a
 120 Hz phone the Synced grid dropped about a third of its frames in a debug
 build (90th percentile 30 ms) and none in the profile build (5 ms).
 
@@ -29,6 +32,19 @@ mid-build and failing it with `Unable to delete directory`. The redirect only
 engages inside a OneDrive, Dropbox, Google Drive or iCloud folder. Override the
 root with `-Pcliplink.buildRoot=<path>`, and note the APK lands under that root,
 not `app/build/`.
+
+## First launch
+
+Until the privacy policy is agreed to, ClipLink does nothing: `MainActivity` shows
+the first-launch sheet (`ui/onboarding`: welcome, consent, permissions), starts
+neither the engine nor the service, and asks for no permission
+(`deviceSettings.privacyAgreed`). A share that arrives before then opens ClipLink
+instead of sending (`ShareReceiverActivity`). An install from before the sheet sees
+it once too. The permissions step asks one row at a time: *Send clipboard on open*,
+notifications, and, on Android 17 (API 37) and later, local network access. *Send
+clipboard on open* starts off after Agree unless it was chosen before, and the
+step's Allow turns it on. After the first launch the permissions are asked at start
+as before.
 
 ## Things that will surprise you
 
@@ -122,6 +138,19 @@ device that has not connected 8 s after it was first heard is dialled from here
 anyway, and again every 30 s while it stays unconnected. A stranger is never
 dialled for its beacon (`engine/BeaconDial.kt`). The same rule is in every
 platform's engine: change them together.
+
+## Discoverability
+
+Me → Network → *Discoverability* decides who can find this device and ask to pair:
+**On** (the default, and what an unknown stored value means), **When pairing**
+(only while the Pair screen is open with the app in front) or **Off**
+(`engine/Discoverability.kt`). Hidden only means hidden from strangers: the
+broadcast, beacon replies, the handshake and the pairing prompt each ask
+`StrangerVisibility.visibleToStrangers()` at the moment they decide, so a change
+applies on the next beacon or connection. A hidden device does not broadcast; it
+sends its beacon straight to each paired device's last LAN address and saved
+address (`engine/HiddenBeacons.kt`), so two hidden devices still find each other.
+Pairing started from here (Nearby, a code, an address, a link) works in every mode.
 
 ## Staying up when a peer misbehaves
 
@@ -219,11 +248,11 @@ few hundred MB, so what a peer can make the app hold is capped (`net/Limits.kt`)
 The QR code on the Pair screen is a link to the website, `https://cliplink.uaena.io/pair/#<pairing info>` (`net/PairingLink.kt`; the format is in `docs/protocol.md`), so a phone's camera or any scanner app that reads it opens ClipLink if it is installed and the website, with the downloads, if not. `PairingInfo.parse` takes the link or the bare JSON, so the in-app scanner and the pair-by-address box accept both.
 
 - `MainActivity` has an App Link intent filter for `https://cliplink.uaena.io/pair` (`autoVerify`) and is `singleTask`, so a link that arrives while ClipLink is running comes to `onNewIntent` rather than stacking a second window. `ClipLinkApp` shows the Pair screen and starts pairing, as if the code had been scanned in the app; both devices still have to trust each other.
-- Android only opens the link in the app without asking when it has verified the site's `/.well-known/assetlinks.json`, which names the package and the **SHA-256 of the certificate that signs the build**. The file names the package `io.uaena.cliplink` and lists SHA-256 fingerprints, among them the debug keystore's and the release key's (the one that signs the APK on the GitHub release). **With Google Play App Signing, what Play delivers is signed with Google's key, not yours: add its SHA-256 (Play Console > Release > Setup > App signing) to `site/.well-known/assetlinks.json` too**, or the Play build is not verified and the link opens the website. Check a device with `adb shell pm get-app-links io.uaena.cliplink`.
+- Android only opens the link in the app without asking when it has verified the site's `/.well-known/assetlinks.json`, which names the package and the **SHA-256 of the certificate that signs the build**. The file names the package `io.uaena.cliplink` and lists SHA-256 fingerprints, among them the debug keystore's and the release key's (the one that signs the APK on the GitHub release). The debug keystore's only helps the profile build: a debug build is `io.uaena.cliplink.debug`, which the file does not name, so its links are never verified. **With Google Play App Signing, what Play delivers is signed with Google's key, not yours: add its SHA-256 (Play Console > Release > Setup > App signing) to `site/.well-known/assetlinks.json` too**, or the Play build is not verified and the link opens the website. Check a device with `adb shell pm get-app-links io.uaena.cliplink`.
 
 ## Toasts (snackbars)
 
-A toast is for what the screen doesn't already show: a failure of something the user asked for (a share, a copy), or a wait ("Getting it ready to share…"). A success the UI shows by itself gets none, so the paste button doesn't say "Synced text." - the new card at the top of Synced is the answer - and a paste with nothing on the clipboard, nothing new on it, or one that fails (still starting, couldn't sync) says nothing at all - the failure goes to the log; a device blocked, unblocked or removed, a pairing accepted ("Paired."), the passcode set or cleared, the device name saved, the history cleared, a copy (an item, a device ID - only a failed copy is toasted; Android 13+ also shows its own copy preview), or an item that arrives and is put on the clipboard says nothing either. Saving from the system's own dialog or picker has no toast of its own (there is none on Android). A share from another app (`ShareReceiverActivity`) always says what it did, since ClipLink isn't on screen; one from the file picker (in the app) only does when `ShareOutcome.needsAttention`. Add a toast only if the user couldn't otherwise tell what happened. (The HarmonyOS app follows the same rule.)
+A toast is for what the screen doesn't already show: a failure of something the user asked for (a share, a copy - "Couldn't get that ready to share."). A success the UI shows by itself gets none, so the paste button doesn't say "Synced text." - the new card at the top of Synced is the answer - and a paste with nothing on the clipboard, nothing new on it, or one that fails (still starting, couldn't sync) says nothing at all - the failure goes to the log; a device blocked, unblocked or removed, a pairing accepted ("Paired."), the passcode set or cleared, the device name saved, the history cleared, a copy (an item, a device ID - only a failed copy is toasted; Android 13+ also shows its own copy preview), or an item that arrives and is put on the clipboard says nothing either. Saving from the system's own dialog or picker has no toast of its own (there is none on Android). A share from another app (`ShareReceiverActivity`) always says what it did, since ClipLink isn't on screen; one from the file picker (in the app) only does when `ShareOutcome.needsAttention`. Add a toast only if the user couldn't otherwise tell what happened. (The HarmonyOS app follows the same rule.)
 
 ## Where things are stored
 

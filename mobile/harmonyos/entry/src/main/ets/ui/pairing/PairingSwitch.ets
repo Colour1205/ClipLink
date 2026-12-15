@@ -1,6 +1,5 @@
 import { GlassPill } from '../GlassPill';
 import { MATERIAL_KEY, REDUCE_MOTION_KEY, spring } from '../Motion';
-import { TitleBarSlot } from '../TitleBarSlot';
 
 // The pairing page's two views, by their place in the switch.
 export const PAIRING_NEARBY: number = 0;
@@ -14,12 +13,8 @@ const BAR_W: number = 2 * SEGMENT_W + 2 * INSET;
 const KNOB_H: number = BAR_H - 2 * INSET;
 const LABEL_FP: number = 16;
 const SYMBOL_FP: number = 18;
-// Room above the bar (it sits a little below the title) and under it (the
-// title bar clips its bottom slot, which cut the shadow off with less).
-const SLOT_TOP: number = 6;
-const SLOT_BOTTOM: number = 12;
 
-export const PAIRING_SWITCH_SLOT_HEIGHT: number = SLOT_TOP + BAR_H + SLOT_BOTTOM;
+export const PAIRING_SWITCH_HEIGHT: number = BAR_H;
 
 // What the slot follows: the view shown, the page's accent, and what a pick does.
 @Observed
@@ -52,7 +47,7 @@ const SEGMENTS: Segment[] = [
 // segmented controls (SegmentButtonV2) stack a symbol over its label, so this
 // one is drawn here to keep them side by side.
 @Component
-struct PairingSwitch {
+export struct PairingSwitch {
   @ObjectLink params: PairingSwitchParams;
   @StorageProp(MATERIAL_KEY) material: boolean = false;
   @StorageProp(REDUCE_MOTION_KEY) reduceMotion: boolean = false;
@@ -126,24 +121,4 @@ struct PairingSwitch {
   private ink(index: number): ResourceColor {
     return index === this.picked ? this.params.accent : $r('sys.color.font_secondary');
   }
-}
-
-// The global builder HDS gets through ComponentContent (one root node).
-@Builder
-function pairingSwitchSlotContent(params: PairingSwitchParams) {
-  Column() {
-    PairingSwitch({ params: params })
-  }
-  .width('100%')
-  .height(PAIRING_SWITCH_SLOT_HEIGHT)
-  .padding({ top: SLOT_TOP, bottom: SLOT_BOTTOM })
-  .alignItems(HorizontalAlign.Center)
-  .clip(false)
-}
-
-// The slot for the pairing page's title bar. One for the page's life, in a
-// plain field; see TitleBarSlot.
-export function makePairingSwitchSlot(uiContext: UIContext, params: PairingSwitchParams): TitleBarSlot<PairingSwitchParams> {
-  return new TitleBarSlot<PairingSwitchParams>(uiContext, wrapBuilder(pairingSwitchSlotContent), params,
-    PAIRING_SWITCH_SLOT_HEIGHT);
 }

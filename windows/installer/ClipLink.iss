@@ -1,10 +1,12 @@
 ; The ClipLink installer (Inno Setup 6). Built by ..\publish.ps1:
-;   ISCC.exe /DAppVersion=2.4.2 /DSourceDir=<published app folder> /DOutputDir=<folder> ClipLink.iss
+;   ISCC.exe /DAppVersion=2.5.0 /DSourceDir=<published app folder> /DOutputDir=<folder> ClipLink.iss
 ;
 ; Per-user by default (no administrator prompt, installs under
 ; %LOCALAPPDATA%\Programs\ClipLink); the setup offers "all users" too.
-; Settings, pairings and history live in %APPDATA% / %LOCALAPPDATA% and are
-; kept when ClipLink is updated or removed.
+; Settings, pairings and history live in %APPDATA% / %LOCALAPPDATA%. An
+; update (installing over the top) keeps them; uninstalling removes them, with
+; everything else ClipLink made for the user (ClipLink.exe --purge, see
+; [UninstallRun]).
 ;
 ; ClipLink's own updater (Settings > Updates) runs the setup like this:
 ;   ClipLink-Setup-<ver>.exe /SILENT /SUPPRESSMSGBOXES /NORESTART /RELAUNCH=1
@@ -13,7 +15,7 @@
 ; (see RelaunchRequested).
 
 #ifndef AppVersion
-  #define AppVersion "2.4.2"
+  #define AppVersion "2.5.0"
 #endif
 #ifndef SourceDir
   #error SourceDir (the published app folder) is required
@@ -99,8 +101,12 @@ Filename: "{app}\ClipLink.exe"; Description: "Start ClipLink"; Flags: nowait pos
 Filename: "{app}\ClipLink.exe"; Description: "Start ClipLink"; Flags: nowait postinstall skipifnotsilent runasoriginaluser; Check: RelaunchRequested
 
 [UninstallRun]
-; Takes "Share to ClipLink" out of File Explorer.
-Filename: "{app}\ClipLink.exe"; Parameters: "--unregister"; Flags: runhidden; RunOnceId: "UnregisterShare"
+; Removes everything ClipLink made for this user: "Share to ClipLink", the
+; notification and tray registrations, its folders in %APPDATA%,
+; %LOCALAPPDATA% and %TEMP% - all of them, nothing kept. A copy still running
+; from {app} (a test copy too) is ended first. Only the uninstaller
+; runs this section; an update installs over the top and never does.
+Filename: "{app}\ClipLink.exe"; Parameters: "--purge"; Flags: runhidden waituntilterminated; RunOnceId: "Purge"
 
 [Code]
 // Asks a running ClipLink to quit and gives it a moment to let go of its
@@ -144,10 +150,28 @@ begin
       RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'ClipLink');
 end;
 
+// Windows Firewall rules for ClipLink.exe, made when the user answered
+// Windows' own prompt. Removing them takes an administrator, so it's done
+// only when this uninstaller already runs as one (an all-users install):
+// no prompt is added for it. Only rules for this exact program path go.
+procedure RemoveFirewallRules;
+var
+  ResultCode: Integer;
+begin
+  if IsAdmin then
+    Exec(ExpandConstant('{sys}\netsh.exe'),
+      'advfirewall firewall delete rule name=all program="' + ExpandConstant('{app}\ClipLink.exe') + '"',
+      '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
 procedure CurrentUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then
     QuitRunningClipLink;
   if CurUninstallStep = usPostUninstall then
+  begin
+    // (ClipLink.exe --purge removed it already; this is in case it couldn't run.)
     RemoveSignInEntry;
+    RemoveFirewallRules;
+  end;
 end;

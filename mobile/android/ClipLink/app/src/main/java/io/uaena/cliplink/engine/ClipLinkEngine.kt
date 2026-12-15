@@ -207,6 +207,9 @@ class ClipLinkEngine(context: Context) {
     private var pendingPairingSince = 0L
     private val pairingLock = Any()
 
+    /** Whether strangers can find this device and ask to pair - see [Discoverability]. */
+    private val visibility = StrangerVisibility(Discoverability.fromStored(deviceSettings.discoverability))
+
     /** Told when a pairing request arrives and when it is settled - set by the Application. See [PairingAlerts]. */
     @Volatile
     var pairingAlerts: PairingAlerts? = null
@@ -244,6 +247,9 @@ class ClipLinkEngine(context: Context) {
     /** The Auto connect switch (see [AutoConnect]): off, a stored passcode is kept but not used. */
     private val _autoConnect = MutableStateFlow(false)
     val autoConnect: StateFlow<Boolean> = _autoConnect.asStateFlow()
+
+    /** The Discoverability setting, loaded before discovery first starts. */
+    val discoverability: StateFlow<Discoverability> = visibility.mode
 
     private val _tailscaleIp = MutableStateFlow("")
     val tailscaleIp: StateFlow<String> = _tailscaleIp.asStateFlow()
@@ -380,6 +386,8 @@ class ClipLinkEngine(context: Context) {
      * the app listening for nobody, or never listening at all.
      */
     private suspend fun boot() {
+        // Its own step, first: another setting failing to read can't skip it.
+        step("storing discoverability") { storeDiscoverability() }
         if (!openIdentity()) return
         // After the id - a capture waits for that (see readyOwnId), so
         // this mustn't hold it up - but before the TCP server starts and
@@ -425,6 +433,7 @@ class ClipLinkEngine(context: Context) {
                     refreshDevices()
                     syncManager.tidyTransfers()
                     expireStalePairingRequest()
+                    dropHungUpPairingRequest()
                 }
             }
         }
@@ -633,6 +642,17 @@ class ClipLinkEngine(context: Context) {
             proof = { cachedProof },
             ownAddress = { _tailscaleIp.value.takeIf { it.isNotEmpty() } },
             ownName = ::ownName,
+            broadcasting = visibility::visibleToStrangers,
+            // Hidden, a beacon is answered only for a paired device: that is
+            // how it still finds this one. Its id is unauthenticated, so a
+            // forged one gets our beacon back, which is all - no pairing.
+            answers = { beacon ->
+                visibility.visibleToStrangers() ||
+                    (trustStore.isTrusted(beacon.deviceId) && !blockStore.isBlocked(beacon.deviceId))
+            },
+            hiddenTargets = {
+                hiddenBeaconTargets(trustStore.all(), id, blockStore::isBlocked) { beaconBook.get(it)?.senderIp }
+            },
         )
         _discoveryRunning.value = true
         true
@@ -721,7 +741,7 @@ class ClipLinkEngine(context: Context) {
             // The other device should dial; if it has not after a while it does not trust
             // this one, and the dial from here is what asks it (see DialFallback).
             if (losesTieBreaker(beacon.deviceId) && !dialFallback.due(beacon.deviceId)) return
-            connectToAddress(beacon.senderIp, beacon.tcpPort)
+            connectToAddress(beacon.senderIp, beacon.tcpPort, DialOrigin.Automatic(beacon.deviceId))
         } finally {
             connectingTo.remove(beacon.deviceId)
         }
@@ -891,8 +911,9 @@ class ClipLinkEngine(context: Context) {
             useProof = _autoConnect.value,
             ownName = ownName(),
             isBlocked = blockStore,
+            acceptsStrangers = visibility::visibleToStrangers,
         ) ?: return
-        handleNewConnection(conn, remoteAddress)
+        handleNewConnection(conn, remoteAddress, inbound = true)
     }
 
     /**
@@ -901,9 +922,10 @@ class ClipLinkEngine(context: Context) {
      * (its Activity recreated during pairing, say): the connect and the
      * handshake block in socket calls a cancellation can't interrupt, and a
      * connection finished after its caller was cancelled would be dropped
-     * with its socket still open.
+     * with its socket still open. [origin] says who asked for the dial: an
+     * automatic one answered by a stranger ends quietly (see [DialOrigin]).
      */
-    private suspend fun connectToAddress(address: String, port: Int): Boolean =
+    private suspend fun connectToAddress(address: String, port: Int, origin: DialOrigin): Boolean =
         withContext(Dispatchers.IO + NonCancellable) {
             val socket = Socket()
             try {
@@ -929,18 +951,47 @@ class ClipLinkEngine(context: Context) {
                 closeQuietly(socket)
                 null
             } ?: return@withContext false
-            handleNewConnection(conn, address)
+            if (!keepsAnswer(conn, address, origin)) return@withContext false
+            handleNewConnection(conn, address, inbound = false)
             true
         }
+
+    /**
+     * False when a stranger answered an automatic dial meant for another
+     * device - an address DHCP has handed on - and was closed: it never asked
+     * to pair, so no request, prompt or notification. Either way a wrong
+     * answer means the expected device's cached address is no longer its own.
+     */
+    private fun keepsAnswer(conn: PeerConnection, address: String, origin: DialOrigin): Boolean {
+        if (origin !is DialOrigin.Automatic || !origin.wrongAnswer(conn.peerDeviceId)) return true
+        return try {
+            trustStore.forgetAddress(origin.expectedId, address)
+            val answer = origin.judge(conn.peerDeviceId, trustStore.isTrusted(conn.peerDeviceId))
+            val who = "$address answered as ${shortIdOf(conn.peerDeviceId)}, not ${shortIdOf(origin.expectedId)}"
+            if (answer == DialAnswer.Keep) {
+                log("$who - a trusted device, kept")
+                true
+            } else {
+                conn.close("not the device dialled")
+                log("$who - closed it and cleared that stale address")
+                false
+            }
+        } catch (e: Throwable) {
+            conn.close("couldn't be checked")
+            log("couldn't check who answered at $address: ${describeError(e)}")
+            false
+        }
+    }
 
     /**
      * The single funnel for every freshly created connection, whichever of
      * the three paths made it (incoming TCP, beacon dial, manual address).
      * Whatever goes wrong inside ends that connection - closed, not leaked.
+     * [inbound] is whether the peer dialled us, rather than this device.
      */
-    private fun handleNewConnection(conn: PeerConnection, address: String?) {
+    private fun handleNewConnection(conn: PeerConnection, address: String?, inbound: Boolean) {
         try {
-            setUpConnection(conn, address)
+            setUpConnection(conn, address, inbound)
         } catch (e: Throwable) {
             conn.close("couldn't be set up")
             forgetUnprovenName(conn)
@@ -948,7 +999,7 @@ class ClipLinkEngine(context: Context) {
         }
     }
 
-    private fun setUpConnection(conn: PeerConnection, address: String?) {
+    private fun setUpConnection(conn: PeerConnection, address: String?, inbound: Boolean) {
         // Blocked after the handshake began and before it got here: refused,
         // however it got this far.
         if (blockStore.isBlocked(conn.peerDeviceId)) {
@@ -958,6 +1009,15 @@ class ClipLinkEngine(context: Context) {
         // Shown right away, but stored only once proven - see rememberProvenName.
         peerNames.heardInHandshake(conn.peerDeviceId, conn.peerName)
         if (!conn.wasAlreadyTrusted) {
+            // Hidden since the handshake let it in: closed without a word. Not
+            // told "unpair" - it may be the user's own new device, already
+            // trusting this one, whose request should come through the moment
+            // the pairing screen opens.
+            if (inbound && !visibility.visibleToStrangers()) {
+                conn.close("not discoverable")
+                forgetUnprovenName(conn)
+                return
+            }
             // Ignored, or removed, a little while ago: no new prompt for it (see
             // RequestQuiet). One that was removed is told so again - it may not have
             // heard the first time.
@@ -985,25 +1045,38 @@ class ClipLinkEngine(context: Context) {
                 // prompt shows the id and address beside it either way.
                 peerNames.display(conn.peerDeviceId, null),
             )
-            val awaitingDecision = synchronized(pairingLock) {
-                if (_pairingRequest.value != null) {
-                    false
-                } else {
-                    pendingPairingConnection = conn
-                    pendingPairingSince = System.currentTimeMillis()
-                    _pairingRequest.value = request
-                    true
+            val parked = synchronized(pairingLock) {
+                when {
+                    // Asked again under the lock: the check above is outside it, and
+                    // a device turning hidden in between runs abandonPairingRequest
+                    // before anything is parked, so it would miss this one and leave
+                    // its prompt up. Hiding writes the visibility before it takes
+                    // this lock, so one side or the other always sees the other.
+                    inbound && !visibility.visibleToStrangers() -> PairingPark.Hidden
+                    _pairingRequest.value != null -> PairingPark.Busy
+                    else -> {
+                        pendingPairingConnection = conn
+                        pendingPairingSince = System.currentTimeMillis()
+                        _pairingRequest.value = request
+                        PairingPark.Parked
+                    }
                 }
             }
-            if (awaitingDecision) {
+            when (parked) {
                 // The app's own dialog shows from the state above; this is for
                 // when nobody is looking at the app (a notification).
-                alert { requested(request) }
-            } else {
+                PairingPark.Parked -> alert { requested(request) }
+                // Closed as the early check does, and for the same reason: no unpair.
+                PairingPark.Hidden -> {
+                    conn.close("not discoverable")
+                    forgetUnprovenName(conn)
+                }
                 // Already prompting for a different candidate. Don't juggle
                 // two - whoever came second just doesn't pair this round.
-                conn.close("another pairing request is open")
-                forgetUnprovenName(conn)
+                PairingPark.Busy -> {
+                    conn.close("another pairing request is open")
+                    forgetUnprovenName(conn)
+                }
             }
             return
         }
@@ -1142,6 +1215,20 @@ class ClipLinkEngine(context: Context) {
         rejectPairing(expired = true)
     }
 
+    /**
+     * Drops a request whose device has hung up - one that dialled this
+     * device by mistake and closed on finding it a stranger - so its prompt
+     * and notification don't outlive it. Checked under the pairing lock: no
+     * Trust can start the read loop on that socket mid-check.
+     */
+    private fun dropHungUpPairingRequest() {
+        val gone = synchronized(pairingLock) {
+            pendingPairingConnection?.takeIf { it.peerHungUpWhileWaiting() }?.peerDeviceId
+        } ?: return
+        log("a pairing request was dropped - ${shortIdOf(gone)} hung up")
+        rejectPairing(expecting = gone, expired = true)
+    }
+
     /** Runs [action] on the alerts, if any: a notification that can't be posted must never break pairing. */
     private fun alert(action: PairingAlerts.() -> Unit) {
         val alerts = pairingAlerts ?: return
@@ -1172,7 +1259,7 @@ class ClipLinkEngine(context: Context) {
                 // actually heard a beacon from is both likelier to work and
                 // cheaper, so it goes first.
                 for (candidate in addressCandidatesFor(device.publicKey, address)) {
-                    if (connectToAddress(candidate, Protocol.TCP_PORT)) break
+                    if (connectToAddress(candidate, Protocol.TCP_PORT, DialOrigin.Automatic(device.publicKey))) break
                 }
             } finally {
                 connectingTo.remove(device.publicKey)
@@ -1195,6 +1282,48 @@ class ClipLinkEngine(context: Context) {
      */
     fun clearRequestQuiet() {
         requestQuiet.clear()
+    }
+
+    /**
+     * Writes the mode [visibility] was built with when nothing (or something
+     * unknown) was stored, so the value read later is the one shown. The mode
+     * itself is already live from construction.
+     */
+    private fun storeDiscoverability() {
+        val mode = visibility.mode.value
+        if (deviceSettings.discoverability != mode.stored) deviceSettings.discoverability = mode.stored
+    }
+
+    fun setDiscoverability(mode: Discoverability) {
+        deviceSettings.discoverability = mode.stored
+        if (visibility.setMode(mode)) abandonPairingRequest()
+    }
+
+    /**
+     * Whether the pairing screen is showing, with the app in front: When
+     * pairing is visible only then. MainActivity reports it, closing it when
+     * the app leaves the screen.
+     */
+    fun setPairingScreenShowing(showing: Boolean) {
+        if (visibility.setPairingScreenShowing(showing)) abandonPairingRequest()
+    }
+
+    /**
+     * Just hidden from strangers: a request still waiting is dropped as if it
+     * had expired - closed quietly, its dialog and notification gone. Hidden
+     * means not taking requests, and an answer given later would be to a
+     * device that may well be gone.
+     *
+     * A request on a connection this device dialled goes too, though hiding
+     * is about strangers dialling in and outbound dials are never gated: the
+     * spec says any pending request is closed on turning hidden, the Windows
+     * side does the same, and the prompt looks no different either way.
+     * Dialling again brings it back.
+     */
+    private fun abandonPairingRequest() {
+        if (synchronized(pairingLock) { pendingPairingConnection == null }) return
+        log("a pairing request was dropped - this device is no longer discoverable")
+        rejectPairing(expired = true)
     }
 
     fun pairingPayload(): String =
@@ -1239,7 +1368,7 @@ class ClipLinkEngine(context: Context) {
                 return "$who has no address. Trust it in Devices if it's on this network."
             }
             for (candidate in candidates) {
-                if (connectToAddress(candidate, Protocol.TCP_PORT)) {
+                if (connectToAddress(candidate, Protocol.TCP_PORT, DialOrigin.User)) {
                     return "Reached $candidate. Accept on both devices."
                 }
             }
@@ -1250,7 +1379,7 @@ class ClipLinkEngine(context: Context) {
         // address if it's reachable", so treat the raw input AS that
         // address directly rather than (as this used to) silently
         // misreading it as a bare device key with nowhere to dial.
-        if (connectToAddress(trimmed, Protocol.TCP_PORT)) {
+        if (connectToAddress(trimmed, Protocol.TCP_PORT, DialOrigin.User)) {
             return "Reached $trimmed. Accept on both devices."
         }
         return "Couldn't reach $trimmed."
@@ -1354,23 +1483,22 @@ class ClipLinkEngine(context: Context) {
      * accepted (IPv6 would need an encoding the other platforms don't have);
      * anything else is refused and the previous value kept. Blank clears it.
      */
-    fun saveTailscaleIp(ip: String) {
+    fun saveTailscaleIp(ip: String): Boolean {
         val trimmed = ip.trim()
         if (trimmed.isEmpty()) {
             deviceSettings.tailscaleIp = ""
             _tailscaleIp.value = ""
-            showToast("Tailscale IP cleared.")
-            return
+            return true
         }
         val valid = Ipv4.normalize(trimmed)
         if (valid == null) {
             log("Tailscale address not saved: not an IPv4 address")
             showToast("Enter an IPv4 address, like 100.64.0.1.")
-            return
+            return false
         }
         deviceSettings.tailscaleIp = valid
         _tailscaleIp.value = valid
-        showToast("Tailscale IP saved.")
+        return true
     }
 
     /** Blank clears the override, and the phone's own name is used again. */
@@ -1391,7 +1519,7 @@ class ClipLinkEngine(context: Context) {
         // Nameless until a connection to it proves its session.
         trustStore.trust(deviceId, beacon?.senderIp)
         refreshDevices()
-        scope.launch { beacon?.let { connectToAddress(it.senderIp, it.tcpPort) } }
+        scope.launch { beacon?.let { connectToAddress(it.senderIp, it.tcpPort, DialOrigin.User) } }
     }
 
     /** No longer paired: its trust goes, and what it deleted while it kept 25 items with it. */
