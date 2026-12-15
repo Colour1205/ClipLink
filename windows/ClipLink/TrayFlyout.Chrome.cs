@@ -35,7 +35,10 @@ public sealed partial class TrayFlyout
             presenter.SetBorderAndTitleBar(false, false);
         }
         FlyoutNative.MakeToolWindow(hwnd);
+        FlyoutNative.RemoveFrame(hwnd);
         FlyoutNative.RoundCorners(hwnd);
+        FlyoutNative.UseDarkFrame(hwnd, Root.ActualTheme == ElementTheme.Dark);
+        Root.ActualThemeChanged += (sender, _) => FlyoutNative.UseDarkFrame(hwnd, sender.ActualTheme == ElementTheme.Dark);
         SystemBackdrop = new ActiveAcrylicBackdrop();
         Activated += OnActivated;
         // Closing it (Alt+F4) only hides it: it is made once.

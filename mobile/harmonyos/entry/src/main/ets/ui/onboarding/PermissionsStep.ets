@@ -78,7 +78,7 @@ export struct PermissionsStep {
       .opacity(this.shown ? 1 : 0).translate(enterOffset(this.shown))
       .animation(enterAnimation(1, this.reduceMotion))
       Row() {
-        onbFillButton($r('app.string.onb_done'), this.accent, undefined, false, () => { this.onDone(); })
+        onbFillButton($r('app.string.onb_start'), this.accent, $r('sys.symbol.checkmark'), false, () => { this.onDone(); })
       }
       .width('100%').margin({ top: 18 })
       .opacity(this.shown ? 1 : 0).translate(enterOffset(this.shown))

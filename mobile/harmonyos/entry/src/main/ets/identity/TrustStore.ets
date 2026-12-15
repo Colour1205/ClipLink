@@ -128,6 +128,20 @@ export class TrustStore {
     });
   }
 
+  // Drops a trusted device's address while it is still `address`: another
+  // device answered there (the router gave the address away). Never adds a
+  // record, and leaves a newer address alone. Resolves whether it changed.
+  forgetAddress(context: common.UIAbilityContext, publicKey: string, address: string): Promise<boolean> {
+    return this.serialized(async (): Promise<boolean> => {
+      const devices = await this.loadAll(context);
+      const existing = devices.find(d => d.publicKey === publicKey);
+      if (existing === undefined || existing.address !== address) return false;
+      existing.address = undefined;
+      await this.saveAll(context, devices);
+      return true;
+    });
+  }
+
   // Name-only update for a device that's already trusted: never adds a
   // record and never touches the address. Resolves true only when something
   // changed, so a caller can skip needless refreshes. Only for a handshake's

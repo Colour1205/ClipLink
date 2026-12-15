@@ -37,6 +37,7 @@ public sealed partial class SyncedPage : Page, IGoesBack
     public SyncedPage()
     {
         InitializeComponent();
+        SetUpPaneDivider();
         // The strip and the cards zoom away and back as one: they scroll as one.
         zoom = new CardZoom(DetailZoom, DetailView, ListScroller, ListBackdrop, DetailCover, FlyingPicture)
         {
@@ -208,46 +209,13 @@ public sealed partial class SyncedPage : Page, IGoesBack
         if (wide && Cards.SelectedItem is HistoryCard card && card != detail) ShowInPane(card, picked: true);
     }
 
-    // Right-click or Shift+F10 on a card - the mobile apps' long-press menu.
-    private void Cards_ContextRequested(UIElement sender, ContextRequestedEventArgs args)
-    {
-        DependencyObject? at = args.OriginalSource as DependencyObject;
-        HistoryCard? card = null;
-        while (at != null && card == null)
-        {
-            card = (at as FrameworkElement)?.DataContext as HistoryCard;
-            at = VisualTreeHelper.GetParent(at);
-        }
-        if (card == null) return;
-
-        var flyout = new MenuFlyout();
-        flyout.Items.Add(MenuItem("View", Symbol.View, () => ShowDetail(card)));
-        if (card.CanCopy) flyout.Items.Add(MenuItem("Copy", Symbol.Copy, () => Copy(card)));
-        if (card.CanOpen)
-        {
-            flyout.Items.Add(MenuItem("Open", Symbol.OpenFile, () => _ = OpenAsync(card, showInFolder: false)));
-            flyout.Items.Add(MenuItem("Show in folder", Symbol.Folder, () => _ = OpenAsync(card, showInFolder: true)));
-        }
-        flyout.Items.Add(new MenuFlyoutSeparator());
-        flyout.Items.Add(MenuItem("Delete", Symbol.Delete, () => _ = DeleteAsync(card)));
-
-        if (args.TryGetPosition(sender, out var position)) flyout.ShowAt(sender, new FlyoutShowOptions { Position = position });
-        else flyout.ShowAt((FrameworkElement)sender);
-        args.Handled = true;
-    }
-
-    private static MenuFlyoutItem MenuItem(string text, Symbol symbol, Action click)
-    {
-        var item = new MenuFlyoutItem { Text = text, Icon = new SymbolIcon(symbol) };
-        item.Click += (_, _) => click();
-        return item;
-    }
-
     // A tile in the Files & media strip: shown in full, as a card is (not
     // when the press was the start of dragging it out).
     private void Tile_Click(object sender, RoutedEventArgs e)
     {
-        if (!ActionJustRan && CardOf(sender) is { } card) ShowDetail(card);
+        // (A held press lifting opens the tile's menu instead: the button's
+        // Click comes before the page hears the lift - SyncedPage.CardMenu.cs.)
+        if (!ActionJustRan && menuOnRelease == null && CardOf(sender) is { } card) ShowDetail(card);
     }
 
     private void Copy_Click(object sender, RoutedEventArgs e)

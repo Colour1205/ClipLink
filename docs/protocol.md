@@ -44,7 +44,7 @@ All four apps (Windows, Android, HarmonyOS and iOS) follow this page, which is w
 
 ## Finding devices
 
-**Beacons.** Each device sends a beacon by UDP broadcast to port 49000. The Windows app sends one every 2 seconds. The beacon is one line of text, with fields separated by colons:
+**Beacons.** Each device sends a beacon by UDP broadcast to port 49000 (while it is visible, see [Discoverability](#discoverability) below). The Windows app sends one every 2 seconds. The beacon is one line of text, with fields separated by colons:
 
 ```
 {tcpPort}:{deviceId}:{proof|-}:{address|-}:-:{name|-}
@@ -67,9 +67,11 @@ All four apps (Windows, Android, HarmonyOS and iOS) follow this page, which is w
 
 **When broadcast is blocked.** iOS often does not allow broadcast. The iPhone app also sends beacons straight to the addresses around its own on the local network (the /24 around it), and the other apps hear them like any other beacon. When it still cannot find a device it has to connect to, or the device whose pairing code was scanned, it opens a connection to each address around it and reads the handshake the acceptor writes first (see [Connecting](#connecting)), so it learns who is there before it says anything about itself. It does this at most once a minute, or every 20 seconds while it looks for a scanned device. The other apps see these as ordinary incoming connections on port 49000 that close after the handshake.
 
-**When broadcast works one way only.** A Wi-Fi router or a phone saving power can drop one device's broadcasts while the other device's get through. So the Windows, Android and HarmonyOS apps answer each beacon they hear: they send their own beacon straight back to the sender's address, on port 49000, at most once every 10 seconds per sender. Then two devices find each other as long as either one hears the other. The answer is an ordinary beacon, so older builds read it like any other.
+**When broadcast works one way only.** A Wi-Fi router or a phone saving power can drop one device's broadcasts while the other device's get through. So the Windows, Android and HarmonyOS apps answer each beacon they hear (a hidden device answers only trusted devices): they send their own beacon straight back to the sender's address, on port 49000, at most once every 10 seconds per sender. Then two devices find each other as long as either one hears the other. The answer is an ordinary beacon, so older builds read it like any other.
 
 **Off the local network.** Beacons do not cross networks. A device that knows another device's address (typed in, in a pairing code, or sent in the beacon of a device it trusts) can connect to it directly. Every app retries a trusted device's saved address every 30 seconds.
+
+<a id="discoverability"></a>**Discoverability.** Windows, Android and HarmonyOS have a setting for who can find the device: **On** (the default, and what an unknown stored value means), **When pairing** (visible only while the pairing screen is open; on Android and HarmonyOS the app must also be in front) or **Off**. A hidden device (Off, or When pairing with the pairing screen closed) sends no broadcast beacon. It sends its beacon straight to each trusted, unblocked device instead, at the address saved for it and at its last address on the local network, so two hidden devices still find each other. It answers beacons only from trusted devices, and it still hears every beacon. The iOS app has no such setting and always behaves as On. The wire does not change.
 
 ## Connecting
 
@@ -110,7 +112,8 @@ An acceptor writes its own handshake first and then reads the connecting device'
 **Refusals.**
 
 - A device that has blocked your key reads your handshake, closes the connection and tells you nothing. To you it looks like a connection that came up and dropped at once, the same as a device that has stopped trusting you.
-- A stranger that is not blocked can connect at any time, and is held for its user (see [security](security.md)). You see nothing until it is trusted, or the request is ignored or runs out.
+- A stranger that is not blocked can connect at any time while this device is visible (Discoverability On, or When pairing with the pairing screen open), and is held for its user (see [security](security.md)). You see nothing until it is trusted, or the request is ignored or runs out.
+- While the device is hidden, a stranger's handshake on a connection it accepted is turned away before its signature is checked, unless its passcode proof matches. The connection is closed with no `unpair`, so to the stranger it looks like a device that has blocked it. A pairing request that is still waiting when the device turns hidden is dropped the same way, as if it had run out.
 
 **If a handshake does not arrive.** A connection that never sends its handshake is closed after 10 seconds (15 on Windows), so one stranger cannot keep a connection open.
 
@@ -384,4 +387,4 @@ When the Windows app connects out, it can tell "that address is this PC" from a 
 
 ## Not built yet
 
-The things we want to add next are in the **To do** list in the [main README](../README.md#to-do). Two of them touch this page: a switch to hide a device from beacons, and syncing between devices that are not on the same network.
+The things we want to add next are in the **To do** list in the [main README](../README.md#to-do). Two of them touch this page: syncing between devices that are not on the same network, and staying paired when the network changes.

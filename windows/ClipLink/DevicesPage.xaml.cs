@@ -15,8 +15,10 @@ namespace ClipLink;
 // the picked one's detail on a wide window (DevicesPage.Wide.cs) - plus the
 // pairing view ("Add device"): the devices nearby that aren't paired, or this
 // PC's QR code; and pasting pairing info, pairing by address and Auto
-// connect. Opening it ends any quiet time for devices whose requests were
-// ignored or removed (ClipLinkEngine.LiftRequestQuiet).
+// connect. While it is on screen (open, the page loaded, the window shown and
+// not minimised) the engine knows (SetPairingScreenOpen): that ends any quiet
+// time for devices whose requests were ignored or removed, and is when When
+// pairing lets strangers find this PC.
 public sealed partial class DevicesPage : Page, IGoesBack
 {
     private readonly EngineHost host = App.Host;
@@ -29,6 +31,7 @@ public sealed partial class DevicesPage : Page, IGoesBack
     public DevicesPage()
     {
         InitializeComponent();
+        SetUpPaneDivider();
         qrBusy = new DelayedIndicator(QrProgress);
         pasteBusy = new DelayedIndicator(PasteBusy);
         zoom = new CardZoom(DetailZoom, DetailView, DeviceList, ListBackdrop, DetailCover, null)
@@ -43,9 +46,14 @@ public sealed partial class DevicesPage : Page, IGoesBack
         Header.Attach(DeviceList);
         PairTitle.ItemsSource = new[] { "Devices", "Add a device" };
         PairSwitch.SelectedIndex = 0;
+        _ = new DiscoverabilityButton(DiscoverabilityPicker, host);
+        // As tall as the breadcrumb beside it, whose "Devices" goes back.
+        PairTitle.SizeChanged += (_, e) => DiscoverabilityPicker.Height = e.NewSize.Height;
         SizeChanged += (_, _) => ApplyLayout();
         Loaded += (_, _) =>
         {
+            App.MainAppWindow.OnScreenChanged += UpdatePairingScreen;
+            UpdatePairingScreen();
             // A device's detail view follows its row: renamed, connected,
             // blocked, gone.
             host.PairedDevices.CollectionChanged += Devices_Changed;
@@ -54,7 +62,8 @@ public sealed partial class DevicesPage : Page, IGoesBack
         };
         Unloaded += (_, _) =>
         {
-            // Navigated to another page: back to the list.
+            // Navigated to another page: back to the list, the pairing view off screen.
+            App.MainAppWindow.OnScreenChanged -= UpdatePairingScreen;
             host.PairedDevices.CollectionChanged -= Devices_Changed;
             host.BlockedDevices.CollectionChanged -= Devices_Changed;
             CloseDetail();
@@ -102,7 +111,7 @@ public sealed partial class DevicesPage : Page, IGoesBack
             if (open) zoom.Finish();
             pairViewOpen = open;
             DeviceList.Visibility = ListTitle.Visibility = AddDeviceButton.Visibility = open ? Visibility.Collapsed : Visibility.Visible;
-            PairView.Visibility = PairTitle.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            PairView.Visibility = PairTitle.Visibility = DiscoverabilityPicker.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
             // Wide, the detail pane steps aside for the pairing view and comes back after it.
             if (wide)
             {
@@ -111,7 +120,6 @@ public sealed partial class DevicesPage : Page, IGoesBack
             }
             if (open)
             {
-                host.Engine.LiftRequestQuiet();
                 NearbyView.ChangeView(null, 0, null, disableAnimation: true);
                 _ = LoadPairingInfoAsync();
                 DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
@@ -123,7 +131,11 @@ public sealed partial class DevicesPage : Page, IGoesBack
                 if (wide) FollowFirst();
             }
         }
+        UpdatePairingScreen();
     }
+
+    private void UpdatePairingScreen() =>
+        host.SetPairingScreenOpen(pairViewOpen && IsLoaded && App.MainAppWindow.IsOnScreen);
 
     // Nearby, or this PC's code.
     private void PairSwitch_SelectionChanged(object sender, SelectionChangedEventArgs e)

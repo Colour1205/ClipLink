@@ -101,6 +101,22 @@ class DeviceSettings(context: Context) {
             prefs.edit().putBoolean(AUTO_CAPTURE_KEY, value).apply()
         }
 
+    /** Whether [autoCapture] was ever set, by the Me switch or the first-launch sheet, rather than read as its default. */
+    val autoCaptureChosen: Boolean
+        get() = prefs.contains(AUTO_CAPTURE_KEY)
+
+    /**
+     * The privacy policy was agreed to in the first-launch sheet (see
+     * ui/onboarding). Until it is, the app reads no clipboard, asks for no
+     * permission and starts no networking. commit(), not apply(): the answer
+     * must outlive a process killed straight after the tap.
+     */
+    var privacyAgreed: Boolean
+        get() = prefs.getBoolean(PRIVACY_AGREED_KEY, false)
+        set(value) {
+            prefs.edit().putBoolean(PRIVACY_AGREED_KEY, value).commit()
+        }
+
     /**
      * The Synced tab's layout, "grid" (the default) or "list": kept so the tab
      * opens the way it was left. A string, so this class needn't know the UI's
@@ -134,8 +150,21 @@ class DeviceSettings(context: Context) {
             edit.commit()
         }
 
+    /**
+     * The Discoverability setting as stored: "on", "when_pairing" or "off"
+     * (see [io.uaena.cliplink.engine.Discoverability]), null when never set.
+     * commit(), as for [autoConnect]: the engine's network threads read the
+     * value it keeps right after this is written.
+     */
+    var discoverability: String?
+        get() = prefs.getString(DISCOVERABILITY_KEY, null)
+        set(value) {
+            prefs.edit().putString(DISCOVERABILITY_KEY, value).commit()
+        }
+
     private companion object {
         const val AUTO_CONNECT_KEY = "auto_connect"
+        const val DISCOVERABILITY_KEY = "discoverability"
         const val DEVICE_NAME_KEY = "device_name"
         const val TAILSCALE_IP_KEY = "tailscale_ip"
         const val KEEP_ALIVE_KEY = "keep_alive"
@@ -143,5 +172,6 @@ class DeviceSettings(context: Context) {
         const val AUTO_CAPTURE_KEY = "auto_capture"
         const val DYNAMIC_COLOR_KEY = "dynamic_color"
         const val SYNCED_LAYOUT_KEY = "synced_layout"
+        const val PRIVACY_AGREED_KEY = "privacy_agreed"
     }
 }

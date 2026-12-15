@@ -189,8 +189,24 @@ bytes of the SHA-256 of the id ("AB12·CD34", the same on every platform;
 "Device AB12·CD34" stands in for a missing name): a pairing request shows it
 under the requester's name, to compare with *Me › Fingerprint* on that device.
 
+**First launch.** A sheet with three steps comes up over the tabs: Welcome, Privacy
+(what ClipLink does with your data, a link to https://cliplink.uaena.io/privacy.html,
+and Agree or Disagree), then Permissions. Until Agree the app creates no identity,
+starts no node, sends no beacon and reads no clipboard, and Background App Refresh
+schedules nothing. Disagree goes back to Welcome: an iOS app may not quit itself.
+Agree is kept as `privacy_agreed` (the same key as on Android and HarmonyOS);
+installs from before the onboarding see the consent once too. On Agree the engine
+starts, which is when iOS asks for Local Network, and whatever was already copied
+stays unread. Permissions has two rows, each with its own Allow: *Send clipboard on
+open* and *New item notifications* (the system prompt; the switch only turns on if
+you allow it). *Send clipboard on open* is on by default, so its row usually shows Allowed already.
+Notifications can be left off, and Me has the same switches. (The Share
+extension does not check the consent.)
+
 **Pairing requests.** A device that has never been trusted can ask to pair at
-any time ClipLink is open: the acceptor takes its handshake (nothing is trusted
+any time ClipLink is open. iOS has no Discoverability setting (the Off / When
+pairing / On choice on Windows, Android and HarmonyOS); it behaves like *On* while
+the app is open: the acceptor takes its handshake (nothing is trusted
 yet) and raises a system alert over whatever is on screen - a tab, the pairing
 sheet, the QR scanner, Quick Look - titled "Pair with {name}?", with one line
 ("Only trust it if you're pairing it now.") and its fingerprint
@@ -201,8 +217,8 @@ stop one). With ClipLink in the background, a request becomes a notification
 with the same two actions (Trust needs the phone unlocked; the notification
 carries the device's id and address, so Trust works after the connection is gone
 and the device is dialled when it next can be). If notification permission hasn't
-been asked yet (by the *New item notifications* switch in Me), iOS asks for it
-the first time the pairing screen opens. Only the app takes requests:
+been asked yet (by the onboarding's *New item notifications* or the same switch in
+Me), iOS asks for it the first time the pairing screen opens. Only the app takes requests:
 the Share extension never does. Protections, since anyone on the Wi-Fi can
 knock: a blocked device is refused before anything else, one request per device
 at a time (the first connection wins, like the other platforms), at most 3

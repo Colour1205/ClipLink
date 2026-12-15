@@ -15,7 +15,7 @@ with the always-on P2P node running inside it.
     (see [Updates](#updates)).
 - `ClipLink.Tests/` — xUnit tests for the parts that need no UI: the updater
   (`ClipLink/Updates/`), the engine's plain rules (beacons and their replies,
-  who dials whom, the sync messages, batches and dedupe) and the
+  Discoverability, who dials whom, the sync messages, batches and dedupe) and the
   app's plain layout and input logic (wide layout, columns, tray flyout, drag and drop).
   The source files are linked in (`ClipLink.csproj` is a WinUI exe), so
   running them builds no app: `dotnet test windows\ClipLink.Tests`.
@@ -67,10 +67,16 @@ powershell -ExecutionPolicy Bypass -File windows\publish.ps1        # -> windows
   desktop shortcut) and an uninstall entry, and asks a running ClipLink to
   quit before replacing or removing its files, so installing over an older
   version just updates it. Your settings, pairings and history are kept when
-  updating and uninstalling. Uninstalling also removes "Share to ClipLink"
-  from File Explorer (and turns that setting off, so it's on again only once
-  you switch it back on in Settings), and the "start when I sign in" entry —
-  but only if that entry starts the installed copy.
+  updating. Uninstalling removes everything ClipLink made for you
+  (`ClipLink.exe --purge`): its folders — `%APPDATA%\ClipboardDaemon`,
+  `%LOCALAPPDATA%\ClipLink`, `%TEMP%\ClipLink`, `%TEMP%\ClipLink-update` —
+  whole, every test copy's files included; "Share to ClipLink" in File
+  Explorer; the notification, tray icon and Task Manager startup entries; and
+  the "start when I sign in" entry if it starts the installed copy. A link
+  inside those folders is removed, never followed. The clipboard isn't
+  touched: a file copied from ClipLink's folders just can't be pasted any
+  more. An all-users uninstall, which runs as administrator, also removes
+  the Windows Firewall rules for the installed `ClipLink.exe`.
 
 `publish.ps1 -SkipInstaller` only does the app folder. The installer is built
 with Inno Setup's compiler, fetched once from NuGet into `windows\.tools`
@@ -92,6 +98,14 @@ Quit ClipLink first if it's running from `windows\dist`: its files are locked.
 - Starting it again while it runs just brings up the running one's window.
 - The sidebar can be collapsed to icons only (the button at its top); it's
   remembered.
+- **Discoverability** (Settings, and the menu next to the pairing view's title;
+  both follow each other): **On** (the default), **When pairing** (only while the
+  pairing view is on screen) or **Off**. Hidden, this PC broadcasts no beacon,
+  answers and sends beacons only to trusted devices, and refuses a stranger's
+  handshake before checking it. Paired devices reconnect in every mode, and what
+  you start here (Enter address, Paste pairing info) or a shared Auto connect
+  passcode is never blocked. A change applies at once; turning hidden drops a
+  pairing request that is waiting.
 - **Auto connect** (Settings, or the pairing view's Auto connect button): with a
   passcode set and the switch on, devices that have the same passcode pair by
   themselves. Only a key derived from the passcode is stored, never the passcode.
@@ -102,7 +116,9 @@ Quit ClipLink first if it's running from `windows\dist`: its files are locked.
   to see it in full (all of the text, the whole image); Escape goes back. In a
   window 1000 px wide or more, Synced shows that full view in a pane beside the
   cards instead (the newest item until you pick one), and Devices shows the
-  picked device there. Right-click or Shift+F10 on a card
+  picked device there. Drag the divider (or focus it and use the arrow keys) to
+  make the pane wider or narrower; a double click gives it back its own width.
+  The width is remembered in `settings.json`. Right-click or Shift+F10 on a card
   for View / Copy / Open / Show in folder / Delete.
 - Scrolling: a touchpad scrolls by exactly the distance you move your fingers
   (WinUI's own touchpad handling); a mouse wheel scrolls Windows' "lines per
@@ -169,7 +185,7 @@ Quit ClipLink first if it's running from `windows\dist`: its files are locked.
   `deleteddefault.json` (deleted items), `historyfloorsdefault.json` (per older
   peer, the newest time among the items it deleted here), `passphrasekeydefault.key`
   (the key made from the Auto connect passcode), `autoconnectdefault.txt` (the
-  Auto connect switch),
+  Auto connect switch), `discoverabilitydefault.txt` (`on`, `pairing` or `off`),
   `devicenamedefault.txt`, `filestoredefault\` (synced files by hash) and
   `ReceivedFiles\` (files and images put on the clipboard; received images
   are named by their content, `ClipLink image <hash>.png`, only the newest 100
@@ -249,6 +265,7 @@ dot. Nothing is downloaded or installed without that click.
 | `--share <path>...` | Share these files (what File Explorer's "Share to ClipLink" and Send To run; everything after it is a path). Handed to the running copy, or — if none is running — this one starts in the tray and shares them. |
 | `--unregister` | Remove "Share to ClipLink" and Send To > ClipLink from File Explorer, turn that setting off (a running copy is told), and exit. No window. |
 | `--quit` | Ask the running copy to quit (what the installer does before replacing files), and exit. |
+| `--purge` | Delete everything ClipLink keeps for this user — all its folders, every label's data, its registry entries — and exit (what the uninstaller runs). Takes no other option. |
 
 For testing, a second, separate ClipLink can run next to the real one —
 it touches none of the real one's data, and with `--loopback-only` and

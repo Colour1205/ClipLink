@@ -20,4 +20,16 @@ public class WideLayoutTests
         Assert.Equal(480, WideLayout.PaneWidth(1200));
         Assert.Equal(560, WideLayout.PaneWidth(2400));
     }
+
+    [Fact]
+    public void A_dragged_pane_keeps_its_width_within_bounds()
+    {
+        Assert.Equal(480, WideLayout.PaneWidth(1200, null));
+        Assert.Equal(700, WideLayout.PaneWidth(1600, 700));
+        // Never under the readable minimum, never squeezing the list.
+        Assert.Equal(320, WideLayout.PaneWidth(1600, 100));
+        Assert.Equal(760, WideLayout.PaneWidth(1200, 1100));
+        // A page too narrow for both minimums keeps the pane readable.
+        Assert.Equal(320, WideLayout.PaneWidth(700, 500));
+    }
 }

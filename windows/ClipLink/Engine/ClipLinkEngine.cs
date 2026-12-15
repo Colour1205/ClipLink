@@ -234,6 +234,8 @@ public sealed partial class ClipLinkEngine : IDisposable
             historyFloors = HistoryFloors.ForLabel(label);
             blockStore = new BlockStore(label);
             passphraseKeyStore = new PassphraseKeyStore(label);
+            // Before anything starts, discovery included: a hidden PC sends no first beacon.
+            discoverabilityStore = new DiscoverabilityStore(label);
             deviceName = new DeviceNameStore(label);
             clipboardSync = new ClipboardSync(fileStore, label);
             receivedBatches = new ReceivedBatches((long)this.options.BatchQuiet.TotalMilliseconds);
@@ -241,6 +243,7 @@ public sealed partial class ClipLinkEngine : IDisposable
             clipboardSync.FilesCopied += files => localCopies.Writer.TryWrite(() => OnLocalFilesCopied(files));
             ownId = identity.GetPublicKey();
             storesLoaded = true;
+            wasVisible = VisibleToStrangers();
             Console.WriteLine($"Device ID (public key): {ownId}");
             Console.WriteLine($"Device fingerprint: {DeviceLabel.Fingerprint(ownId)}");
             Console.WriteLine($"Device name: {deviceName.Current}");
@@ -443,6 +446,7 @@ public sealed partial class ClipLinkEngine : IDisposable
         Discovery discovery = new Discovery();
         discovery.PORT = options.DiscoveryPort;
         discovery.PeerDiscovered += OnPeerDiscovered;
+        this.discovery = discovery;
         try
         {
             await discovery.Start(ownId, port, () =>
@@ -451,7 +455,8 @@ public sealed partial class ClipLinkEngine : IDisposable
                     : null,
                 ownTailscaleAddress,
                 () => deviceName.Current,
-                token);
+                token,
+                new BeaconAudience(VisibleToStrangers, ShouldAnswerBeacon, TrustedBeaconTargets));
         }
         catch (Exception ex) when (!token.IsCancellationRequested)
         {

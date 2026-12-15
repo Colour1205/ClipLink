@@ -33,7 +33,15 @@ class FakeSocket implements TcpLike {
     this.messageCallback = callback;
   }
 
+  private closeCallback: (() => void) | null = null;
+
   onClose(callback: () => void): void {
+    this.closeCallback = callback;
+  }
+
+  // The other end hangs up.
+  hangUp(): void {
+    this.closeCallback?.();
   }
 
   send(options: socket.TCPSendOptions): Promise<void> {
@@ -310,6 +318,32 @@ export default function lineChannelTest() {
       await new Promise<void>((resolve: () => void) => { setTimeout(resolve, 20); });
       fake.push('part of a line');
       expect(channel.lastBytesAt > before).assertTrue();
+    });
+
+    // A held pairing request goes when its dialler hangs up (see
+    // Index.dropClosedRequest): told once, whichever end closes, and not
+    // by the lines that arrive before.
+    it('tellsOnceWhenTheOtherEndHangsUp', 0, () => {
+      const fake = new FakeSocket();
+      const channel = new TcpLineChannel(fake);
+      let told: number = 0;
+      channel.whenClosed(() => { told++; });
+      fake.push('a line\n');
+      fake.push('part of one');
+      expect(told).assertEqual(0);
+      fake.hangUp();
+      expect(told).assertEqual(1);
+      channel.close();
+      expect(told).assertEqual(1);
+    });
+
+    it('tellsRightAwayWhenAlreadyClosed', 0, () => {
+      const fake = new FakeSocket();
+      const channel = new TcpLineChannel(fake);
+      channel.close();
+      let told: number = 0;
+      channel.whenClosed(() => { told++; });
+      expect(told).assertEqual(1);
     });
   });
 }

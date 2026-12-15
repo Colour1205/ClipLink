@@ -10,7 +10,7 @@ using Windows.System;
 
 namespace ClipLink;
 
-// This PC (name and fingerprint), Auto connect (its own page,
+// This PC (name and fingerprint), Discoverability, Auto connect (its own page,
 // AutoConnectPage: the switch and the passcode), Network (the Tailscale IP), General (sign-in, File Explorer, notifications), Data (clearing
 // the synced history), About (with the updater) - and Quit, the only way to
 // end ClipLink.
@@ -37,6 +37,7 @@ public sealed partial class SettingsPage : Page
         Header.Attach(Scroller);
         updateBusy = new DelayedIndicator(UpdateProgressPanel);
         DeviceNameBox.PlaceholderText = ComputerName();
+        DiscoverabilityBox.ItemsSource = DiscoverabilityChoices.All.Select(DiscoverabilityChoices.Label).ToList();
         AboutCard.Description = $"Version {App.Version}"
             + (App.Options.IsDefaultLabel ? "" : $" · {App.Options.Label} · port {App.Options.Port}");
         Loaded += (_, _) =>
@@ -66,6 +67,8 @@ public sealed partial class SettingsPage : Page
         AutoConnectCard.Description = host.AutoConnect ? "On" : "Off";
 
         loadingToggle = true;
+        // The pairing view may have changed it since.
+        DiscoverabilityBox.SelectedIndex = Array.IndexOf(DiscoverabilityChoices.All, host.Discoverability);
         try
         {
             SignInToggle.IsOn = SignInStartup.IsEnabled(App.Options);
@@ -150,6 +153,12 @@ public sealed partial class SettingsPage : Page
     {
         NetworkSection.Visibility = address == null ? Visibility.Collapsed : Visibility.Visible;
         TailscaleCard.Description = address ?? "";
+    }
+
+    private void DiscoverabilityBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (loadingToggle || DiscoverabilityBox.SelectedIndex < 0) return;
+        host.SetDiscoverability(DiscoverabilityChoices.All[DiscoverabilityBox.SelectedIndex]);
     }
 
     private void AutoConnect_Click(object sender, RoutedEventArgs e) => App.MainAppWindow.OpenAutoConnect();

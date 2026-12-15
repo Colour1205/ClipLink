@@ -29,8 +29,28 @@ public sealed partial class DevicesPage
 
     // Wide, the pane takes its column only while it shows a device: with none,
     // the list has the whole page.
-    private void SizePane() =>
-        PaneColumn.Width = new GridLength(wide && DetailZoom.Visibility == Visibility.Visible ? WideLayout.PaneWidth(ActualWidth) : 0);
+    private void SizePane()
+    {
+        bool shown = wide && DetailZoom.Visibility == Visibility.Visible;
+        PaneColumn.Width = new GridLength(shown ? WideLayout.PaneWidth(ActualWidth, App.Settings.DevicesPaneWidth) : 0);
+        PaneDivider.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void SetUpPaneDivider()
+    {
+        PaneDivider.Resized += (_, grow) =>
+        {
+            App.Settings.DevicesPaneWidth = WideLayout.PaneWidth(ActualWidth, PaneColumn.Width.Value + grow);
+            SizePane();
+        };
+        PaneDivider.ResizeFinished += (_, _) => App.Settings.Save();
+        PaneDivider.ResetRequested += (_, _) =>
+        {
+            App.Settings.DevicesPaneWidth = null;
+            SizePane();
+            App.Settings.Save();
+        };
+    }
 
     private void EnterWide()
     {
@@ -58,7 +78,7 @@ public sealed partial class DevicesPage
     {
         ClearPane();
         wide = false;
-        PaneColumn.Width = new GridLength(0);
+        SizePane();
         Grid.SetColumn(DetailZoom, 0);
         Grid.SetRow(DetailZoom, 1);
         Grid.SetRowSpan(DetailZoom, 1);

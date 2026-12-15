@@ -46,6 +46,12 @@ public class PairingState
         }
     }
 
+    // Whether the slot still holds this very connection.
+    public bool IsPending(PeerConnection conn)
+    {
+        lock (gate) { return pendingConn == conn; }
+    }
+
     // TakePending, but only if the slot still holds this very connection: what
     // a request's expiry uses, so the timer of one that was answered long ago
     // can't take the next one's slot.

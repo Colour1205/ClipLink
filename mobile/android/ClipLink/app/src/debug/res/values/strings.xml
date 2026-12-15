@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The debug build sits beside the real ClipLink (applicationIdSuffix), so the
+     launcher tells them apart. -->
+<resources>
+    <string name="app_name">ClipLink Debug</string>
+</resources>

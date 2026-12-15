@@ -40,8 +40,18 @@
                         <TextBlock x:Name="FingerprintText" Style="{StaticResource BodyStrongTextBlockStyle}" IsTextSelectionEnabled="True" />
                     </controls:SettingsCard>
 
+                    <!-- Discoverability: who can find this PC and ask to pair. -->
+                    <controls:SettingsCard Header="Discoverability" Margin="0,24,0,0">
+                        <controls:SettingsCard.HeaderIcon>
+                            <FontIcon Glyph="&#xE890;" />
+                        </controls:SettingsCard.HeaderIcon>
+                        <ComboBox x:Name="DiscoverabilityBox" MinWidth="160"
+                                  AutomationProperties.Name="Discoverability"
+                                  SelectionChanged="DiscoverabilityBox_SelectionChanged" />
+                    </controls:SettingsCard>
+
                     <!-- Auto connect: its own page (the switch and the passcode). -->
-                    <controls:SettingsCard x:Name="AutoConnectCard" Header="Auto connect" Margin="0,24,0,0"
+                    <controls:SettingsCard x:Name="AutoConnectCard" Header="Auto connect"
                                            IsClickEnabled="True"
                                            AutomationProperties.Name="Auto connect"
                                            Click="AutoConnect_Click">

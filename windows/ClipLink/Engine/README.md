@@ -17,6 +17,14 @@ daemon process, so the iOS interop harness and old notes still line up.
   arriving, is stored, fails or breaks off; progress is read by polling
   `GetTransfers()`, a list of `IncomingTransfer`), raised in order on a background
   thread — a UI marshals them to its own thread.
+- `Discoverability.cs`, `ClipLinkEngine.Discoverability.cs`: who can find this PC
+  and ask to pair: On, When pairing (only while the app's pairing view is open,
+  `SetPairingScreenOpen`) or Off. Hidden means no broadcast beacon, beacons
+  answered and sent only to trusted devices, and a stranger's handshake refused
+  before its signature is checked; paired devices always reconnect, and pairing by
+  address or a shared passcode is never gated. `DiscoverabilityRule` is the one
+  rule every gate reads, the same on Android and HarmonyOS. Stored in
+  `Identity/DiscoverabilityStore.cs` (`discoverability<label>.txt`, missing means On).
 - `EngineModels.cs` — what the API hands out (`DeviceListing`,
   `HistoryItem`, `PendingPairing`, `PairOutcome`, `EngineStatus`, ...).
 - `DeviceLabel.cs` — how to show a device's name safely, and its

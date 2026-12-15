@@ -7,6 +7,7 @@
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
+                <ResourceDictionary Source="ms-appx:///CardContainer.xaml" />
             </ResourceDictionary.MergedDictionaries>
 
             <!-- Page content (36 px in from the sides): at most this wide,
@@ -45,15 +46,13 @@
             </Style>
             <x:Double x:Key="BreadcrumbBarChevronFontSize">16</x:Double>
 
-            <!-- Empty state: a big icon on a soft disc, then a short title. -->
-            <Style x:Key="EmptyStateDisc" TargetType="Border">
-                <Setter Property="Width" Value="72" />
-                <Setter Property="Height" Value="72" />
-                <Setter Property="CornerRadius" Value="36" />
+            <!-- Empty state: a quiet glyph, then a short title. -->
+            <Style x:Key="EmptyStateGlyph" TargetType="FontIcon">
+                <Setter Property="FontSize" Value="48" />
                 <Setter Property="HorizontalAlignment" Value="Center" />
-                <Setter Property="Background" Value="{ThemeResource SubtleFillColorSecondaryBrush}" />
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorTertiaryBrush}" />
             </Style>
-            <Style x:Key="EmptyStateTitle" TargetType="TextBlock" BasedOn="{StaticResource SubtitleTextBlockStyle}">
+            <Style x:Key="EmptyStateTitle" TargetType="TextBlock" BasedOn="{StaticResource BodyStrongTextBlockStyle}">
                 <Setter Property="HorizontalAlignment" Value="Center" />
                 <Setter Property="TextAlignment" Value="Center" />
                 <Setter Property="Margin" Value="32,16,32,0" />

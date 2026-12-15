@@ -126,4 +126,36 @@ class LineReaderTest {
         assertArrayEquals(bytes, (lines.readLine(100) as Line.Data).bytes)
         assertFalse(lines.readLine(100) is Line.Data)
     }
+
+    @Test
+    fun `checking for more keeps the bytes it read`() {
+        val lines = reader("one\n")
+        assertTrue(lines.hasMore())
+        assertTrue(lines.hasMore()) // already buffered: no second read
+        assertEquals("one", lines.readLine(100).text())
+        assertFalse(lines.hasMore())
+    }
+
+    @Test
+    fun `a timeout while checking for more consumes nothing`() {
+        var calls = 0
+        val input = object : InputStream() {
+            override fun read(): Int = throw UnsupportedOperationException()
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (++calls == 1) throw SocketTimeoutException("quiet")
+                if (calls > 2) return -1
+                val bytes = "two\n".toByteArray()
+                bytes.copyInto(b, off)
+                return bytes.size
+            }
+        }
+        val lines = LineReader(input)
+        try {
+            lines.hasMore()
+            fail("expected the timeout")
+        } catch (e: SocketTimeoutException) {
+        }
+        assertEquals("two", lines.readLine(100).text())
+        assertFalse(lines.hasMore())
+    }
 }

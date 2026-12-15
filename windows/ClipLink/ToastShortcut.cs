@@ -63,7 +63,7 @@ internal static class ToastShortcut
     public static bool Ensure(string label)
     {
         string exe = Environment.ProcessPath ?? throw new InvalidOperationException("Can't tell where ClipLink.exe is.");
-        string aumid = Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes(exe)));
+        string aumid = ToastIdentity.AumidOf(exe);
         Guid activator = ActivatorOf(aumid)
             ?? throw new InvalidOperationException($"The toast library has no registration for {aumid} (derived from {exe}).");
 
@@ -95,14 +95,18 @@ internal static class ToastShortcut
     // (--unregister). The real one is the setup program's to remove.
     public static void Remove(string label)
     {
-        if (label == ClipboardDaemon.Engine.ClipLinkEngine.DefaultLabel) return;
+        if (label != ClipboardDaemon.Engine.ClipLinkEngine.DefaultLabel) RemoveLink(label);
+    }
+
+    private static void RemoveLink(string label)
+    {
         string exe = Environment.ProcessPath ?? "";
         string path = LinkPath(label, exe);
         if (File.Exists(path) && string.Equals(TargetOf(path), exe, StringComparison.OrdinalIgnoreCase)) File.Delete(path);
     }
 
     // Where a shortcut points; null if it can't be read.
-    private static string? TargetOf(string path)
+    internal static string? TargetOf(string path)
     {
         var link = (IShellLinkW)new CShellLink();
         try
