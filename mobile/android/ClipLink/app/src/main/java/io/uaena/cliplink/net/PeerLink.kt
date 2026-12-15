@@ -24,6 +24,24 @@ interface PeerLink {
     /** Whether the link speaks v2 (history_head with keys, history_request, delete) rather than the older head and batch. */
     val isV2: Boolean get() = protocol >= 2
 
+    /** The `Caps` the peer's handshake named; none for a build that names none. */
+    val peerCaps: Set<String> get() = emptySet()
+
+    /**
+     * Whether file streams on this link are paced by file_ack, both ways: this build always names it
+     * (see [Protocol.CAPS]), so it is on exactly when the peer named it too.
+     */
+    val fileAck: Boolean get() = Protocol.CAP_FILE_ACK in peerCaps && Protocol.CAP_FILE_ACK in Protocol.CAPS
+
+    /** Whether the peer keeps a 100-item history - see [Protocol.CAP_HISTORY_100]. */
+    val history100: Boolean get() = Protocol.CAP_HISTORY_100 in peerCaps
+
+    /** A v2 peer that keeps 25 items: its heads are cut to 25 keys, and to what is newer than it deleted. */
+    val isLegacy25: Boolean get() = isV2 && !history100
+
+    /** Whether the peer takes files over [LegacyPeers.MAX_FILE_BYTES] - see [Protocol.CAP_BIG_FILES]. */
+    val bigFiles: Boolean get() = Protocol.CAP_BIG_FILES in peerCaps
+
     /** Whether a line has decrypted with the session key yet - see [PeerConnection.onSessionProven]. */
     val isSessionProven: Boolean
 

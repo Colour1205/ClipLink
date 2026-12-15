@@ -3,7 +3,7 @@
 // (UPPERCASE SHA-256; files hashed as the UTF-8 of their FileHash), but a
 // "copy" arrives as a stdin command and every clipboard write is printed:
 //   stdin : copytext <base64 utf8> | copyimage <path> | copyfile <path>
-//   stdout: APPLY text <base64 utf8> | APPLY image <SHA256> <len> | APPLY file <name> <FileHash> <SHA256 of stored bytes>
+//   stdout: APPLY-GROUP <count> (a batch, its members follow) | APPLY text <base64 utf8> | APPLY image <SHA256> <len> | APPLY file <name> <FileHash> <SHA256 of stored bytes>
 namespace ClipboardDaemon.Clipboard;
 
 using System.Security.Cryptography;
@@ -15,7 +15,7 @@ public class ClipboardSync
     private readonly FileStore fileStore;
     private string? _lastKnownHash;
 
-    public event Action<(string content, string type, string? sourceFilePath)>? ClipboardChanged;
+    public event Action<(string content, string type, string? sourceFilePath, string? name)>? ClipboardChanged;
     // (The real watcher's file selections; a copied file here goes through ClipboardChanged.)
 #pragma warning disable CS0067
     public event Action<IReadOnlyList<(string content, string path)>>? FilesCopied;
@@ -26,6 +26,10 @@ public class ClipboardSync
     // the ones above, so a received item is always applied.
     public uint Sequence => 0;
     public bool Holds(string? print) => false;
+    // Only ClipLink's own writes move it on (copies here aren't sequenced).
+    private long _queued;
+    public ClipboardMark Mark => new(0, Interlocked.Read(ref _queued));
+    public bool ChangedSince(ClipboardMark mark) => Interlocked.Read(ref _queued) != mark.Queued;
 
     public ClipboardSync(FileStore fileStore, string label)
     {
@@ -50,7 +54,7 @@ public class ClipboardSync
                         string hash = ComputeHash(Encoding.UTF8.GetBytes(text));
                         if (hash == _lastKnownHash) { Console.WriteLine("ECHO-SUPPRESSED text"); break; }
                         _lastKnownHash = hash;
-                        ClipboardChanged?.Invoke((text, "text", null));
+                        ClipboardChanged?.Invoke((text, "text", null, null));
                         break;
                     }
                     case "copyimage":
@@ -59,7 +63,7 @@ public class ClipboardSync
                         string hash = ComputeHash(bytes);
                         if (hash == _lastKnownHash) { Console.WriteLine("ECHO-SUPPRESSED image"); break; }
                         _lastKnownHash = hash;
-                        ClipboardChanged?.Invoke((Convert.ToBase64String(bytes), "image", null));
+                        ClipboardChanged?.Invoke((Convert.ToBase64String(bytes), "image", null, null));
                         break;
                     }
                     case "copyfile":
@@ -71,7 +75,7 @@ public class ClipboardSync
                         string combined = ComputeHash(Encoding.UTF8.GetBytes(fileHash));
                         if (combined == _lastKnownHash) { Console.WriteLine("ECHO-SUPPRESSED file"); break; }
                         _lastKnownHash = combined;
-                        ClipboardChanged?.Invoke((System.Text.Json.JsonSerializer.Serialize(payload), "file", info.FullName));
+                        ClipboardChanged?.Invoke((System.Text.Json.JsonSerializer.Serialize(payload), "file", info.FullName, null));
                         break;
                     }
                     case "recopy":
@@ -96,10 +100,35 @@ public class ClipboardSync
     // The engine stopping. Watch() ends with stdin; the test kills the process.
     public void Stop() { }
 
-    public void addToQueue(string content, string type = "text", bool fromElsewhere = false) => setContent(content, type);
+    public bool addToQueue(string content, string type = "text", bool fromElsewhere = false, ClipboardMark? unlessChangedSince = null)
+    {
+        lock (_queueGate)
+        {
+            if (unlessChangedSince is { } mark && ChangedSince(mark)) return false;
+            Interlocked.Increment(ref _queued);
+        }
+        setContent(content, type);
+        return true;
+    }
+
+    private readonly object _queueGate = new();
+
+    // A batch (see BatchTag): announced, then each member applied in order.
+    //   stdout: APPLY-GROUP <count>, then one APPLY line per member
+    public bool addGroupToQueue(IReadOnlyList<ClipboardEntry> members, bool fromElsewhere, ClipboardMark since)
+    {
+        lock (_queueGate)
+        {
+            if (ChangedSince(since)) return false;
+            Interlocked.Increment(ref _queued);
+        }
+        Console.WriteLine("APPLY-GROUP " + members.Count);
+        foreach (var member in members) setContent(member.Content, member.Type);
+        return true;
+    }
 
     // No image is ever saved as a file here, so none is on the clipboard.
-    public string? ImageFileOnClipboard() => null;
+    public IReadOnlyList<string> ImageFilesOnClipboard() => Array.Empty<string>();
 
     public void setContent(string content, string type = "text")
     {

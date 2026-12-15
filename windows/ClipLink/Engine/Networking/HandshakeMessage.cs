@@ -36,7 +36,9 @@ namespace ClipboardDaemon.Networking;
 // ignored. It is left out of the line when there is none (a tool standing in
 // for an older build), so that line is the older one exactly. A man in the
 // middle who strips a name only turns that feature off, back to how older
-// builds work: "file-ack" (see FileFlow) only paces a file's chunks.
+// builds work: "file-ack" (see FileFlow) only paces a file's chunks,
+// "history-100" only cuts the heads sent to that peer back to 25 keys (see
+// PeerSync), and "big-files" only keeps files over 1 GiB from that peer.
 public record HandshakeMessage(string EphemeralPublicKey, string IdentityPublicKey, string Signature, string? PassphraseProof = null, string? DeviceName = null,
     [property: JsonConverter(typeof(ProtocolConverter))] int? Protocol = null,
     [property: JsonConverter(typeof(CapsConverter)), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Caps = null)
@@ -45,8 +47,16 @@ public record HandshakeMessage(string EphemeralPublicKey, string IdentityPublicK
     // sender keeps only a few unacknowledged (see FileFlow).
     public const string FileAckCap = "file-ack";
 
+    // It keeps a history of 100 and reads a head of 100 keys. A version 2 peer
+    // that doesn't name it keeps 25 (see PeerSync).
+    public const string HistoryCap = "history-100";
+
+    // It takes files over 1 GiB. A peer that doesn't name it refuses them, so
+    // it is never offered one (see PeerSync).
+    public const string BigFilesCap = "big-files";
+
     // What this build can do, sent in every handshake.
-    public static readonly IReadOnlyList<string> CurrentCaps = new[] { FileAckCap };
+    public static readonly IReadOnlyList<string> CurrentCaps = new[] { FileAckCap, HistoryCap, BigFilesCap };
 
     // Whether caps names cap, exactly as written.
     public static bool Has(IReadOnlyList<string>? caps, string cap) => caps != null && caps.Contains(cap, StringComparer.Ordinal);

@@ -56,6 +56,10 @@ public sealed record EngineOptions
     // with nothing new before it is given up on and asked for again (see
     // SendWindow.StallTimeout).
     public TimeSpan FileStallTimeout { get; init; } = Networking.SendWindow.StallTimeout;
+
+    // For tests and tools only: how long a received batch waits with no new
+    // member before the ones here go on the clipboard (see ReceivedBatches).
+    public TimeSpan BatchQuiet { get; init; } = TimeSpan.FromSeconds(10);
 }
 
 // A device's pairing payload - what the QR code and "copy pairing info" carry,

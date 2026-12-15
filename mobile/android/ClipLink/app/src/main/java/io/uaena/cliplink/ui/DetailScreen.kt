@@ -17,7 +17,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -206,13 +205,13 @@ fun DetailScreen(
                         // No picture: still decoding, or it didn't decode.
                         if (inlineImage == ImageState.Failed) {
                             Text(
-                                "This image couldn't be decoded.",
+                                "Can't open this image",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.error,
                             )
                         } else {
                             Box(Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator()
+                                DelayedProgressIndicator()
                             }
                         }
                     }
@@ -286,9 +285,8 @@ fun DetailScreen(
                                     // piece; the button copies the whole of it.
                                     Spacer(Modifier.height(12.dp))
                                     Text(
-                                        "Showing the first ${"%,d".format(shown.length)} of " +
-                                            "${"%,d".format(content.length)} characters. " +
-                                            "Copy takes all of it.",
+                                        "First ${"%,d".format(shown.length)} of " +
+                                            "${"%,d".format(content.length)} characters",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )

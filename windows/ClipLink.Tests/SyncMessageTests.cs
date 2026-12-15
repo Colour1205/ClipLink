@@ -67,16 +67,16 @@ public class SyncMessageTests
     }
 
     [Fact]
-    public void The_head_lists_at_most_25_keys_and_500_deletions()
+    public void The_head_lists_at_most_100_keys_and_500_deletions()
     {
-        var history = Enumerable.Range(1, 40).Select(Entry).ToList();
+        var history = Enumerable.Range(1, 140).Select(Entry).ToList();
 
         var head = HistoryHead.ForSync(history, Enumerable.Range(1, 800).Select(i => $"gone-{i}"));
 
-        Assert.Equal(25, head.Keys.Count);
-        Assert.Equal("sig-40", head.Keys[0]);
-        Assert.Equal("sig-16", head.Keys[^1]);
-        Assert.Equal(25, head.Times!.Count);
+        Assert.Equal(100, head.Keys.Count);
+        Assert.Equal("sig-140", head.Keys[0]);
+        Assert.Equal("sig-41", head.Keys[^1]);
+        Assert.Equal(100, head.Times!.Count);
         Assert.Equal(500, head.Deleted.Count);
         Assert.Equal("gone-1", head.Deleted[0]);
     }
@@ -148,33 +148,33 @@ public class SyncMessageTests
     }
 
     [Fact]
-    public void More_than_25_keys_use_the_first_25_and_more_than_500_deleted_the_first_500()
+    public void More_than_100_keys_use_the_first_100_and_more_than_500_deleted_the_first_500()
     {
-        var head = HistoryHead.ParseSync(Payload(KeyList(30), TimeList(30), KeyList(600, "d")))!;
+        var head = HistoryHead.ParseSync(Payload(KeyList(130), TimeList(130), KeyList(600, "d")))!;
 
-        Assert.Equal(25, head.Keys.Count);
-        Assert.Equal("k25", head.Keys[^1]);
-        Assert.Equal(25, head.Times!.Count);
-        Assert.Equal(1025, head.Times[^1]);
+        Assert.Equal(100, head.Keys.Count);
+        Assert.Equal("k100", head.Keys[^1]);
+        Assert.Equal(100, head.Times!.Count);
+        Assert.Equal(1100, head.Times[^1]);
         Assert.Equal(500, head.Deleted.Count);
         Assert.Equal("d500", head.Deleted[^1]);
     }
 
     [Fact]
-    public void Keys_that_are_not_usable_do_not_use_up_places_of_the_25()
+    public void Keys_that_are_not_usable_do_not_use_up_places_of_the_100()
     {
-        // Five empty keys, then 25 good ones: all 25 good ones are taken.
-        string keys = "[\"\",\"\",\"\",\"\",\"\"," + string.Join(",", Enumerable.Range(1, 25).Select(i => $"\"k{i}\"")) + "]";
-        string times = "[" + string.Join(",", Enumerable.Range(1, 30)) + "]";
+        // Five empty keys, then 100 good ones: all 100 good ones are taken.
+        string keys = "[\"\",\"\",\"\",\"\",\"\"," + string.Join(",", Enumerable.Range(1, 100).Select(i => $"\"k{i}\"")) + "]";
+        string times = "[" + string.Join(",", Enumerable.Range(1, 105)) + "]";
 
         var head = HistoryHead.ParseSync(Payload(keys, times))!;
 
-        Assert.Equal(25, head.Keys.Count);
+        Assert.Equal(100, head.Keys.Count);
         Assert.Equal("k1", head.Keys[0]);
-        Assert.Equal("k25", head.Keys[^1]);
-        Assert.Equal(25, head.Times!.Count);
+        Assert.Equal("k100", head.Keys[^1]);
+        Assert.Equal(100, head.Times!.Count);
         Assert.Equal(6L, head.Times[0]);
-        Assert.Equal(30L, head.Times[^1]);
+        Assert.Equal(105L, head.Times[^1]);
     }
 
     [Fact]

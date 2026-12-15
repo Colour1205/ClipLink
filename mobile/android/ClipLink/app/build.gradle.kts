@@ -20,8 +20,8 @@ android {
         applicationId = "io.uaena.cliplink"
         minSdk = 31
         targetSdk = 37
-        versionCode = 8
-        versionName = "2.2.1"
+        versionCode = 9
+        versionName = "2.4.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -42,6 +42,17 @@ android {
             ndk {
                 abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
             }
+        }
+        // The build to run day to day on a test phone: release code (R8, not
+        // debuggable) signed with the debug key, so it installs over a debug
+        // build. A debuggable build runs Compose several times slower - the
+        // Synced list scrolled at a fraction of the screen's 120 Hz - so it is
+        // only for the debugger, never for judging how smooth the app is.
+        create("profile") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            isDebuggable = false
+            matchingFallbacks += "release"
         }
     }
     compileOptions {

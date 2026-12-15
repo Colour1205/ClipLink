@@ -6,7 +6,6 @@ data class ShareOutcome(
     val files: List<String> = emptyList(),
     val text: Boolean = false,
     val unreadable: Int = 0,
-    val tooLarge: List<String> = emptyList(),
     /** Files past [ShareIntake.MAX_FILES], never copied. */
     val skipped: Int = 0,
     /** Devices connected when it went out - with none, it waits in the history for one. */
@@ -21,7 +20,7 @@ data class ShareOutcome(
      * app isn't in view, always says it).
      */
     val needsAttention: Boolean
-        get() = failed || connected == 0 || tooLarge.isNotEmpty() || unreadable > 0 || skipped > 0 ||
+        get() = failed || connected == 0 || unreadable > 0 || skipped > 0 ||
             (files.isEmpty() && !text)
 
     /**
@@ -30,7 +29,7 @@ data class ShareOutcome(
      * only something that went wrong, was left out or came to nothing is worth a toast.
      */
     val needsAttentionInApp: Boolean
-        get() = failed || tooLarge.isNotEmpty() || unreadable > 0 || skipped > 0 || (files.isEmpty() && !text)
+        get() = failed || unreadable > 0 || skipped > 0 || (files.isEmpty() && !text)
 
     val message: String
         get() {
@@ -48,11 +47,6 @@ data class ShareOutcome(
                 } else {
                     "Saved $what - ${if (files.size > 1) "they'll" else "it'll"} sync when a device connects."
                 }
-            }
-            when (tooLarge.size) {
-                0 -> Unit
-                1 -> parts += "${tooLarge[0]} is over 1 GB, too big to sync."
-                else -> parts += "${tooLarge.size} files are over 1 GB, too big to sync."
             }
             if (unreadable > 0) {
                 parts += when {

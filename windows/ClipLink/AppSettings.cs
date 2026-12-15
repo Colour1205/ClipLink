@@ -13,9 +13,6 @@ internal sealed class AppSettings
     // from then on it's whatever the user chose.
     public bool SignInStartupConfigured { get; set; }
 
-    // The "set a passcode" suggestion on the Synced page was closed.
-    public bool PasscodeTipDismissed { get; set; }
-
     // The Synced page shows its cards as a grid rather than a list.
     public bool SyncedGridView { get; set; }
 

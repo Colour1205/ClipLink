@@ -1,5 +1,6 @@
 // Which cards the Synced tab shows when the entries that arrived together in
-// one history_batch are folded into a stack, and the numbers behind the
+// one sync (a v1 history_batch, or every answer to the requests made from one
+// v2 history_head) are folded into a stack, and the numbers behind the
 // stack's gestures and animations. Plain code on purpose, with no ArkUI in it,
 // so entry/src/test can run it. Mirrors windows/ClipLink/BatchGrouping.cs,
 // Android's SyncedRows.kt / BatchGroups.kt and iOS's BatchGroups.swift.
@@ -109,7 +110,9 @@ export class BatchGroupTracker {
   }
 
   // A later answer of a sync, or a batch after a head, from `from`: `addedCount`
-  // new items. They join the block the front card started; with no such block
+  // new items. A sync's later answers (one per request of at most
+  // MAX_FOLLOW_UP_KEYS keys) all join the block the front card started, so
+  // one head makes one stack however many answers it takes; with no such block
   // they make a block of their own, if they are enough for one. `last`: no
   // request of this connection is still waiting, so the group is settled.
   answerArrived(from: string, addedCount: number, last: boolean): BatchPlan {
@@ -267,8 +270,11 @@ export function layerCount<T>(row: StackRow<T>): number {
 // left in the list (the rest deleted, cleared or cut by the cap) is not a
 // stack: its member is an ordinary card - unless a head has said more are on
 // their way (`expected`). When the front item goes, the next
-// newest member becomes the front.
-export function buildRows<T extends BatchMember>(items: T[]): StackRow<T>[] {
+// newest member becomes the front. `trustsExpected` says whose `expected` to
+// count: a group whose announced size includes items drawn elsewhere (the
+// Synced strip's pictures and files) stacks only from the members here.
+export function buildRows<T extends BatchMember>(items: T[],
+  trustsExpected: (groupId: string) => boolean = (groupId: string): boolean => true): StackRow<T>[] {
   const members: Map<string, string[]> = new Map<string, string[]>();
   const expected: Map<string, number> = new Map<string, number>();
   for (const item of items) {
@@ -279,7 +285,9 @@ export function buildRows<T extends BatchMember>(items: T[]): StackRow<T>[] {
     } else {
       list.push(item.id);
     }
-    if (item.expected > (expected.get(item.groupId) ?? 0)) expected.set(item.groupId, item.expected);
+    if (item.expected > (expected.get(item.groupId) ?? 0) && trustsExpected(item.groupId)) {
+      expected.set(item.groupId, item.expected);
+    }
   }
   const rows: StackRow<T>[] = [];
   const placed: Set<string> = new Set<string>();

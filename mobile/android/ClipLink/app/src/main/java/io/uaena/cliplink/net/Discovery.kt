@@ -78,18 +78,36 @@ class Discovery {
         )
         scope = discoveryScope
 
-        discoveryScope.launch { receiveLoop(udp) }
+        val beaconText = { build(tcpPort, deviceId, proof(), ownAddress(), ownName()) }
+        discoveryScope.launch { receiveLoop(udp, deviceId, beaconText) }
         discoveryScope.launch { sendLoop(udp, deviceId, tcpPort, proof, ownAddress, ownName) }
     }
 
-    private suspend fun receiveLoop(udp: DatagramSocket) {
+    /** Each sender heard gets this device's beacon back by unicast (see [BeaconReplies]). */
+    private val replies = BeaconReplies()
+
+    private suspend fun receiveLoop(udp: DatagramSocket, deviceId: String, beaconText: () -> String) {
         val buffer = ByteArray(2048)
         while (currentCoroutineContext().isActive) {
             try {
                 val packet = DatagramPacket(buffer, buffer.size)
                 udp.receive(packet)
                 val text = String(packet.data, packet.offset, packet.length, Charsets.UTF_8)
-                parse(text, packet.address?.hostAddress ?: "")?.let { onPeer?.invoke(it) }
+                val beacon = parse(text, packet.address?.hostAddress ?: "") ?: continue
+                onPeer?.invoke(beacon)
+                val sender = packet.address
+                if (sender != null && beacon.deviceId != deviceId &&
+                    replies.shouldReply(beacon.senderIp, System.currentTimeMillis())
+                ) {
+                    val bytes = beaconText().toByteArray(Charsets.UTF_8)
+                    try {
+                        udp.send(DatagramPacket(bytes, bytes.size, sender, Protocol.UDP_PORT))
+                    } catch (e: java.io.IOException) {
+                        // Only the extra path: the broadcasts still go out.
+                        if (udp.isClosed) return
+                        onError?.invoke("reply", e)
+                    }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {

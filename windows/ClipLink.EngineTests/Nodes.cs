@@ -146,7 +146,9 @@ internal sealed class TestNode : IDisposable
     // protocol 1: stands in for a build from before protocol 2. caps empty:
     // for one from before handshake caps (no file_ack). fileAckTimeout: how
     // long a paced file stream waits for an ack (30 seconds in the app).
-    public ClipLinkEngine Start(int protocol = HandshakeMessage.CurrentProtocol, IReadOnlyList<string>? caps = null, TimeSpan? fileAckTimeout = null)
+    // batchQuiet: how long a received batch waits for a missing member (10
+    // seconds in the app).
+    public ClipLinkEngine Start(int protocol = HandshakeMessage.CurrentProtocol, IReadOnlyList<string>? caps = null, TimeSpan? fileAckTimeout = null, TimeSpan? batchQuiet = null)
     {
         Engine?.Dispose();
         Engine = new ClipLinkEngine();
@@ -157,6 +159,7 @@ internal sealed class TestNode : IDisposable
             Protocol = protocol,
             Caps = caps ?? HandshakeMessage.CurrentCaps,
             FileAckTimeout = fileAckTimeout ?? SendWindow.AckTimeout,
+            BatchQuiet = batchQuiet ?? TimeSpan.FromSeconds(10),
         }));
         return Engine;
     }

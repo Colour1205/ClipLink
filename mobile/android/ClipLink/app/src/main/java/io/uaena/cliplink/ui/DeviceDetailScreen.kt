@@ -40,8 +40,10 @@ import io.uaena.cliplink.engine.DeviceRow
 import io.uaena.cliplink.engine.fingerprintOf
 import io.uaena.cliplink.ui.icons.Icons
 import io.uaena.cliplink.ui.icons.automirrored.filled.ArrowBack
+import io.uaena.cliplink.ui.icons.filled.Check
 import io.uaena.cliplink.ui.icons.outlined.Block
-import io.uaena.cliplink.ui.icons.outlined.ContentCopy
+import io.uaena.cliplink.ui.icons.outlined.LinkOff
+import io.uaena.cliplink.ui.icons.outlined.LockOpen
 
 /**
  * One device in full: everything the card leaves out. The card shows the one
@@ -61,7 +63,6 @@ fun DeviceDetailScreen(
     onUntrust: () -> Unit,
     onBlock: () -> Unit,
     onUnblock: () -> Unit,
-    onCopyId: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -138,26 +139,19 @@ fun DeviceDetailScreen(
                         Icon(DeviceIcon, contentDescription = null, tint = chipContent)
                     }
                     Spacer(Modifier.width(16.dp))
-                    Column {
-                        Text(
-                            device.title,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = primary,
-                        )
-                        Text(
-                            deviceStatusLabel(device),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = secondary,
-                        )
-                    }
+                    Text(
+                        device.title,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = primary,
+                    )
                 }
             }
 
             Surface(shape = RoundedCornerShape(24.dp), color = cardColor, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(20.dp)) {
                     Text(
-                        "Can connect at",
+                        "Addresses",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         color = secondary,
@@ -165,7 +159,7 @@ fun DeviceDetailScreen(
                     Spacer(Modifier.height(10.dp))
                     if (device.addresses.isEmpty()) {
                         Text(
-                            "No address is known yet. One appears here once this device is heard on your network.",
+                            "No address yet",
                             style = MaterialTheme.typography.bodyMedium,
                             color = secondary,
                         )
@@ -205,27 +199,10 @@ fun DeviceDetailScreen(
 
             Surface(shape = RoundedCornerShape(24.dp), color = cardColor, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    DetailRow("Status", deviceStatusLabel(device), primary, secondary)
                     DetailRow("Last heard", lastHeardText(device), primary, secondary)
                     // From the id, so it is the same on every device that shows it - a
                     // name is whatever the device calls itself, a fingerprint cannot be copied.
                     DetailRow("Fingerprint", fingerprintOf(device.deviceId), primary, secondary, mono = true)
-                    Column {
-                        Text(
-                            "Device ID",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = secondary,
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        OwnSelectionContainer {
-                            Text(
-                                device.deviceId,
-                                style = MaterialTheme.typography.bodySmall,
-                                fontFamily = FontFamily.Monospace,
-                                color = primary,
-                            )
-                        }
-                    }
                 }
             }
         }
@@ -239,14 +216,9 @@ fun DeviceDetailScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             when {
-                blocked -> Button(onClick = onUnblock) { Text("Unblock") }
-                device.trusted -> OutlinedButton(onClick = onUntrust) { Text("Remove") }
-                else -> Button(onClick = onTrust) { Text("Trust") }
-            }
-            OutlinedButton(onClick = onCopyId) {
-                Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Copy ID")
+                blocked -> Button(onClick = onUnblock) { IconLabel(Icons.Outlined.LockOpen, "Unblock") }
+                device.trusted -> OutlinedButton(onClick = onUntrust) { IconLabel(Icons.Outlined.LinkOff, "Remove") }
+                else -> Button(onClick = onTrust) { IconLabel(Icons.Filled.Check, "Trust") }
             }
         }
     }
@@ -296,6 +268,6 @@ private fun DetailRow(
  */
 private fun lastHeardText(device: DeviceRow): String {
     if (device.online) return "Now"
-    val at = device.lastSeenAtMs ?: return "Not since ClipLink started"
+    val at = device.lastSeenAtMs ?: return "Not yet"
     return DateUtils.getRelativeTimeSpanString(at, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString()
 }

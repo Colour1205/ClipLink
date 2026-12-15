@@ -1,18 +1,32 @@
 package io.uaena.cliplink.ui
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import io.uaena.cliplink.engine.PairingRequest
+import io.uaena.cliplink.engine.fingerprintOf
+import io.uaena.cliplink.ui.icons.Icons
+import io.uaena.cliplink.ui.icons.filled.Check
+import io.uaena.cliplink.ui.icons.filled.Close
+
+/** Shown with every pairing request, in the dialog and in its notification. */
+const val PAIRING_TRUST_WARNING = "Only trust it if you're pairing it now."
+
+/** A pairing request's title, in the dialog and in its notification. */
+fun pairingTitle(request: PairingRequest): String = "Pair with ${request.name ?: "a device with no name"}?"
+
+/**
+ * The id's fingerprint, the same one the Me screen shows for its own id (here
+ * and on iOS), so the two can be compared: a name is self-claimed, an id is not.
+ */
+fun pairingFingerprintLine(request: PairingRequest): String = "Fingerprint: ${fingerprintOf(request.deviceId)}"
 
 /**
  * A pairing request, asked as a modal dialog over whatever screen is open -
@@ -23,8 +37,8 @@ import io.uaena.cliplink.engine.PairingRequest
  * remembers nothing, so the device can ask again. Blocking is a deliberate
  * act on the Devices tab, not something to do by accident from a prompt.
  *
- * The name is whatever the peer claims, so the id's fingerprint and the
- * address sit right under it - two devices can share a name, never an id.
+ * The name is whatever the peer claims, so the id's fingerprint sits right
+ * under it - two devices can share a name, never an id.
  */
 @Composable
 fun PairingRequestDialog(
@@ -37,27 +51,19 @@ fun PairingRequestDialog(
         // quietly turn away a request somebody was reading.
         onDismissRequest = onIgnore,
         properties = DialogProperties(dismissOnClickOutside = false),
-        title = { Text("Pair with ${request.name ?: "a device with no name"}?") },
+        title = { Text(pairingTitle(request)) },
         text = {
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(PAIRING_TRUST_WARNING)
                 Text(
-                    "It wants to pair with this phone. Only trust it if you expect this. Ignore turns " +
-                        "this request away and the device can ask again; to stop a device asking, " +
-                        "block it on the Devices tab.",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    // "Device AB12-CD34": the fingerprint the Me screen shows for
-                    // its own id (here and on iOS), so the two can be compared.
-                    listOfNotNull(request.shortId, request.address).joinToString("  \u2022  "),
+                    pairingFingerprintLine(request),
                     style = MaterialTheme.typography.labelMedium,
                     fontFamily = FontFamily.Monospace,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         },
-        confirmButton = { TextButton(onClick = onTrust) { Text("Trust") } },
-        dismissButton = { TextButton(onClick = onIgnore) { Text("Ignore") } },
+        confirmButton = { TextButton(onClick = onTrust) { IconLabel(Icons.Filled.Check, "Trust") } },
+        dismissButton = { TextButton(onClick = onIgnore) { IconLabel(Icons.Filled.Close, "Ignore") } },
     )
 }

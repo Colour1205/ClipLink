@@ -269,6 +269,15 @@ final class ClipboardService {
         return true
     }
 
+    /// Puts items copied together on the pasteboard in ONE write, one
+    /// pasteboard item each (see ClipboardGroup).
+    func apply(_ group: ClipboardGroup) {
+        let before = pasteboard.changeCount
+        pasteboard.setItems(group.pasteboardItems, options: Self.writeOptions)
+        noteOwnWrite(before: before)
+        noteLastWrite(group.prints)
+    }
+
     func copyText(_ text: String) {
         let before = pasteboard.changeCount
         pasteboard.setItems([[UTType.utf8PlainText.identifier: text]], options: Self.writeOptions)

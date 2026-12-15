@@ -25,6 +25,8 @@ public class SyncPlacementTests
     private sealed class Rig
     {
         public const int Max = 25;
+        // The history cap this rig trims to (Max unless a test needs a bigger one).
+        public int Limit { get; init; } = Max;
         public List<ClipboardEntry> History { get; } = new();
         public HashSet<string> Deleted { get; } = new();
         public BatchGroups Groups { get; } = new();
@@ -41,7 +43,7 @@ public class SyncPlacementTests
         {
             History.Add(Entry(n));
             Groups.Arrived(Entry(n).Key());
-            HistoryBatch.TrimOldest(History, Max, Groups.ProtectedKey);
+            HistoryBatch.TrimOldest(History, Limit, Groups.ProtectedKey);
             Groups.Forget(History);
         }
 
@@ -49,14 +51,14 @@ public class SyncPlacementTests
 
         // One answer to a history_request, the way HandleSyncAnswer applies it.
         public HistoryBatch.MergeResult Answer(int[] numbers, bool convenience, bool last = false, object? conn = null, long? nowMs = null) =>
-            Groups.ApplyAnswer(conn ?? Conn, History, Entries(numbers), e => Deleted.Contains(e.Key()), Max, convenience, last, nowMs);
+            Groups.ApplyAnswer(conn ?? Conn, History, Entries(numbers), e => Deleted.Contains(e.Key()), Limit, convenience, last, nowMs);
 
         // The answer to a request that had expired, the way HandleLateAnswer applies it.
         public HistoryBatch.MergeResult Late(params int[] numbers) =>
-            Groups.ApplyLate(History, Entries(numbers), e => Deleted.Contains(e.Key()), Max);
+            Groups.ApplyLate(History, Entries(numbers), e => Deleted.Contains(e.Key()), Limit);
 
         public HistoryBatch.MergeResult Batch(int[] numbers, object? conn = null) =>
-            Groups.ApplyBatch(conn ?? Conn, History, Entries(numbers), e => Deleted.Contains(e.Key()), Max);
+            Groups.ApplyBatch(conn ?? Conn, History, Entries(numbers), e => Deleted.Contains(e.Key()), Limit);
 
         // A local or remote delete: what HistoryAccess.RemoveMany does.
         public void Remove(params int[] numbers)
@@ -272,6 +274,52 @@ public class SyncPlacementTests
         Assert.Equal(0, rows[0].Pending);
         Assert.Empty(rig.Groups.Snapshot().Expected);
         Assert.Equal(rig.BatchIdOf(7), rig.BatchIdOf(5));
+    }
+
+    [Fact]
+    public void The_answers_to_every_split_request_of_one_head_are_one_stack()
+    {
+        // 46 missing: the newest alone, then requests of 20, 20 and 5 (see SyncRequests).
+        var rig = new Rig(1) { Limit = 100 };
+        rig.Sync(46);
+        rig.Answer(new[] { 200 }, convenience: true);
+        rig.Answer(Enumerable.Range(180, 20).Reverse().ToArray(), convenience: false);
+
+        // Part-way, it is one stack that already counts everything asked for.
+        var waiting = rig.Rows();
+        Assert.Equal("sig-200", waiting[0].FrontKey);
+        Assert.Equal(45, waiting[0].Hidden);
+        Assert.Equal(25, waiting[0].Pending);
+
+        rig.Answer(Enumerable.Range(160, 20).Reverse().ToArray(), convenience: false);
+        var merged = rig.Answer(Enumerable.Range(155, 5).Reverse().ToArray(), convenience: false, last: true);
+
+        Assert.True(merged.GroupChanged);
+        var rows = rig.Rows();
+        Assert.Equal(2, rows.Count); // the stack and the item that was here
+        Assert.Equal("sig-200", rows[0].FrontKey);
+        Assert.Equal(45, rows[0].HiddenKeys.Count);
+        Assert.Equal(0, rows[0].Pending);
+        Assert.Equal("sig-1", rows[1].FrontKey);
+        Assert.Single(Enumerable.Range(155, 45).Append(200).Select(n => rig.BatchIdOf(n)).Distinct());
+        Assert.Empty(rig.Groups.Snapshot().Expected);
+    }
+
+    [Fact]
+    public void Only_the_answer_to_the_convenience_request_is_announced_across_split_answers()
+    {
+        var rig = new Rig(1);
+        rig.Sync(25);
+        var front = rig.Answer(new[] { 100 }, convenience: true);
+        var second = rig.Answer(Enumerable.Range(80, 20).Reverse().ToArray(), convenience: false);
+        var third = rig.Answer(Enumerable.Range(76, 4).Reverse().ToArray(), convenience: false, last: true);
+
+        Assert.Equal("sig-100", front.Applied?.Key());
+        Assert.Null(second.Applied);
+        Assert.Null(third.Applied);
+        var quiet = rig.Groups.QuietKeys();
+        Assert.DoesNotContain("sig-100", quiet);
+        Assert.All(Enumerable.Range(76, 24), n => Assert.Contains($"sig-{n}", quiet));
     }
 
     [Fact]

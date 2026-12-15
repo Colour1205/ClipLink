@@ -3,6 +3,7 @@ package io.uaena.cliplink
 import io.uaena.cliplink.net.FileChunkMessage
 import io.uaena.cliplink.net.IncomingFiles
 import io.uaena.cliplink.net.IncomingFiles.Result
+import io.uaena.cliplink.net.Limits
 import io.uaena.cliplink.store.FileStore
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -173,22 +174,71 @@ class IncomingFilesTest {
     private class FakeClock(var now: Long = 1_000L)
 
     @Test
-    fun `a file bigger than the cap is refused as it grows, not after it is on disk`() {
-        incoming = IncomingFiles(store, maxFileBytes = 10_000)
-        assertEquals(Result.Written, incoming.receive("A", chunk(0), chunks[0])) // 4096
-        assertEquals(Result.Written, incoming.receive("A", chunk(1), chunks[1])) // 8192
-        val result = incoming.receive("A", chunk(2), chunks[2]) // 12288 > 10000
-        assertTrue(result is Result.Failed)
+    fun `a file far over a gigabyte is accepted when its entry says so and the disk has room`() {
+        // No fixed cap any more: the declared size and the free space are the only bounds.
+        incoming = IncomingFiles(store, sizeHint = { 5_000_000_000L }, freeBytes = { 6_000_000_000L })
+        assertEquals(Result.Written, incoming.receive("A", chunk(0), chunks[0]))
+        assertTrue(incoming.isReceiving(hash))
+    }
+
+    @Test
+    fun `a file that would leave less than 256 MB free is refused before any byte is written`() {
+        val free = 5_000_000_000L + Limits.MIN_FREE_BYTES - 1
+        incoming = IncomingFiles(store, sizeHint = { 5_000_000_000L }, freeBytes = { free })
+        val result = incoming.receive("A", chunk(0), chunks[0])
+        assertEquals(Result.NoRoom, result)
+        assertFalse(incoming.isReceiving(hash))
+        assertEquals(emptyList<String>(), base.list()!!.toList())
+    }
+
+    @Test
+    fun `a file of unknown size is refused as it grows once the disk runs short, not after it is on disk`() {
+        var free = Limits.MIN_FREE_BYTES + 10_000
+        incoming = IncomingFiles(store, freeBytes = { free })
+        assertEquals(Result.Written, incoming.receive("A", chunk(0), chunks[0]))
+        free -= 4096
+        assertEquals(Result.Written, incoming.receive("A", chunk(1), chunks[1]))
+        free -= 4096
+        val result = incoming.receive("A", chunk(2), chunks[2]) // would leave less than 256 MB
+        assertEquals(Result.NoRoom, result)
         assertFalse(incoming.isReceiving(hash))
         assertEquals(emptyList<String>(), base.list()!!.toList()) // the .tmp went too
     }
 
     @Test
-    fun `an entry that claims more than the cap is refused before any byte is written`() {
-        incoming = IncomingFiles(store, sizeHint = { 5_000_000_000L }, maxFileBytes = 1L shl 30)
-        val result = incoming.receive("A", chunk(0), chunks[0])
-        assertTrue(result is Result.Failed)
-        assertEquals(emptyList<String>(), base.list()!!.toList())
+    fun `the rest of a stream refused for want of room is discarded quietly, its end included, and chunk 0 is weighed again`() {
+        var free = 0L
+        incoming = IncomingFiles(store, sizeHint = { bytes.size.toLong() }, freeBytes = { free })
+        assertEquals(Result.NoRoom, incoming.receive("A", chunk(0), chunks[0]))
+        // Another sender's stream of it is weighed on its own.
+        assertEquals(Result.NoRoom, incoming.receive("B", chunk(0), chunks[0]))
+        assertEquals(Result.Discarded, incoming.receive("A", chunk(1), chunks[1]))
+        assertEquals(Result.Discarded, incoming.receive("A", chunk(chunks.lastIndex), chunks.last()))
+        // Its end came: a later stray chunk is an ordinary missed start again.
+        assertEquals(Result.Ignored, incoming.receive("A", chunk(1), chunks[1]))
+        // A new stream once there is room is received.
+        free = Long.MAX_VALUE
+        assertEquals(Result.Discarded, incoming.receive("B", chunk(1), chunks[1]))
+        assertEquals(Result.Stored, stream("B"))
+        assertStored()
+    }
+
+    @Test
+    fun `a paced sender's stream is given up after 45 s of nothing new, an older sender's only after 5 minutes`() {
+        val clock = FakeClock()
+        incoming = IncomingFiles(store, isPaced = { it == "PACED" }, clock = { clock.now })
+        val otherHash = "cd".repeat(32)
+        assertEquals(Result.Written, incoming.receive("PACED", chunk(0), chunks[0]))
+        assertEquals(Result.Written, incoming.receive("OLD", chunk(0, otherHash), chunks[0]))
+
+        clock.now += Limits.PACED_STREAM_IDLE_MS
+        assertEquals(emptyList<String>(), incoming.dropStale())
+        clock.now += 1
+        assertEquals(listOf(hash), incoming.dropStale())
+        assertTrue(incoming.isReceiving(otherHash))
+
+        clock.now += Limits.INCOMING_STREAM_IDLE_MS
+        assertEquals(listOf(otherHash), incoming.dropStale())
     }
 
     @Test

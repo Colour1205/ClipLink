@@ -106,27 +106,49 @@ public struct ClipboardEntry: Equatable, Hashable {
     public var deviceId: String
     public var timestamp: String
     public var signature: String?
+    /// Items copied together (see `EntryBatch`). Not signed, and left out of
+    /// equality and hashing like it is left out of the key and every duplicate
+    /// check: the same entry with and without it is the same entry. Kept in
+    /// history and passed on as it came.
+    public var batch: EntryBatch?
 
-    public init(content: String, type: String, deviceId: String, timestamp: String, signature: String? = nil) {
+    public init(content: String, type: String, deviceId: String, timestamp: String, signature: String? = nil, batch: EntryBatch? = nil) {
         self.content = content
         self.type = type
         self.deviceId = deviceId
         self.timestamp = timestamp
         self.signature = signature
+        self.batch = batch
+    }
+
+    public static func == (lhs: ClipboardEntry, rhs: ClipboardEntry) -> Bool {
+        lhs.content == rhs.content && lhs.type == rhs.type && lhs.deviceId == rhs.deviceId
+            && lhs.timestamp == rhs.timestamp && lhs.signature == rhs.signature
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(content)
+        hasher.combine(type)
+        hasher.combine(deviceId)
+        hasher.combine(timestamp)
+        hasher.combine(signature)
     }
 
     public func jsonObject() -> [String: Any] {
-        [
+        var obj: [String: Any] = [
             "Content": content,
             "Type": type,
             "DeviceId": deviceId,
             "Timestamp": timestamp,
             "Signature": signature.map { $0 as Any } ?? NSNull(),
         ]
+        if let batch { obj["Batch"] = batch.jsonObject() }
+        return obj
     }
 
     public func jsonString() -> String { WireJSON.string(jsonObject()) }
 
+    /// A `Batch` that is not exactly right reads as none; the entry stays.
     public static func from(_ obj: [String: Any]) -> ClipboardEntry? {
         let content = WireJSON.str(obj, "Content") ?? ""
         guard let type = WireJSON.str(obj, "Type"), !type.isEmpty,
@@ -134,7 +156,8 @@ public struct ClipboardEntry: Equatable, Hashable {
               let timestamp = WireJSON.str(obj, "Timestamp"), !timestamp.isEmpty
         else { return nil }
         let signature = WireJSON.str(obj, "Signature").flatMap { $0.isEmpty ? nil : $0 }
-        return ClipboardEntry(content: content, type: type, deviceId: deviceId, timestamp: timestamp, signature: signature)
+        return ClipboardEntry(content: content, type: type, deviceId: deviceId, timestamp: timestamp, signature: signature,
+                              batch: EntryBatch.parse(obj["Batch"]))
     }
 
     public static func parse(_ json: String) -> ClipboardEntry? {
@@ -197,7 +220,7 @@ public struct HistoryHead: Equatable {
 
 /// The version 2 history_head: `{"Keys": [...], "Times": [...], "Deleted": [...]}`.
 /// `keys` is the key (`DeletedStore.key(of:)`) of every entry of the sender's
-/// history, newest first, at most 25; `times` the same entries' timestamps in
+/// history, newest first, at most `Wire.historyCap`; `times` the same entries' timestamps in
 /// Unix milliseconds, in the same order (it may be missing, or the wrong
 /// length: a receiver then cannot rank the keys by age); `deleted` the sender's
 /// latest tombstone keys, most recently deleted first, at most 500. There is no
@@ -214,7 +237,7 @@ public struct HistoryHeadV2: Equatable {
         self.deleted = deleted
     }
 
-    /// The head for a history of `newestFirst` (cut to the 25 it holds) and the
+    /// The head for a history of `newestFirst` (cut to the 100 it holds) and the
     /// sender's tombstone keys, most recently deleted first.
     public static func make(newestFirst entries: [ClipboardEntry], deleted: [String]) -> HistoryHeadV2 {
         let shown = Array(entries.prefix(Wire.historyCap))
@@ -242,7 +265,7 @@ public struct HistoryHeadV2: Equatable {
     /// Nil when the payload is not a JSON object. Everything in it is optional,
     /// and unknown keys (a version 1.5 head's `Newest`) are skipped. A key that
     /// is not a string, is empty, or is longer than `Wire.maxKeyLength`, is skipped; more
-    /// than 25 keys or 500 deleted ones are cut. `times` is kept only when it was
+    /// than 100 keys (the newest, as they come first) or 500 deleted ones are cut. `times` is kept only when it was
     /// as long as `Keys` and held nothing but numbers - otherwise it is empty.
     public static func parse(_ json: String) -> HistoryHeadV2? {
         guard let obj = WireJSON.object(json) else { return nil }
@@ -406,14 +429,20 @@ public struct HandshakeMessage: Equatable {
     /// safe fallback, and one who adds it gets nothing a peer would not
     /// answer anyway - every message is still encrypted and checked.
     public var protocolVersion: Int?
+    /// What else the sender can do (`Caps`, see `Wire.Caps`). Nil when it sent
+    /// none, or something that is not a list; a name that is not a string is
+    /// skipped. Not signed: a man in the middle who strips a name only turns
+    /// that feature off, back to how older builds work.
+    public var caps: [String]?
 
-    public init(ephemeralPublicKey: String, identityPublicKey: String, signature: String, passphraseProof: String?, deviceName: String? = nil, protocolVersion: Int? = nil) {
+    public init(ephemeralPublicKey: String, identityPublicKey: String, signature: String, passphraseProof: String?, deviceName: String? = nil, protocolVersion: Int? = nil, caps: [String]? = nil) {
         self.ephemeralPublicKey = ephemeralPublicKey
         self.identityPublicKey = identityPublicKey
         self.signature = signature
         self.passphraseProof = passphraseProof
         self.deviceName = deviceName
         self.protocolVersion = protocolVersion
+        self.caps = caps
     }
 
     public func jsonString() -> String {
@@ -425,6 +454,8 @@ public struct HandshakeMessage: Equatable {
         if let passphraseProof { obj["PassphraseProof"] = passphraseProof }
         if let name = DeviceName.clean(deviceName) { obj["DeviceName"] = name }
         if let protocolVersion { obj["Protocol"] = NSNumber(value: protocolVersion) }
+        // Left out with none, so the line is an older build's exactly.
+        if let caps, !caps.isEmpty { obj["Caps"] = caps }
         return WireJSON.string(obj)
     }
 
@@ -442,7 +473,9 @@ public struct HandshakeMessage: Equatable {
             passphraseProof: proof,
             deviceName: DeviceName.sanitize(WireJSON.str(obj, "DeviceName")),
             // A number, else nothing: absent, null and text all mean version 1.
-            protocolVersion: WireJSON.int64(obj, "Protocol").map { Int(clamping: $0) }
+            protocolVersion: WireJSON.int64(obj, "Protocol").map { Int(clamping: $0) },
+            // A list, else nothing: never a reason to fail the handshake.
+            caps: (obj["Caps"] as? [Any])?.compactMap { $0 as? String }
         )
     }
 }

@@ -10,7 +10,15 @@ internal static class EngineBanner
 {
     public static void Track(InfoBar bar, EngineHost host)
     {
-        var retry = new Button { Content = "Try again" };
+        var retry = new Button
+        {
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 8,
+                Children = { new SymbolIcon(Symbol.Refresh), new TextBlock { Text = "Try again" } },
+            },
+        };
         retry.Click += (_, _) =>
         {
             host.Retry();
@@ -25,14 +33,14 @@ internal static class EngineBanner
             if (host.IsFaulted)
             {
                 bar.Severity = InfoBarSeverity.Error;
-                bar.Title = "ClipLink can't sync.";
+                bar.Title = "ClipLink can't sync";
                 bar.Message = host.Status.Error ?? "";
                 retry.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
             }
             else if (host.HasWarning)
             {
                 bar.Severity = InfoBarSeverity.Warning;
-                bar.Title = "Not everything is working.";
+                bar.Title = "Not everything is working";
                 bar.Message = host.Status.Error ?? "";
                 retry.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
             }

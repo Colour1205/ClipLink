@@ -25,6 +25,11 @@ namespace ClipLink;
 //   --loopback-only         listen on 127.0.0.1 only, no LAN discovery
 //   --no-clipboard          never read or write the system clipboard
 //   --theme light|dark      fixed theme instead of following Windows
+// Debug builds only, sent to the running test copy (with its --label):
+//   --flyout                open or close its tray flyout, without taking
+//                           the focus
+//   --demo-receive          show its first file that hasn't arrived as
+//                           arriving (EngineHost.Demo.cs)
 public sealed record AppOptions
 {
     public bool Background { get; init; }
@@ -44,6 +49,8 @@ public sealed record AppOptions
     public bool LoopbackOnly { get; init; }
     public bool NoClipboard { get; init; }
     public string? Theme { get; init; }
+    // One of InstancePipe's debug commands, for the running copy.
+    public string? DebugCommand { get; init; }
 
     public bool IsDefaultLabel => Label == ClipLinkEngine.DefaultLabel;
 
@@ -126,6 +133,14 @@ public sealed record AppOptions
                     }
                     options = options with { Theme = theme };
                     break;
+#if DEBUG
+                case "--flyout":
+                    options = options with { DebugCommand = InstancePipe.Flyout };
+                    break;
+                case "--demo-receive":
+                    options = options with { DebugCommand = InstancePipe.DemoReceive };
+                    break;
+#endif
                 default:
                     error = $"Unknown option: {arg}";
                     return null;

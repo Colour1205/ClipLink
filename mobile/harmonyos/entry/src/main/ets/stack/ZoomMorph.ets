@@ -85,24 +85,23 @@ export class ZoomMorph {
   vanish: boolean = false;
 }
 
-// A picture card's picture, for its flight: the ids of the picture and of
-// the rest of the card (its footer), the picture's width over height,
-// whether the card fits it whole into its box (the grid) or crops it to a
-// square (the list's chip), the card's corner radius for it, and where the
-// full view draws it.
+// A picture's flight from its tile in the Synced strip: the ids of the
+// picture and of the rest of the card (its footer; a tile has none, so no
+// element carries that id and the whole tile is taken), the picture's width
+// over height, the tile's corner radius, and where the full view draws it.
+// The tile crops the picture to a square (ImageFit.Cover), as the flying
+// picture does while its box is square, so it flies from the tile's own box.
 export class PictureFlight {
   picId: string;
   partId: string;
   ratio: number;
-  contained: boolean;
   radius: number;
   place: ZoomRect;
 
-  constructor(picId: string, partId: string, ratio: number, contained: boolean, radius: number, place: ZoomRect) {
+  constructor(picId: string, partId: string, ratio: number, radius: number, place: ZoomRect) {
     this.picId = picId;
     this.partId = partId;
     this.ratio = ratio;
-    this.contained = contained;
     this.radius = radius;
     this.place = place;
   }

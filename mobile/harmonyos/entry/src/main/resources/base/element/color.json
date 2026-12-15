@@ -1,12 +1,16 @@
 {
   "color": [
     {
+      "name": "on_accent",
+      "value": "#FFFFFF"
+    },
+    {
       "name": "start_window_background",
       "value": "#FFFFFF"
     },
     {
       "name": "brand_blue",
-      "value": "#5468D4"
+      "value": "#3D5AFE"
     },
     {
       "name": "card_surface",
@@ -31,6 +35,70 @@
     {
       "name": "theme_violet",
       "value": "#7B55C7"
+    },
+    {
+      "name": "nav_selected",
+      "value": "#FF1C1C1E"
+    },
+    {
+      "name": "pill_selected_fill",
+      "value": "#FF1C1C1E"
+    },
+    {
+      "name": "pill_selected_text",
+      "value": "#FFFFFFFF"
+    },
+    {
+      "name": "glass_stroke",
+      "value": "#80FFFFFF"
+    },
+    {
+      "name": "divider",
+      "value": "#1A000000"
+    },
+    {
+      "name": "device_online",
+      "value": "#FF22A06B"
+    },
+    {
+      "name": "device_offline",
+      "value": "#FFA3AAB5"
+    },
+    {
+      "name": "onb_mask",
+      "value": "#4D121628"
+    },
+    {
+      "name": "onb_sheet",
+      "value": "#F2F4FA"
+    },
+    {
+      "name": "onb_sheet_tint",
+      "value": "#33F4F6FC"
+    },
+    {
+      "name": "onb_card",
+      "value": "#B8FFFFFF"
+    },
+    {
+      "name": "onb_line",
+      "value": "#14141828"
+    },
+    {
+      "name": "onb_ink",
+      "value": "#16181D"
+    },
+    {
+      "name": "onb_ink2",
+      "value": "#6B7180"
+    },
+    {
+      "name": "onb_dot",
+      "value": "#29141828"
+    },
+    {
+      "name": "onb_btn_tint",
+      "value": "#0F141828"
     }
   ]
 }

@@ -1,21 +1,34 @@
 # ClipLink for Android
 
 Jetpack Compose + Material 3 Expressive. Speaks the same wire protocol as
-`windows/ClipLink/Engine` and `mobile/harmonyos` — same UDP beacon, same TCP handshake,
-same encrypted envelopes — so all three interoperate directly.
+`windows/ClipLink/Engine`, `mobile/harmonyos` and `mobile/ios` — same UDP beacon, same TCP handshake,
+same encrypted envelopes — so they all interoperate directly. (The iOS port has not been built yet.)
 
 ## Build
 
+The Gradle project is in `ClipLink/`; run these from there.
+
 ```bash
+cd ClipLink
 ./gradlew :app:assembleDebug
 ```
 
+For a phone you use every day, or to judge how smooth the app is, build
+`./gradlew :app:assembleProfile` instead: release code (R8, not debuggable)
+signed with the debug key, so `adb install -r` puts it over a debug build and
+keeps the data. A debuggable build runs Compose several times slower. On a
+120 Hz phone the Synced grid dropped about a third of its frames in a debug
+build (90th percentile 30 ms) and none in the profile build (5 ms).
+
 Requires JDK 21 (Android Studio's bundled JBR works) and `ANDROID_HOME` set.
-Because this repo lives in a OneDrive-synced folder, the root build script
-redirects build output to `%TEMP%/cliplink-build`; OneDrive was otherwise
-opening intermediates mid-build and failing it with `Unable to delete
-directory`. Override with `-Pcliplink.buildRoot=<path>`, and note the APK
-lands under that root, not `app/build/`.
+Because this repo lives in a OneDrive-synced folder, `settings.gradle.kts`
+redirects build output to `%LOCALAPPDATA%/cliplink-build/ClipLink/app` (not
+`%TEMP%`: Android Studio reuses a Gradle daemon started with another TEMP and
+would install a stale APK); OneDrive was otherwise opening intermediates
+mid-build and failing it with `Unable to delete directory`. The redirect only
+engages inside a OneDrive, Dropbox, Google Drive or iCloud folder. Override the
+root with `-Pcliplink.buildRoot=<path>`, and note the APK lands under that root,
+not `app/build/`.
 
 ## Things that will surprise you
 
@@ -42,19 +55,20 @@ may read the clipboard only while it holds focus or is the default IME, and
 no Android equivalent of the Windows daemon's silent background capture. The
 app therefore offers three honest paths instead:
 
-- automatic capture when ClipLink comes to the foreground (Me → *Send my
-  clipboard when I open ClipLink*),
+- automatic capture when ClipLink comes to the foreground (Me → *Send clipboard
+  on open*),
 - the paste button on the Synced screen,
 - a share-sheet target ("ClipLink" in any app's Share menu), so anything can
   be pushed from any app without switching to ClipLink first. Text arrives as
-  text; files - one or many, photos included - arrive as files, up to 1 GB
-  each and 25 per share (the history's size). `ShareReceiverActivity` copies
+  text; files - one or many, photos included - arrive as files, of any size,
+  100 per share (the history's size), tagged as items copied together (`Batch`,
+  `core/EntryBatch.kt`). `ShareReceiverActivity` copies
   them into app storage while it still holds the read grant, toasts the
   result and finishes; ClipLink itself never opens.
 
 The first two take a copied file the same way - another app's `content://`
-URI only, streamed into app storage, up to 1 GB. A copied image up to 4096 px
-a side goes as an inline PNG, like the other platforms send; a bigger one goes
+URI only, streamed into app storage, of any size. A copied image up to 4096 px
+a side and 6 MB as a PNG goes as an inline PNG, like the other platforms send; a bigger one goes
 as the file it is.
 
 Writing to the clipboard is unrestricted, so *receiving* works normally.
@@ -81,9 +95,10 @@ than loudly:
   behaving perfectly.
 
 Both, plus PBKDF2 and the .NET round-trip timestamp format, are covered by
-`app/src/test/.../InteropTest.kt`, which runs on the JVM with no device:
+`ClipLink/app/src/test/.../InteropTest.kt`, which runs on the JVM with no device:
 
 ```bash
+cd ClipLink
 ./gradlew :app:testDebugUnitTest
 ```
 
@@ -99,6 +114,14 @@ culture-sensitive `String.CompareTo`, which ICU orders differently for some key
 pairs (`'k'` sorts before `'Q'`), so for roughly one pair in six either both
 sides dialled or neither did; that is fixed there, and all three now agree. Do
 not "match" it by going culture-sensitive here.
+
+The larger key's rule has one exception (`engine/DialFallback.kt`). Trust is
+one-sided: a device just trusted here may not trust this one yet, and if its key
+is the larger, nobody dials and the pairing request never arrives. So a trusted
+device that has not connected 8 s after it was first heard is dialled from here
+anyway, and again every 30 s while it stays unconnected. A stranger is never
+dialled for its beacon (`engine/BeaconDial.kt`). The same rule is in every
+platform's engine: change them together.
 
 ## Staying up when a peer misbehaves
 
@@ -144,14 +167,16 @@ few hundred MB, so what a peer can make the app hold is capped (`net/Limits.kt`)
   it only forces v1). A connection speaks v2 only when both sides sent 2 or more
   (`PeerLink.isV2`); with an older build nothing above changes. On a v2
   connection a device sends only a `history_head` of `Keys` (newest first, at most
-  25), `Times` (Unix ms) and `Deleted` (its 500 newest tombstones), never the
+  100), `Times` (Unix ms) and `Deleted` (its 500 newest tombstones), never the
   batch. The receiver applies `Deleted`, works out what it lacks and is not
-  already asking another peer for (`SyncManager.ask`, `wantedKeys`), and sends two
-  `history_request`s back to back: the newest alone (the *convenience item*, the
-  only one that goes on the clipboard), then the rest. A peer answers each with one
+  already asking another peer for (`SyncManager.ask`, `wantedKeys`), and sends its
+  `history_request`s back to back (`splitRequests`): the newest alone (the
+  *convenience item*, the only one that goes on the clipboard), then the rest in
+  requests of at most 20 keys, newest first. All the answers of one head make one
+  stack. A version 1 peer is sent only the newest 25. A peer answers each with one
   `history_batch`, in order; each connection keeps a FIFO of what it asked
   (`SyncState.queue`), and an answer nobody asked for is handled as an older
-  peer's. A request unanswered after 90 s is dropped (`expireRequests`, run from
+  peer's. A request unanswered 90 s after it was sent or the answer before it came is dropped (`expireRequests`, run from
   `tidyTransfers`) but stays in the FIFO as an expired marker: its late answer is
   paired with it and stored quietly (no clipboard, no stack, no notification). When
   two peers answer at once, a convenience item that is not newer than the one applied
@@ -167,17 +192,34 @@ few hundred MB, so what a peer can make the app hold is capped (`net/Limits.kt`)
   while closed; opened, its members stay right below it). Blocks are memory only.
   The history's trim spares the convenience item of the last sync
   (`HistoryStore.Arrival`) until the next block arrives or the app restarts.
-- **Files.** A received file may not pass 1 GB, nor the size its signed entry
-  says; at most 8 are received at once (4 per peer); a stream that stops getting
-  chunks is dropped after 5 minutes, and stray `.tmp` files are deleted at
-  start. Blobs are written to a temporary file and renamed, never in place.
+- **Files.** There is no size limit (a peer without `big-files` in its `Caps` is not offered one over 1 GiB). A received file may not pass the size its
+  signed entry says, nor leave less than 256 MB free; at most 8 are received at
+  once (4 per peer); a stream that stops getting chunks is dropped after 5 minutes
+  (45 s from a peer that paces with `file-ack`), and stray `.tmp` files are deleted
+  at start. Blobs are written to a temporary file and renamed, never in place.
+- **file-ack.** The handshake names `"Caps":["file-ack","history-100","big-files"]`. When both sides name
+  `file-ack`, the receiver sends `file_ack` for every chunk it has written or ignored, and
+  the sender keeps at most 8 chunks unacknowledged (`net/AckWindow.kt`), giving a
+  stream up after 30 s without an ack.
+- **Older peers** (`net/LegacyPeers.kt`). A v2 peer without `history-100` keeps 25 items: its
+  head lists at most 25 keys, none at or below the newest of what it deleted here. A peer
+  without `big-files` is never offered a file over 1 GiB, which older builds refused and asked
+  for again and again.
+- **Items copied together.** An entry's optional, unsigned `Batch` {Id, Index,
+  Count 2..100} is parsed, stored and relayed (`core/EntryBatch.kt`). A share of
+  several items tags them (only the last 100). Live members of a group are
+  collected (`engine/IncomingBatches.kt`, `BatchCollector.kt`) until all have
+  arrived with their bytes, or 10 s pass with no new one, and then go on the
+  clipboard in one write: one `ClipData` with an item per member
+  (`ClipboardBridge.applyAll`), unless something newer reached the clipboard
+  meanwhile.
 
 ## The pairing QR code is a link
 
 The QR code on the Pair screen is a link to the website, `https://cliplink.uaena.io/pair/#<pairing info>` (`net/PairingLink.kt`; the format is in `docs/protocol.md`), so a phone's camera or any scanner app that reads it opens ClipLink if it is installed and the website, with the downloads, if not. `PairingInfo.parse` takes the link or the bare JSON, so the in-app scanner and the pair-by-address box accept both.
 
 - `MainActivity` has an App Link intent filter for `https://cliplink.uaena.io/pair` (`autoVerify`) and is `singleTask`, so a link that arrives while ClipLink is running comes to `onNewIntent` rather than stacking a second window. `ClipLinkApp` shows the Pair screen and starts pairing, as if the code had been scanned in the app; both devices still have to trust each other.
-- Android only opens the link in the app without asking when it has verified the site's `/.well-known/assetlinks.json`, which names the package and the **SHA-256 of the certificate that signs the build**. The file lists the debug keystore's and the release key's (the one that signs the APK on the GitHub release). **With Google Play App Signing, what Play delivers is signed with Google's key, not yours: add its SHA-256 (Play Console > Release > Setup > App signing) to `site/.well-known/assetlinks.json` too**, or the Play build is not verified and the link opens the website. Check a device with `adb shell pm get-app-links io.uaena.cliplink`.
+- Android only opens the link in the app without asking when it has verified the site's `/.well-known/assetlinks.json`, which names the package and the **SHA-256 of the certificate that signs the build**. The file names the package `io.uaena.cliplink` and lists SHA-256 fingerprints, among them the debug keystore's and the release key's (the one that signs the APK on the GitHub release). **With Google Play App Signing, what Play delivers is signed with Google's key, not yours: add its SHA-256 (Play Console > Release > Setup > App signing) to `site/.well-known/assetlinks.json` too**, or the Play build is not verified and the link opens the website. Check a device with `adb shell pm get-app-links io.uaena.cliplink`.
 
 ## Toasts (snackbars)
 
@@ -191,8 +233,12 @@ A toast is for what the screen doesn't already show: a failure of something the 
   string; that is moved to the file the first time it is read, and only then
   removed from SharedPreferences (the identity key, trust store, passcode key and
   deleted-entries store are never touched). A line that can't be parsed costs
-  that entry only. The history keeps 25 items and at most 64 M characters of
-  content (oldest evicted first, never the last one).
+  that entry only. The history keeps 100 items and at most a quarter of the heap in characters of
+  content, never more than 256 M (`Limits.MAX_STORED_CHARS`; oldest evicted first, never the last one).
+  An entry with more than 64 K characters of content (a picture) is kept in a file of its own in
+  `files/cliplink_history_content/`, written once, and its line says `"ContentFile":"<name>"` instead,
+  so a change rewrites only the small file. A history from before this, all inline, is split on the
+  first save.
 - **The passcode key** is wrapped with an AES-GCM key in the Android Keystore; a
   plain key from an older build is wrapped when it is first read. If the Keystore
   refuses, the key is stored as before and the log says so.

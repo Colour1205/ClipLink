@@ -16,6 +16,7 @@ mobile/ios/ClipLink/
   Shared/              compiled into BOTH targets
     Core/              wire protocol, crypto, networking, stores, SyncEngine (no UIKit)
     Platform/          Keychain identity & secrets, App Group storage, item loading
+    UI/                small SwiftUI helpers both targets use (DelayedReveal)
   CoreTests/           `swift test` harness for Shared/Core on macOS (not part of the app)
     DaemonHarness/     builds the REAL Windows engine for macOS for interop tests
   ClipLink-Info.plist, ClipLinkShare-Info.plist, *.entitlements
@@ -93,8 +94,8 @@ timestamps force the 7th digit non-zero so Windows can't trim them.
 **Clipboard reads.** iOS 15 reads freely (with a "pasted from" banner); iOS
 16+ asks "Allow Paste?" per read unless you set *Settings › ClipLink › Paste
 from Other Apps › Allow*. The Paste button on the Synced tab is the system
-`UIPasteControl` on iOS 16+, which never asks. "Send clipboard when ClipLink
-opens" only reads when `changeCount` changed, and never re-sends what ClipLink
+`UIPasteControl` on iOS 16+, which never asks. "Send clipboard on open" only
+reads when `changeCount` changed, and never re-sends what ClipLink
 itself wrote.
 
 **Background.** No socket survives suspension (TN2277). ClipLink closes
@@ -109,15 +110,17 @@ the app, unless you copied something else meanwhile.
 Keychain identity, so it *is* this iPhone on the network. It sends
 immediately; devices it can't reach get the items from history on the next
 connection. It takes text, a link, or files of any kind, several at once (it is
-offered for up to 50 and sends the first 25 - all the history holds - saying
-how many it left out). As on the other platforms, whatever the system hands
+offered for up to 100 and sends them all - all the history holds - saying
+how many it left out past that). Several items shared at once carry the same
+`Batch` (docs/protocol.md, "Items copied together"), so a receiver puts them on
+its clipboard in one write. As on the other platforms, whatever the system hands
 over as a file - from Files, Photos, Mail - is synced as that file, with its
 own bytes and name (a photo arrives as `IMG_0001.HEIC`, say); only an image
 with no file behind it (a screenshot being marked up) goes inline as a
 picture (past 16 MB of those in one share, the rest go as `Image.png` files),
 and text or a link only when nothing else came with it - all of it as one
-text, so a caption and the link an app passes beside it both arrive. Files over
-1 GB and folders are left out, and nothing goes on this device's clipboard.
+text, so a caption and the link an app passes beside it both arrive. Files of
+any size go; folders are left out, and nothing goes on this device's clipboard.
 "Open in ClipLink" from Files sends the file as a file too. The extension's
 node is a sender only: it never takes, or asks for, file bytes.
 
@@ -126,10 +129,11 @@ node is a sender only: it never takes, or asks for, file bytes.
 longer swaps whole histories: each side sends a `history_head` (the keys of its
 history, newest first, with their times, and the keys it deleted), works out
 which keys it is missing - leaving out the ones it deleted, the ones it is
-already asking another connection for, and the ones older than its 25 newest
-(except the newest missing one) - and sends two `history_request`s back to back:
-the newest missing key alone, then the rest. Each is answered with one
-`history_batch`, in order. Only the first answer's newest new item (the
+already asking another connection for, and the ones older than its 100 newest
+- and sends `history_request`s back to back: the newest missing key alone, then
+the rest, at most 4 keys to a request (`keysPerRequest`: each answer is one line,
+and pictures make those lines large). Each is answered with one
+`history_batch`, in order, and all the answers to one head fill ONE stack. Only the first answer's newest new item (the
 "convenience item", C) goes on the clipboard, even if it is older than what is
 already here; the rest is just added. When several peers connect in one
 reconnect, each head asks for its own convenience item, but the clipboard changes
@@ -141,8 +145,9 @@ its late answer is stored quietly (nothing on the clipboard, no stack) and the
 marker leaves with it or with the connection. When a connection closes its keys
 are asked of the other connections (as a convenience request only if the closed
 one still owed C). With
-an older peer (no `Protocol`) nothing changes: head and the whole batch, and a
-batch puts its newest NEW item on the clipboard. The code is in
+an older peer (no `Protocol`) nothing changes: head and a batch of the newest
+25 items (all an older build keeps), and a batch puts its newest NEW item on
+the clipboard. The code is in
 `SyncEngine+HistorySync.swift`.
 
 **Where things show.** What arrived since the app started is on top of Synced,
@@ -150,12 +155,12 @@ the last arrival first: a live item (or your own copy) is a block of one, a
 reconnect is one block - a stack card with C in front, which opens into its
 items right under C, above every older card, whatever their timestamps. Below
 come all other items by time. Nothing of this is saved: after a restart the
-list is the plain timeline. History keeps 25 items and drops the oldest by time,
+list is the plain timeline. History keeps 100 items and drops the oldest by time,
 except the item that went to the clipboard as C, which is spared until a newer
 convenience item goes there.
 
 **Deleting.** Delete (a card's menu or the item screen; both ask first)
-and *Me › Clear Synced History* remove the item here, and are sent as a `delete`
+and *Me › Clear synced history* remove the item here, and are sent as a `delete`
 to every connected peer on version 2 (an older peer keeps its copy; devices that
 are away learn from the `Deleted` list of the next head). A `delete` from a peer
 does the same here, and never touches the clipboard. Each removed item is
@@ -166,7 +171,7 @@ history.
 
 **Device names.** Without Apple's user-assigned-device-name entitlement, iOS
 16+ reports every device as plain "iPhone" or "iPad", so that is what peers
-see until you set *Me › Device Name*. The app reads the OS name on the main
+see until you set *Me › Device name*. The app reads the OS name on the main
 actor and stores it, with that setting, in the App Group - the Share extension
 and background rounds send the same name without touching UIKit.
 Beacons are unauthenticated, so a name heard in one is only kept in memory and
@@ -180,22 +185,24 @@ instead of counting. A paired
 device's rename shows once it reconnects. Every name a peer sends loses control,
 bidi and zero-width characters (`DeviceName.sanitize`). Every id starts with
 the same key header, so devices are told apart by a fingerprint, the first 4
-bytes of the SHA-256 of the id ("Device AB12·CD34", the same on every
-platform): a pairing request shows it beside the requester's name, to compare
-with *Me › Fingerprint* on that device.
+bytes of the SHA-256 of the id ("AB12·CD34", the same on every platform;
+"Device AB12·CD34" stands in for a missing name): a pairing request shows it
+under the requester's name, to compare with *Me › Fingerprint* on that device.
 
 **Pairing requests.** A device that has never been trusted can ask to pair at
 any time ClipLink is open: the acceptor takes its handshake (nothing is trusted
 yet) and raises a system alert over whatever is on screen - a tab, the pairing
-sheet, the QR scanner, Quick Look - with the requester's name, its fingerprint
-("Device AB12·CD34", to compare with *Me › Fingerprint* there) and its address.
+sheet, the QR scanner, Quick Look - titled "Pair with {name}?", with one line
+("Only trust it if you're pairing it now.") and its fingerprint
+("Fingerprint: AB12·CD34", to compare with *Me › Fingerprint* there).
 **Ignore** is the bold default and **Trust** the other button; there is no Deny,
 because ignoring only holds that device back for two minutes (Block is how you
 stop one). With ClipLink in the background, a request becomes a notification
 with the same two actions (Trust needs the phone unlocked; the notification
 carries the device's id and address, so Trust works after the connection is gone
-and the device is dialled when it next can be). iOS asks for notification
-permission the first time the pairing screen opens. Only the app takes requests:
+and the device is dialled when it next can be). If notification permission hasn't
+been asked yet (by the *New item notifications* switch in Me), iOS asks for it
+the first time the pairing screen opens. Only the app takes requests:
 the Share extension never does. Protections, since anyone on the Wi-Fi can
 knock: a blocked device is refused before anything else, one request per device
 at a time (the first connection wins, like the other platforms), at most 3
@@ -207,7 +214,7 @@ the pairing screen, pairing by address or code and trusting a device all end any
 quiet time held against ignored or removed devices
 (`SyncEngine.liftRequestQuiet`).
 
-**Blocking.** A device's ⋯ menu in Devices has *Block Device*: from then on its
+**Blocking.** A device's ⋯ menu in Devices (and its detail screen) has *Block*: from then on its
 connections, beacons and pairing requests - even with the right passcode or a
 scanned code - are dropped before they register anything, it is never dialled,
 and its card sits in a *Blocked* section in dark gray. Blocking also removes
@@ -240,11 +247,3 @@ spaces (leading ones stay), and at most 120 UTF-16 units and 240 UTF-8 bytes,
 cut by code point with its extension kept.
 
 **The pairing QR code is a link** to the website, `https://cliplink.uaena.io/pair/#<pairing info>` (`Shared/Core/Protocol/PairingLink.swift`; the format is in `docs/protocol.md`), so the system camera or any scanner app that reads it opens ClipLink if it is installed and the website, with the downloads, if not. `PairingInfo.parse` takes the link or the bare JSON. `ClipLinkApp`'s `.onOpenURL` hands a pairing link to `AppModel.openPairingLink`, which shows the pairing sheet and starts pairing, as if the code had been scanned in the app. Opening it from the system needs **Universal Links**: the site's `/.well-known/apple-app-site-association` names the app (team ID and bundle ID), and the app needs the Associated Domains entitlement `applinks:cliplink.uaena.io`. That capability needs a paid Apple Developer Program team, so it is only in `ClipLink.Release.entitlements`, which the Release configuration uses; Debug keeps `ClipLink.entitlements` and so signs with a free personal team (links then open the website). To run a Release build on a personal team, point Release's `CODE_SIGN_ENTITLEMENTS` back at `ClipLink.entitlements`. Keep the two files' other keys the same.
-
-## Fixed here that other ports still have (reported separately)
-
-- Android/HarmonyOS reject ~10% of Windows entries (timestamp trimming, above).
-- Android reads Windows' `"Address":null` pairing payload as the string `"null"`.
-- Every port applies *every* new entry of a history batch to the clipboard, so
-  it ends on whichever came last; iOS applies only the newest new one.
-- Untrust doesn't close the live link on Android/HarmonyOS (it does here, like Windows).

@@ -12,9 +12,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -31,10 +32,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.uaena.cliplink.core.ClipboardEntry
 import io.uaena.cliplink.engine.SyncedItem
 import io.uaena.cliplink.ui.icons.Icons
 import io.uaena.cliplink.ui.icons.filled.Circle
+import io.uaena.cliplink.ui.icons.filled.Close
+import io.uaena.cliplink.ui.icons.outlined.DeleteOutline
 import io.uaena.cliplink.ui.icons.outlined.Description
 import io.uaena.cliplink.ui.icons.outlined.Devices
 import io.uaena.cliplink.ui.icons.outlined.Image
@@ -214,13 +218,13 @@ fun StatusPill(
  */
 val DeviceIcon: ImageVector get() = Icons.Outlined.Devices
 
-/** Shared empty state: big soft icon, a headline and one line of guidance. */
+/** Shared empty state: a soft icon disc, a short title, and an optional one-line fix. */
 @Composable
 fun EmptyState(
     icon: ImageVector,
     title: String,
-    body: String,
     modifier: Modifier = Modifier,
+    body: String? = null,
 ) {
     Column(
         modifier = modifier
@@ -230,67 +234,83 @@ fun EmptyState(
     ) {
         Box(
             modifier = Modifier
-                .size(96.dp)
-                .background(
-                    MaterialTheme.colorScheme.surfaceContainerHigh,
-                    RoundedCornerShape(32.dp),
-                ),
+                .size(72.dp)
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f), CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 icon,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(44.dp),
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(34.dp),
             )
         }
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(16.dp))
         Text(
             title,
-            style = MaterialTheme.typography.titleLarge,
+            fontSize = 20.sp,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurface,
             textAlign = TextAlign.Center,
         )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            body,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
+        if (body != null) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                body,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+        }
     }
 }
 
-/** Section label above a group of settings rows. */
+/** A button's content: its icon, then a short label. */
 @Composable
-fun SectionHeader(text: String, modifier: Modifier = Modifier) {
-    Text(
-        text.uppercase(),
-        style = MaterialTheme.typography.labelMedium,
-        fontWeight = FontWeight.Bold,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = modifier.padding(start = 8.dp, top = 24.dp, bottom = 10.dp),
+fun IconLabel(icon: ImageVector, label: String) {
+    Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+    Spacer(Modifier.width(8.dp))
+    Text(label)
+}
+
+/** A dialog's way out: Close icon + "Cancel". */
+@Composable
+fun CancelTextButton(onClick: () -> Unit) {
+    TextButton(onClick = onClick) { IconLabel(Icons.Filled.Close, "Cancel") }
+}
+
+/** A dialog's destructive answer: its icon and a short verb, in red. */
+@Composable
+fun DestructiveTextButton(icon: ImageVector, text: String, onClick: () -> Unit) {
+    TextButton(
+        onClick = onClick,
+        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+    ) {
+        IconLabel(icon, text)
+    }
+}
+
+/** A destructive confirmation: Cancel first, the red verb second; [message] may be left out. */
+@Composable
+fun ConfirmDialog(
+    title: String,
+    message: String?,
+    confirmLabel: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+    confirmIcon: ImageVector = Icons.Outlined.DeleteOutline,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = message?.let { { Text(it) } },
+        confirmButton = { DestructiveTextButton(confirmIcon, confirmLabel, onConfirm) },
+        dismissButton = { CancelTextButton(onDismiss) },
     )
 }
 
-/**
- * Asks before one synced item is deleted - the same shape as the "Clear synced
- * history" confirmation, since both are undo-less and both stick.
- */
+/** Asks before one synced item is deleted - the delete has no undo, and it sticks. */
 @Composable
 fun ConfirmDeleteItemDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Delete this item?") },
-        text = {
-            Text(DeleteWording.ITEM_BODY)
-        },
-        confirmButton = {
-            TextButton(onClick = onConfirm) { Text("Delete") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        },
-    )
+    ConfirmDialog("Delete this item?", DeleteWording.ITEM_BODY, "Delete", onConfirm, onDismiss)
 }

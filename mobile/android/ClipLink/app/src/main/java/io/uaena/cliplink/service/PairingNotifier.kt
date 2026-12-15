@@ -18,6 +18,9 @@ import io.uaena.cliplink.R
 import io.uaena.cliplink.engine.ClipLinkEngine
 import io.uaena.cliplink.engine.PairingAlerts
 import io.uaena.cliplink.engine.PairingRequest
+import io.uaena.cliplink.ui.PAIRING_TRUST_WARNING
+import io.uaena.cliplink.ui.pairingFingerprintLine
+import io.uaena.cliplink.ui.pairingTitle
 
 /**
  * A pairing request as a notification, with Trust and Ignore on it, for when
@@ -74,10 +77,9 @@ class PairingNotifier(
     }
 
     private fun build(request: PairingRequest): Notification {
-        val who = request.name ?: "A device with no name"
         // The name is whatever that device chose to call itself; the
         // fingerprint comes from its id, so the two are shown together.
-        val detail = listOfNotNull(request.shortId, request.address).joinToString("  \u2022  ")
+        val fingerprint = pairingFingerprintLine(request)
 
         val open = PendingIntent.getActivity(
             app,
@@ -87,13 +89,9 @@ class PairingNotifier(
         )
         return Notification.Builder(app, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_pairing)
-            .setContentTitle("Pairing request")
-            .setContentText("$who wants to pair with this phone")
-            .setStyle(
-                Notification.BigTextStyle().bigText(
-                    "$who wants to pair with this phone. Only trust it if you are pairing it right now.\n$detail",
-                ),
-            )
+            .setContentTitle(pairingTitle(request))
+            .setContentText(PAIRING_TRUST_WARNING)
+            .setStyle(Notification.BigTextStyle().bigText("$PAIRING_TRUST_WARNING\n$fingerprint"))
             .setContentIntent(open)
             .setCategory(Notification.CATEGORY_EVENT)
             .setOnlyAlertOnce(true)
@@ -133,7 +131,7 @@ class PairingNotifier(
                 app.getString(R.string.pairing_channel_name),
                 // HIGH: a request is time-sensitive and somebody is waiting on it.
                 NotificationManager.IMPORTANCE_HIGH,
-            ).apply { description = app.getString(R.string.pairing_channel_description) },
+            ),
         )
     }
 

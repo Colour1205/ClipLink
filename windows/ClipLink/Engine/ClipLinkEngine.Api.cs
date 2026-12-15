@@ -95,6 +95,23 @@ public sealed partial class ClipLinkEngine
         passphraseKeyStore.Clear();
     }
 
+    // Auto connect: on, with a passcode stored, beacons and handshakes prove
+    // it and new devices that prove the same one are trusted; off, it is as if
+    // no passcode were set, but the passcode stays stored. Setting the first
+    // passcode turns it on, clearing the passcode turns it off. Reconnecting
+    // to devices already trusted doesn't depend on it.
+    public bool AutoConnect
+    {
+        get { RequireStores(); return passphraseKeyStore.AutoConnect; }
+    }
+
+    // False, changing nothing, for "on" while no passcode is stored.
+    public bool SetAutoConnect(bool on)
+    {
+        RequireStores();
+        return passphraseKeyStore.SetAutoConnect(on);
+    }
+
     // ---- devices -----------------------------------------------------
 
     // Every trusted device, then every untrusted one beaconing on the LAN,
@@ -180,6 +197,7 @@ public sealed partial class ClipLinkEngine
     {
         RequireStores();
         trustStore.Untrust(deviceId);
+        historyFloors.Drop(deviceId);
         // Still trusted at the other end, it redials, and each connection used
         // to be a new request here: quiet for a while (see RequestQuiet).
         if (connectionsByDeviceId.TryRemove(deviceId, out var conn))
@@ -214,6 +232,7 @@ public sealed partial class ClipLinkEngine
         // whatever the rest of this takes to finish.
         blockStore.Block(deviceId, name);
         trustStore.Untrust(deviceId);
+        historyFloors.Drop(deviceId);
         if (connectionsByDeviceId.TryRemove(deviceId, out var conn))
         {
             conn.Close();
@@ -588,7 +607,7 @@ public sealed partial class ClipLinkEngine
     // devices that speak protocol 2 (see DeleteHistoryEntry). Every copy opened
     // from here (GetFileToOpen) but the ones the user has edited, and every image
     // this label received and saved for the clipboard (see ReceivedFiles) but the
-    // one on the clipboard now, goes too - best effort: one an app still has
+    // ones on the clipboard now, goes too - best effort: one an app still has
     // open stays. The clipboard is left alone. ("clear_history")
     public void ClearHistory()
     {
@@ -596,7 +615,7 @@ public sealed partial class ClipLinkEngine
         var removed = historyAccess.clearHistory();
         ForgetPendingApplies(removed);
         DeleteOpenCopies(OpenCopiesRoot());
-        ReceivedFiles.DeleteImages(label, keep: clipboardSync.ImageFileOnClipboard());
+        ReceivedFiles.DeleteImages(label, keep: clipboardSync.ImageFilesOnClipboard());
         BroadcastDelete(removed.Select(entry => entry.Key()).ToList());
         NotifyHistoryChanged();
     }
@@ -611,7 +630,7 @@ public sealed partial class ClipLinkEngine
     // its bytes in the FileStore, sent to every connected device and to the
     // others when they next connect - but this PC's clipboard is never
     // touched, and an image file stays a file. Folders, missing files, files
-    // over LocalFiles.MaxFileBytes, files that can't be read, files that
+    // that can't be read, files that
     // change while they're read and files that can't be stored here are
     // skipped (see ShareResult and FileSkipReason); a path given twice is
     // shared once. Hashing and caching a big file takes a while, so this
@@ -633,6 +652,7 @@ public sealed partial class ClipLinkEngine
             {
                 var shared = new List<string>();
                 var skipped = new List<SkippedShare>();
+                var sending = new List<(string path, FilePayload payload)>();
                 var known = historyAccess.NewestPrints(unique.Count);
                 foreach (string path in unique)
                 {
@@ -654,9 +674,18 @@ public sealed partial class ClipLinkEngine
                         shared.Add(path);
                         continue;
                     }
+                    sending.Add((path, payload));
+                }
+                // The files that go out are one batch (see BatchTag), so a
+                // receiver puts them all on its clipboard together - the
+                // newest as many as its history keeps.
+                var tags = BatchTag.For(sending.Count, HistoryAccess.MaxHistoryItems);
+                for (int i = 0; i < sending.Count; i++)
+                {
+                    var (path, payload) = sending[i];
                     try
                     {
-                        PublishLocal(JsonSerializer.Serialize(payload), "file", path, "shared");
+                        PublishLocal(JsonSerializer.Serialize(payload), "file", path, "shared", batch: tags[i]);
                         shared.Add(path);
                     }
                     catch (Exception ex)

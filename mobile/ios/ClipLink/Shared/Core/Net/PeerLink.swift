@@ -22,6 +22,9 @@ struct HandshakeContext {
     /// (see `Wire.protocolVersion`). Nil sends none, which is how a build from
     /// before version 2 looks - the engine always sets it.
     var protocolVersion: Int?
+    /// Sent as the handshake's `Caps` (see `Wire.Caps`). Empty sends none, as
+    /// builds before them did - the engine sends `Wire.Caps.current`.
+    var caps: [String] = []
 }
 
 enum HandshakeFailure: Error, CustomStringConvertible {
@@ -95,6 +98,9 @@ final class PeerLink {
     private(set) var negotiatedProtocol = 1
     /// The connection speaks sync version 2: heads of keys, requests, deletes.
     var speaksV2: Bool { negotiatedProtocol >= 2 }
+    /// The `Caps` the peer's handshake named (see `Wire.Caps`); empty until the
+    /// handshake is done, and for any build that sends none.
+    private(set) var peerCaps: Set<String> = []
     private(set) var connectedAt = Date()
     /// Whether any session line (a ping counts) has arrived yet - used to spot
     /// a peer that completes the handshake and then immediately hangs up,
@@ -297,7 +303,8 @@ final class PeerLink {
                 signature: signature.base64EncodedString(),
                 passphraseProof: context.passphraseKey.map { PassphraseAuth.proof(key: $0, deviceId: ownId) },
                 deviceName: context.deviceName,
-                protocolVersion: context.protocolVersion
+                protocolVersion: context.protocolVersion,
+                caps: context.caps
             )
         } catch {
             finish(.failure(.unreachable("signing failed: \(error)")))
@@ -366,6 +373,7 @@ final class PeerLink {
             wasAlreadyTrusted = effectivelyTrusted
             newlyTrustedViaPassphrase = passphraseVerified
             negotiatedProtocol = Wire.negotiatedProtocol(own: context.protocolVersion, peer: theirs.protocolVersion)
+            peerCaps = Set(theirs.caps ?? [])
             cipher = SessionCipher(key: key)
             connectedAt = Date()
             lastActivity = Date()

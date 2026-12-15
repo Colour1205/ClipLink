@@ -62,24 +62,17 @@ final class PairingPromptPresenter {
         if alert.presentingViewController != nil { alert.dismiss(animated: true) }
     }
 
-    /// The name is whatever the other device chose, so its short code goes
-    /// beside it - a copied name can't pass for a device you know - and the
-    /// address when known. The code is the one in Me on that device.
+    /// The name is whatever the other device chose, so its fingerprint goes
+    /// with it - a copied name can't pass for a device you know. The
+    /// fingerprint is the one in Me on that device.
     static func text(for request: PairingRequest, name: String) -> (title: String, message: String) {
-        let code = DeviceLabel.short(request.deviceId)
-        let who = name == code ? code : String(localized: "\(name) (\(code))")
-        let noun = ThisDeviceNoun.current
-        // Whole sentences with and without the address, so each language can
-        // put it where it belongs.
-        if request.initiatedByUs {
-            let message = request.address.map {
-                String(localized: "You reached \(who) at \($0). Trust it to sync clipboards with this \(noun). Only continue if it's the device you meant.")
-            } ?? String(localized: "You reached \(who). Trust it to sync clipboards with this \(noun). Only continue if it's the device you meant.")
-            return (String(localized: "Pair with \(name)?"), message)
-        }
-        let message = request.address.map {
-            String(localized: "\(who) at \($0) wants to pair with this \(noun).\n\nOnly trust it if you recognize it — its code should match the one in Me on that device.")
-        } ?? String(localized: "\(who) wants to pair with this \(noun).\n\nOnly trust it if you recognize it — its code should match the one in Me on that device.")
-        return (String(localized: "Pairing Request"), message)
+        (String(localized: "Pair with \(name)?"), PairingRequestCopy.body(deviceId: request.deviceId))
+    }
+}
+
+/// The pairing request's body, the same in the alert and the notification.
+enum PairingRequestCopy {
+    static func body(deviceId: String) -> String {
+        String(localized: "Only trust it if you're pairing it now.\nFingerprint: \(DeviceLabel.fingerprint(deviceId))")
     }
 }

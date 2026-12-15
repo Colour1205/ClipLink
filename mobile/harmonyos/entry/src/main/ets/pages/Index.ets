@@ -18,7 +18,7 @@ import { bundleManager, common, Want, WantAgent, wantConstant, wantAgent } from 
 import { BusinessError } from '@kit.BasicServicesKit';
 import { notificationManager } from '@kit.NotificationKit';
 import { isPasteboardReadGranted, requestPasteboardRead } from '../clipboard/PasteboardPermission';
-import { window, promptAction, curves, LengthMetrics, dragController } from '@kit.ArkUI';
+import { window, promptAction, curves, LengthMetrics, dragController, SymbolGlyphModifier, AnimatorResult } from '@kit.ArkUI';
 import { HdsNavigation, HdsNavDestination, HdsNavDestinationTitleMode, HdsNavigationTitleMode, HdsNavigationTitleBarOptions, NavBarWidthRangeOptions,
   HdsNavigationMenuItemOptions, ScrollEffectType, TitleSize, hdsMaterial } from '@kit.UIDesignKit';
 import { scanBarcode } from '@kit.ScanKit';
@@ -34,13 +34,13 @@ import fileUri from '@ohos.file.fileuri';
 import picker from '@ohos.file.picker';
 import uiMaterial from '@ohos.arkui.uiMaterial';
 import unifiedDataChannel from '@ohos.data.unifiedDataChannel';
-import { vibrator } from '@kit.SensorServiceKit';
 import { accessibility } from '@kit.AccessibilityKit';
 import { ClipboardWatcher } from '../clipboard/ClipboardWatcher';
 import { DeviceIdentity } from '../identity/DeviceIdentity';
 import { TrustStore, TrustedDevice } from '../identity/TrustStore';
 import { BlockStore, BlockedDevice } from '../identity/BlockStore';
-import { PassphraseKeyStore } from '../identity/PassphraseKeyStore';
+import { AutoConnectKeyStore } from '../identity/AutoConnectKeyStore';
+import { autoConnectActive, autoConnectStep } from '../identity/AutoConnect';
 import { DeviceSettings } from '../identity/DeviceSettings';
 import { deviceFingerprint, effectiveDeviceName, getLocalDeviceName, normalizeDeviceName, shortDeviceId } from '../identity/DeviceName';
 import { FileStore } from '../storage/FileStore';
@@ -67,13 +67,38 @@ import { BatchApplied, HeadApplied, SyncApplied } from '../networking/HistorySyn
 import { StackBadge, StackChrome, StackedCard } from '../stack/StackedCard';
 import { BAR_MIN_BYTES, DONE_HOLD_MS, FADE_MS, REDUCED_FADE_MS, TransferBar, TransferState } from '../stack/TransferBar';
 import { PROGRESS_INTERVAL_MS, TransferUpdate } from '../networking/TransferProgress';
-import { fileExtensionLabel, fileGlyphKind } from '../stack/CardFooter';
-import { PICTURE_SIDE_VP, PictureFlight, ZoomMorph, ZoomRect, containRect, contentShift, lerp, picturePlace, startScale, zoomHeight, zoomRadius, zoomRect, zoomScale } from '../stack/ZoomMorph';
+import { fileExtensionLabel } from '../stack/CardFooter';
+import { PICTURE_SIDE_VP, PictureFlight, ZoomMorph, ZoomRect, contentShift, lerp, picturePlace, startScale, zoomHeight, zoomRadius, zoomRect, zoomScale } from '../stack/ZoomMorph';
 import { BatchGroupTracker, BatchMember, BatchPlan, StackMotion, StackRow, buildRows, dissolveGroup, foldTwins, hiddenCount, placeBatch, placeQuiet, revealAnimates, settleGroup, staggerDelayMs, startInsetFraction, startPeekVp, twinIds } from '../stack/SyncedRows';
 import { connection } from '@kit.NetworkKit';
 import { signEntry, ClipboardEntry, canonicalTimestamp, entryNameOf } from '../crypto/Signing';
+import { batchTags, EntryBatch, newBatchId } from '../crypto/EntryBatch';
 import { ApplyResult } from '../clipboard/ClipboardApply';
 import { resCount, resText } from '../i18n/Strings';
+import { iconLabel } from '../ui/IconLabel';
+import { ALL_DEVICES, DeviceTagged, KnownDevice, offersChoice, resolveDeviceFilter } from '../synced/DeviceSources';
+import { DEVICES_TAB, ME_TAB, SYNCED_TAB } from '../synced/RootTabs';
+import { bottomNavClearance, contentWidthVp, sidebarShown, sidebarWidthVp, syncedBottomClearance } from '../synced/ShellLayout';
+import { DeviceFilterHost } from '../ui/DeviceFilterHost';
+import { DEVICE_CHIPS_SLOT_HEIGHT, DeviceChipsParams } from '../ui/DeviceChipsSlot';
+import { TitleBarSlot, withBottomSlot } from '../ui/TitleBarSlot';
+import { MATERIAL_KEY, REDUCE_MOTION_KEY } from '../ui/Motion';
+import { GlassPill } from '../ui/GlassPill';
+import { tapHaptic } from '../ui/Haptics';
+import { PictureZoom, SPRING_MS, ZoomView, lerpZoom, restingZoom, sameZoom, springAt } from '../ui/PictureZoom';
+import { ONB_CONSENT, ONB_PERMISSIONS, ONB_WELCOME, OnboardingSheet, onboardingSheetOptions } from '../ui/onboarding/OnboardingSheet';
+import { rootTabBarStyle, tabBarMaterial } from '../ui/TabBars';
+import { ShellSidebar } from '../ui/ShellSidebar';
+import { FilesSplit, FilesSplitMemo, stripGroupIds, flowSectionPlan, stripTileRadiusVp, stripTileVp } from '../synced/FilesMedia';
+import { FlowSectionsKeeper } from '../ui/FlowSections';
+import { FilesSection, StripFileFace, StripSourceLabel } from '../ui/FilesStrip';
+import { fileGlyphFor } from '../ui/FileGlyph';
+import { NearbyPeer, NearbyPeersMemo, PAIRING_MAX_WIDTH_VP, PAIRING_QR_MAX_WIDTH_VP, pairingQrCompact } from '../pairing/PairingModel';
+import { PairingQrCard } from '../ui/pairing/PairingQrCard';
+import { NearbyList } from '../ui/pairing/NearbyList';
+import { PAIRING_ACTIONS_GAP, PAIRING_ACTIONS_HEIGHT, PairingActions } from '../ui/pairing/PairingActions';
+import { PAIRING_NEARBY, PAIRING_SWITCH_SLOT_HEIGHT, PairingSwitchParams, makePairingSwitchSlot } from '../ui/pairing/PairingSwitch';
+import { AutoConnectPage } from '../ui/AutoConnectPage';
 import socket from '@ohos.net.socket';
 
 const base64Helper = new util.Base64Helper();
@@ -114,26 +139,6 @@ function netLog(msg: string): void {
   hilog.info(NET_LOG_DOMAIN, NET_LOG_TAG, '%{public}s', msg);
 }
 
-// System haptic feedback for every tap/long-press, matching what
-// bindContextMenu's own hapticFeedbackMode already gives the long-press
-// menu. clickEffect (used throughout this file) is a visual bounce only -
-// confirmed against Huawei's own ArkUI reference, it has no haptic
-// component at all - so getting an actual system vibration on an ordinary
-// Button/onClick requires calling the imperative @ohos.vibrator module
-// directly, there's no declarative "add haptic to this click" attribute.
-// 'haptic.effect.sharp' (not 'soft') per @ohos.vibrator's HapticFeedback
-// enum docs: soft is described as a looser, lower-frequency vibration -
-// which is what read as "a very short duration vibration" rather than a
-// tick - while sharp is the higher-frequency, crisp preset, matching the
-// short "tick" feel bindContextMenu's hapticFeedbackMode:ENABLED gives on
-// long-press. Fire-and-forget: a missing/unsupported vibrator on some
-// device should never block or throw out of a click handler over
-// something this cosmetic.
-function tapHaptic(): void {
-  vibrator.startVibration({ type: 'preset', effectId: 'haptic.effect.sharp', count: 1 }, { usage: 'touch' })
-    .catch(() => { /* no haptic hardware, or effect unsupported - fine to just skip it */ });
-}
-
 // How long a pairing request waits for an answer before it is ignored. A
 // request can come from any device on the network at any time and only one is
 // held at once (a second is turned away while it waits), so without this one
@@ -141,6 +146,17 @@ function tapHaptic(): void {
 // at the same moment.
 const PAIRING_REQUEST_TTL_MS: number = 3 * 60 * 1000;
 const PAIRING_NOTIFICATION_ID: number = 2001;
+// How quickly a picture's byline fades as it is zoomed in or out.
+const BYLINE_FADE_MS: number = 150;
+// The zoom above which it is hidden.
+const BYLINE_HIDE_ZOOM: number = 1.02;
+// How long after the last finger lifts the picture waits to spring back (see
+// pictureTouch): about three frames.
+const SETTLE_GRACE_MS: number = 50;
+// The first-launch sheet: how long after the page it rises, and the window
+// width from which it sits in the middle rather than at the bottom.
+const ONBOARDING_OPEN_DELAY_MS: number = 350;
+const ONBOARDING_CENTER_MIN_VP: number = 600;
 // How long a card or device row is held before its menu opens: under half the
 // system's own long-press delay (bindContextMenu with ResponseType.LongPress
 // has no setting for it, so the long press is read here and the menu is shown
@@ -165,6 +181,12 @@ const BLOCKED_TEXT_MUTED: string = '#FFA9A9B2';
 // beacon), connected, or any combination. A device the user has never
 // trusted but whose beacon we've heard is "discovered only"; a trusted
 // device we haven't heard from recently is "trusted only".
+// One item of a share or pick, read in and ready to sign (see syncShared).
+interface OutgoingItem {
+  type: string;
+  content: string;
+}
+
 interface DeviceRow {
   deviceId: string;
   // What the device calls itself (the trust store's, else its latest
@@ -221,7 +243,7 @@ function compareDeviceRows(a: DeviceRow, b: DeviceRow): number {
 
 // A single synced clipboard item for the list UI - built from a verified
 // ClipboardEntry (see SyncManager.onEntryApplied), not a raw log line.
-interface SyncedItem extends BatchMember {
+interface SyncedItem extends BatchMember, DeviceTagged {
   // Signature is unique per (content, type, deviceId, timestamp) - used as
   // the ForEach key below. `time` is deliberately truncated to HH:MM for
   // display and must NEVER be reused as a key: two copies from the same
@@ -330,7 +352,6 @@ interface DialResult {
 // switch would keep showing whatever it first rendered with.
 interface SwitchRowOptions {
   title: Resource;
-  subtitle: Resource;
   isOn: boolean;
   icon: Resource;
   onChange: (isOn: boolean) => void;
@@ -346,11 +367,16 @@ interface SettingsRowOptions {
   navigates: boolean;
   icon: Resource;
   onTap: () => void;
+  // Red icon and label (a system trash symbol stands in for the baked-colour
+  // icon, which can't be recoloured - see settingsRow).
+  destructive?: boolean;
+  // A system symbol drawn instead of `icon`, for a row whose symbol must
+  // match the same action elsewhere (Auto connect on the pairing page).
+  symbol?: Resource;
 }
 
 // One accent colour theme. Each colour resource has its own dark-mode shade
-// in resources/dark/element/color.json (except navy, which is the original
-// single-value brand_blue).
+// in resources/dark/element/color.json.
 interface ThemeOption {
   key: string;
   name: Resource;
@@ -358,15 +384,16 @@ interface ThemeOption {
 }
 
 const THEMES: ThemeOption[] = [
+  { key: 'orange', name: $r('app.string.theme_orange'), color: $r('app.color.theme_orange') },
   { key: 'navy', name: $r('app.string.theme_navy'), color: $r('app.color.brand_blue') },
   { key: 'teal', name: $r('app.string.theme_teal'), color: $r('app.color.theme_teal') },
   { key: 'green', name: $r('app.string.theme_green'), color: $r('app.color.theme_green') },
-  { key: 'orange', name: $r('app.string.theme_orange'), color: $r('app.color.theme_orange') },
   { key: 'rose', name: $r('app.string.theme_rose'), color: $r('app.color.theme_rose') },
   { key: 'violet', name: $r('app.string.theme_violet'), color: $r('app.color.theme_violet') },
 ];
 
-// Falls back to navy for an unset or no-longer-known stored key.
+// The first theme, orange, is the default: what an unset or no-longer-known
+// stored key falls back to.
 function themeFor(key: string): ThemeOption {
   const found: ThemeOption | undefined = THEMES.find((t: ThemeOption) => t.key === key);
   return found !== undefined ? found : THEMES[0];
@@ -380,6 +407,8 @@ function themeFor(key: string): ThemeOption {
 // with each between these, so a card is never narrower than a phone's nor so
 // wide that its text runs into one long line. The grid's cards are narrower,
 // by design: one column per SYNCED_GRID_TRACK_VP of width.
+// The clip list's side padding; the Files & media strip reaches over it.
+const SYNCED_LIST_GUTTER_VP: number = 16;
 const SYNCED_GRID_TRACK_VP: number = 200;
 const SYNCED_LIST_LANE_MIN_VP: number = 400;
 const SYNCED_LIST_LANE_MAX_VP: number = 640;
@@ -420,6 +449,13 @@ const DEVICES_LIST_PANE_FRACTION: number = 0.42;
 // be: a form stretched across a tablet is hard to read, so it keeps a
 // phone-like column and sits in the middle (the guide's indent layout).
 const SUB_SCREEN_MAX_WIDTH_VP: number = 680;
+// Settings metrics, shared by every Me row and card.
+const SETTINGS_ICON_VP: number = 20;
+const SETTINGS_ROW_MIN_VP: number = 52;
+// The settings switch (see settingsSwitchRow).
+const SWITCH_WIDTH_VP: number = 36;
+const SWITCH_HEIGHT_VP: number = 24;
+const SETTINGS_CARD_RADIUS_VP: number = 20;
 // The website: the downloads for Windows, Android, HarmonyOS and iOS.
 const WEBSITE_HOST: string = 'cliplink.uaena.io';
 const WEBSITE_URL: string = 'https://cliplink.uaena.io/';
@@ -526,7 +562,7 @@ function readTextHead(path: string): string {
 // stored item never holds a translated string.
 function previewFor(entry: ClipboardEntry): string {
   if (entry.Type === 'text') {
-    return entry.Content.length > 80 ? `${entry.Content.slice(0, 80)}...` : entry.Content;
+    return entry.Content.length > 80 ? `${entry.Content.slice(0, 80)}…` : entry.Content;
   } else if (entry.Type === 'image') {
     return '';
   } else if (entry.Type === 'file') {
@@ -544,7 +580,7 @@ function previewFor(entry: ClipboardEntry): string {
 // and to how many devices, then anything that was skipped and why. Built
 // from whole-sentence resources (and plural ones for the counts), so a
 // translation can word and order each part its own way.
-function shareOutcomeMessage(context: common.Context, files: number, texts: number, tooLarge: number, folders: number,
+function shareOutcomeMessage(context: common.Context, files: number, texts: number, folders: number,
   unreadable: number, own: number, connected: number): string {
   const parts: string[] = [];
   if (files + texts > 0) {
@@ -557,7 +593,6 @@ function shareOutcomeMessage(context: common.Context, files: number, texts: numb
       ? resText(context, $r('app.string.share_shared'), what, resCount(context, $r('app.plural.devices_count'), connected))
       : resText(context, $r('app.string.share_added'), what));
   }
-  if (tooLarge > 0) parts.push(resCount(context, $r('app.plural.share_too_large'), tooLarge));
   if (folders > 0) parts.push(resCount(context, $r('app.plural.share_folders_skipped'), folders));
   if (unreadable > 0) parts.push(resCount(context, $r('app.plural.share_unreadable'), unreadable));
   if (own > 0) {
@@ -599,12 +634,21 @@ struct SelectTextDialog {
       .width('100%')
       .constraintSize({ maxHeight: 320 })
 
-      Button($r('app.string.common_close')).fontSize(13).onClick(() => { tapHaptic(); this.controller?.close(); })
+      Button() {
+        iconLabel({ icon: $r('sys.symbol.xmark'), label: $r('app.string.common_close'), color: $r('sys.color.font_primary') })
+      }
+      .height(40)
+      .backgroundColor($r('sys.color.comp_background_tertiary'))
+      .onClick(() => { tapHaptic(); this.controller?.close(); })
     }
     .width('100%')
     .padding(16)
   }
 }
+
+// PDF Kit is missing on some devices (the tablet emulator among them): there the PdfView module fails to load and
+// the whole page crashed the moment a PDF was previewed. Without it a PDF gets the ordinary file card.
+const PDF_KIT_PRESENT: boolean = canIUse('SystemCapability.OfficeService.PDFService.Core');
 
 // A PDF shown in the app with PDF Kit's PdfView: scrollable and zoomable, so
 // the preview of a PDF is the PDF itself, with opening it in another app one
@@ -707,15 +751,24 @@ class RectVp {
   }
 }
 
+// The Me tab's screens (its stack's routes).
+type MeScreen = 'main' | 'autoconnect' | 'network' | 'devicename';
+
 @Entry
 @Component
 struct Index {
-  @State ownDeviceId: string = '';
-  @State receivedBeacons: PeerBeacon[] = [];
-  @State trustedDevices: TrustedDevice[] = [];
+  @State @Watch('refreshDeviceChoices') ownDeviceId: string = '';
+  @State @Watch('refreshDeviceChoices') receivedBeacons: PeerBeacon[] = [];
+  @State @Watch('refreshDeviceChoices') trustedDevices: TrustedDevice[] = [];
   @State pendingChange: boolean = false;
-  @State syncLog: string[] = [];
-  @State syncedItems: SyncedItem[] = [];
+  @State @Watch('refreshDeviceChoices') syncedItems: SyncedItem[] = [];
+  // The device Synced is narrowed to (a device chip, or a sidebar row on a
+  // wide window); ALL_DEVICES for every device. A device that is no longer a
+  // source (see deviceSources) puts it back to All (refreshDeviceChoices).
+  @State @Watch('refreshDeviceChoices') syncedDeviceFilter: string = ALL_DEVICES;
+  // The cached source and narrowed lists, the chips' and sidebar's choices and
+  // the title bars' chip slots.
+  private deviceFilter: DeviceFilterHost<SyncedItem, TrustedDevice> = new DeviceFilterHost<SyncedItem, TrustedDevice>();
   // Files whose bytes are arriving (or failed to), by lowercase hash: what
   // each one's bar shows (see stack/TransferBar.ets). A plain Map, never
   // state: a report changes the TransferState's own fields and redraws only
@@ -733,7 +786,10 @@ struct Index {
   // The system's "reduce animations" setting (see aboutToAppear): a stack then
   // opens with short fades only.
   @State reduceMotion: boolean = false;
-  private onAnimationReduce = (reduce: boolean): void => { this.reduceMotion = reduce; };
+  private onAnimationReduce = (reduce: boolean): void => {
+    this.reduceMotion = reduce;
+    AppStorage.setOrCreate<boolean>(REDUCE_MOTION_KEY, reduce);
+  };
   // The batch groups of this session, and the ones a history_head started.
   private batchGroups: BatchGroupTracker = new BatchGroupTracker();
   // For a moment after they appear, the rows that animate in (see rowTransition):
@@ -767,12 +823,28 @@ struct Index {
   private rowsSource: SyncedItem[] | null = null;
   private rowsCache: StackRow<SyncedItem>[] = [];
   private rowsByFront: Map<string, StackRow<SyncedItem>> = new Map<string, StackRow<SyncedItem>>();
+  // How many items the cards stand for (a stack counts each of its items).
+  private rowsItemCount: number = 0;
+  // The (narrowed) list as the "Files & media" strip's items and the cards'
+  // (see FilesMedia): the same two arrays until that list changes.
+  private filesSplitMemo: FilesSplitMemo<SyncedItem> = new FilesSplitMemo<SyncedItem>();
+  // The Pair a device screen's Nearby rows: beacons from devices neither
+  // paired nor blocked, the same array until one of those lists is replaced.
+  private nearbyMemo: NearbyPeersMemo<TrustedDevice, BlockedDevice> = new NearbyPeersMemo<TrustedDevice, BlockedDevice>(
+    (t: TrustedDevice) => t.publicKey, (b: BlockedDevice) => b.deviceId, sameIdentityKey, deviceFingerprint);
+  // The grid's sections: the strip full width on top, the cards under it. One
+  // per place the grid is built (one column, split), each started afresh when
+  // its WaterFlow goes, so a new WaterFlow is always given every section.
+  private flowSectionsSingle: FlowSectionsKeeper = new FlowSectionsKeeper(10);
+  private flowSectionsSplit: FlowSectionsKeeper = new FlowSectionsKeeper(10);
+  // The strip's tiles folded away under its header (a tap on the header).
+  @State filesCollapsed: boolean = false;
   @State immersiveSupported: boolean = false;
-  @State connectedCount: number = 0;
+  @State @Watch('refreshDeviceChoices') connectedCount: number = 0;
   // Counts every change to the links (one coming up, answering, going away), so the
   // device rows redraw for a device that is linked but has not accepted yet - the
   // connected count alone does not change for that.
-  @State linkChanges: number = 0;
+  @State @Watch('refreshDeviceChoices') linkChanges: number = 0;
   @State topInsetVp: number = 0;
   @State bottomInsetVp: number = 0;
   // Window height, for placing the bottom glow's colour stops (see
@@ -807,15 +879,19 @@ struct Index {
   // Light/dark, kept in AppStorage by EntryAbility. Colours that get an
   // alpha applied in code (see colorWithAlpha) are resolved from their
   // resources per mode, so they must re-resolve when this flips.
-  @StorageProp('colorMode') colorMode: number = -1;
+  @StorageProp('colorMode') @Watch('onColorModeChanged') colorMode: number = -1;
   // The system language, kept in AppStorage by EntryAbility. Read by str()/
   // countStr() so text built in code while the page is drawn (a count in a
   // label) is built again when the language changes. $r(...) text needs
   // nothing: the framework re-resolves it itself.
-  @StorageProp('language') language: string = '';
+  @StorageProp('language') @Watch('refreshDeviceChoices') language: string = '';
   @State currentTabIndex: number = 0;
   @State myPairingPayload: string = '';
   @State hasPassphrase: boolean = false;
+  // Auto connect (identity/AutoConnect.ets): the stored switch, and whether
+  // it was just flipped on without a passcode and is asking for one.
+  @State autoConnectOn: boolean = false;
+  @State autoConnectAsking: boolean = false;
   @State passphraseInput: string = '';
   // Manually-entered tailnet address for this device - see DeviceSettings.ets
   // for why this can't be auto-detected on HarmonyOS the way Windows does.
@@ -836,9 +912,10 @@ struct Index {
   @State autoApply: boolean = true;
   // "Notify about new items" (see notifyReceivedItem), and how many arrived
   // since the app was last in view - what the notification counts.
-  @State notifyReceived: boolean = true;
+  @State notifyReceived: boolean = false;
   private unseenReceived: number = 0;
-  // "Send my clipboard when I open ClipLink". autoCaptureWanted is the stored
+  // "Auto-send clipboard in foreground": on open and on each copy while ClipLink
+  // is in front (see captureOnOpen). autoCaptureWanted is the stored
   // choice; autoCapture is what is true now - wanted AND the system has
   // granted READ_PASTEBOARD (which the user can take away in Settings).
   @State autoCapture: boolean = false;
@@ -847,10 +924,12 @@ struct Index {
   // The on-open capture's read failed (the window not in front yet, say) and
   // was tried again once since the app last came forward.
   private captureRetried: boolean = false;
+  // A copy that came while captureBusy: captureOnOpen runs again after.
+  private captureQueued: boolean = false;
   // DeviceSettings.getNoticeNewCopies - see onPageShow.
   @State noticeOnOpen: boolean = true;
   // DeviceSettings.getAccentThemeSync - a key from THEMES, see accent().
-  @State accentTheme: string = '';
+  @State @Watch('onAccentThemeChanged') accentTheme: string = '';
   // Appearance: the bottom glow (see bottomGlow) and how see-through card
   // surfaces are, 0-100% (see cardFill).
   @State bottomGlowOn: boolean = true;
@@ -864,7 +943,6 @@ struct Index {
   @State localAddresses: string[] = [];
   @State passcodeChanging: boolean = false;
   @State settingPassphrase: boolean = false;
-  @State scanStatus: string = '';
   // Which synced item (by id) is open in the full-screen detail view - a tap
   // (not long-press) sets this, and the tapped card zooms into the detail
   // view (see openItemDetail/zoomFrame below).
@@ -898,22 +976,26 @@ struct Index {
   // title bar's menu icon (see syncedTitleBar). The choice is kept across
   // launches (read in aboutToAppear, written by the toggle).
   @State syncedViewMode: string = 'waterfall';
-  // Two-finger pinch zoom on the item detail image - imageZoomScale is what
-  // Image.scale() actually reads; imageZoomBase is the scale it was at when
-  // the current pinch gesture started, since GestureEvent.scale is relative
-  // to THAT gesture's start, not cumulative across separate pinches. Reset
-  // on every open/close so zoom never carries over onto the next item.
+  // The preview picture's zoom and pan (see PictureZoom, which works them
+  // out from the gestures). Reset on every open and close, so a zoom never
+  // carries over onto the next item.
   @State imageZoomScale: number = 1;
-  private imageZoomBase: number = 1;
-  // Pan offset, only meaningful once imageZoomScale > 1 - see zoomableImage.
   @State imageOffsetX: number = 0;
   @State imageOffsetY: number = 0;
-  private imageOffsetBaseX: number = 0;
-  private imageOffsetBaseY: number = 0;
-  // Which Me screen is showing - a real separate screen per section
-  // (pairing/QR, passcode, diagnostics, activity log) rather than one
-  // combined page, per request.
-  @State meScreen: 'main' | 'pairing' | 'passcode' | 'network' | 'devicename' | 'diagnostics' | 'log' = 'main';
+  private pictureZoom: PictureZoom = new PictureZoom();
+  // Fingers on the preview now: the spring back waits for the last to lift.
+  private pictureFingers: number = 0;
+  // The Paste pill's measured size, for the glass under it (see pasteDock).
+  @State pasteDockWidth: number = 0;
+  @State pasteDockHeight: number = 0;
+  // The short wait between the last finger lifting and the spring back (see
+  // pictureTouch), while it runs.
+  private settleTimer: number = -1;
+  // The spring back, while it runs (see settleZoom).
+  private zoomSpring: AnimatorResult | null = null;
+  // Which Me screen is showing - a real separate screen per section rather
+  // than one combined page, per request.
+  @State meScreen: MeScreen = 'main';
   // A connection that completed the full authenticated handshake but whose
   // peer wasn't already trusted - only resolved by the user tapping
   // Accept/Reject on the prompt this drives (see
@@ -953,7 +1035,8 @@ struct Index {
   private discoveryRetryTimerId: number = -1;
   private tcpServer: TcpServer = new TcpServer();
   private trustStore: TrustStore = new TrustStore();
-  private passphraseKeyStore: PassphraseKeyStore = new PassphraseKeyStore();
+  // Gated by Auto connect: off, every proof and check sees no passcode.
+  private passphraseKeyStore: AutoConnectKeyStore = new AutoConnectKeyStore();
   private deviceSettings: DeviceSettings = new DeviceSettings();
   private mainWindow: window.Window | null = null;
   private onAvoidAreaChange = (data: window.AvoidAreaOptions): void => {
@@ -964,6 +1047,7 @@ struct Index {
   private onWindowSizeChange = (size: window.Size): void => {
     this.windowHeightVp = px2vp(size.height);
     this.windowWidthVp = px2vp(size.width);
+    this.followPairingLayout();
   };
   private syncManager: SyncManager | null = null;
   private fileStore: FileStore | null = null;
@@ -1033,12 +1117,13 @@ struct Index {
   private detailScroller: Scroller = new Scroller();
   private devicesScroller: Scroller = new Scroller();
   private meMainScroller: Scroller = new Scroller();
-  private pairingScroller: Scroller = new Scroller();
-  private passcodeScroller: Scroller = new Scroller();
+  private nearbyScroller: Scroller = new Scroller();
+  private pairingQrScroller: Scroller = new Scroller();
+  // Auto connect's page opened from Me, and the one opened from pairing.
+  private autoConnectMeScroller: Scroller = new Scroller();
+  private autoConnectPairScroller: Scroller = new Scroller();
   private networkScroller: Scroller = new Scroller();
   private deviceNameScroller: Scroller = new Scroller();
-  private diagnosticsScroller: Scroller = new Scroller();
-  private logScroller: Scroller = new Scroller();
   // Deterministic for a given (key, deviceId) pair - computed once whenever
   // the passphrase changes (or at startup, if one was already set) and
   // reused on every beacon tick, rather than re-deriving it every 2 seconds.
@@ -1051,29 +1136,47 @@ struct Index {
   // seconds) drops its key instead of storing it afterwards, which would
   // quietly undo the Clear - see setPassphrase.
   private passphraseClearGen: number = 0;
+  // The privacy policy was agreed to (see startServices). False until the
+  // stored answer says otherwise: an unreadable answer means asking again.
+  @State privacyAgreed: boolean = false;
+  private servicesStarted: boolean = false;
+  // The first-launch sheet (ui/onboarding): on screen, its step, and what the
+  // permissions step shows as already allowed.
+  @State onboardingShown: boolean = false;
+  @State onboardingStep: number = ONB_WELCOME;
+  @State onbClipboardAllowed: boolean = false;
+  @State onbNotifyAllowed: boolean = false;
 
   aboutToAppear(): void {
     this.immersiveSupported = uiMaterial.isImmersiveMaterialSupported();
+    // For the components that draw glass themselves (chips, sidebar rows).
+    AppStorage.setOrCreate<boolean>(MATERIAL_KEY, this.immersiveSupported);
+    this.deviceFilter.attach(this.getUIContext(), (id: string) => { this.selectDeviceFilter(id); });
+    this.pairingSwitch.onPick = (index: number) => { this.pickPairingView(index); };
+    this.pairingSwitch.accent = this.accent();
+    this.pairingSlot = makePairingSwitchSlot(this.getUIContext(), this.pairingSwitch);
     try {
       const ctx = getContext(this) as common.UIAbilityContext;
+      // First, before this run stores anything: it tells an upgrade from a fresh install.
+      this.privacyAgreed = this.deviceSettings.getPrivacyAgreedSync(ctx);
+      this.deviceSettings.settleNotifyReceivedSync(ctx);
       this.accentTheme = this.deviceSettings.getAccentThemeSync(ctx);
       this.bottomGlowOn = this.deviceSettings.getBottomGlowSync(ctx);
       this.cardTransparency = this.deviceSettings.getCardTransparencySync(ctx);
       this.syncedViewMode = this.deviceSettings.getSyncedViewModeSync(ctx);
-      this.watcher.restoreSeen(this.deviceSettings.getLastSeenClipCountSync(ctx));
-      this.watcher.restoreLastWrite(parseLastWrite(this.deviceSettings.getLastWriteSync(ctx)));
       this.deviceNameOverride = this.deviceSettings.getDeviceNameSync(ctx);
+      this.autoConnectOn = this.deviceSettings.getAutoConnectSync(ctx, this.passphraseKeyStore.hasPassphraseSync(ctx));
+      this.passphraseKeyStore.enabled = this.autoConnectOn;
     } catch (e) {
       // unreadable prefs - keep the defaults
     }
     try {
       this.reduceMotion = accessibility.isAnimationReduceEnabledSync();
+      AppStorage.setOrCreate<boolean>(REDUCE_MOTION_KEY, this.reduceMotion);
       accessibility.onAnimationReduceStateChange(this.onAnimationReduce);
     } catch (e) {
       // no such setting here - animations stay on
     }
-    // Here rather than later so the very first beacon already carries it.
-    this.refreshSystemDeviceName();
     this.readAppVersion();
 
     // Initial (home) route on each stack, pushed with animation off (the
@@ -1103,8 +1206,50 @@ struct Index {
       win.on('windowSizeChange', this.onWindowSizeChange);
     }).catch(() => { /* fall back to zero insets if the query fails */ });
 
+    void this.refreshTrustedDevices();
+    void this.refreshBlockedDevices();
+    void this.loadTailscaleIp();
+    void this.loadSyncSettings();
+    if (this.privacyAgreed) {
+      this.startServices(false);
+    } else {
+      void this.openOnboarding();
+    }
+  }
+
+  // Everything that reads the clipboard, asks for a permission or talks to
+  // the network. Not before the privacy policy is agreed to (AppGallery
+  // review rule 7.5): a first launch runs it from the consent step's Agree,
+  // every later launch from aboutToAppear. `firstRun`: the consent step has
+  // just been agreed to and the permissions step asks for notifications
+  // itself, so they are not asked for here as well.
+  private startServices(firstRun: boolean): void {
+    if (this.servicesStarted) return;
+    this.servicesStarted = true;
+    const context = getContext(this) as common.UIAbilityContext;
+    // Not before the privacy policy is agreed to: the clipboard's change
+    // count, the device's name and its addresses. The name first, so the
+    // very first beacon already carries it.
+    try {
+      this.watcher.restoreSeen(this.deviceSettings.getLastSeenClipCountSync(context));
+      this.watcher.restoreLastWrite(parseLastWrite(this.deviceSettings.getLastWriteSync(context)));
+    } catch (e) {
+      // unreadable prefs - every copy counts as new
+    }
+    this.refreshSystemDeviceName();
+    this.refreshLocalAddresses();
+    // A copy while ClipLink is in front - in another app beside it, or a
+    // floating window - goes out at once when auto-send is on; otherwise it
+    // only lights up Paste. The watcher has already left out ClipLink's own
+    // writes (a received item, a card's Copy).
+    // The Paste hint lights either way: a copy that cannot be read (the app
+    // beside ClipLink has focus) still has it, and a send clears it.
     this.watcher.onPasteboardChanged(() => {
       if (this.noticeOnOpen) this.pendingChange = true;
+      if (this.appVisible && this.autoCapture) {
+        this.captureRetried = false;
+        void this.captureOnOpen();
+      }
     });
     this.watcher.startListening();
 
@@ -1115,6 +1260,8 @@ struct Index {
     // the one a received file put on the clipboard is still pointing at.
     fileStore.clearNamedCopies(this.watcher.ownFileOnClipboard());
     const syncManager = new SyncManager(fileStore, this.trustStore, context);
+    // loadSyncSettings may have run before this manager existed (a first launch).
+    syncManager.setAutoApply(this.autoApply);
     // Every write of a received item to the clipboard goes through these, one
     // at a time with a capture (see SyncManager.withClipboard).
     syncManager.setClipboardHooks({
@@ -1353,12 +1500,18 @@ struct Index {
       this.log(`TCP server error: ${e.message}`);
     });
 
+    this.discovery.onError((context: string, e: BusinessError) => {
+      netLog(`discovery ${context} failed: ${e.code} ${e.message}`);
+    });
     this.discovery.onPeerDiscovered((beacon: PeerBeacon) => {
       // This device's own broadcast loops back: nothing here is for it (the
       // device list leaves it out, and it is never trusted or dialled).
       if (beacon.deviceId === this.ownDeviceId) return;
       const existingIndex = this.receivedBeacons.findIndex(b => b.deviceId === beacon.deviceId);
       if (existingIndex === -1) {
+        // Once per device per run: whether a device's beacons reach this one
+        // at all was invisible, and broadcast can work one way only.
+        netLog(`beacon: first from ${deviceFingerprint(beacon.deviceId)} at ${beacon.senderIp}`);
         this.receivedBeacons = [beacon, ...this.receivedBeacons].slice(0, 30);
       } else {
         // A known name is never forgotten over a beacon that lacks one.
@@ -1412,12 +1565,7 @@ struct Index {
       void this.reconnectOffLanPeers();
     });
 
-    void this.refreshTrustedDevices();
-    void this.refreshBlockedDevices();
-    void this.ensureNotificationPermission();
-    void this.loadTailscaleIp();
-    void this.loadSyncSettings();
-    this.refreshLocalAddresses();
+    if (!firstRun) void this.ensureNotificationPermission();
     // setInterval doesn't fire immediately - the explicit call above (now
     // correctly sequenced after ownDeviceId is set) is what actually makes
     // a just-reopened app try reconnecting right away instead of sitting
@@ -1461,6 +1609,8 @@ struct Index {
     this.cancelPairingNotification();
     this.clearReceivedNotification();
     if (this.pendingPairingConn !== null && !this.pairingDialogShown) this.presentPairingDialog();
+    // Nothing below before the privacy policy is agreed to (see startServices).
+    if (!this.privacyAgreed) return;
     void this.restartDiscovery();
     void this.reconnectOffLanPeers();
     this.refreshLocalAddresses();
@@ -1569,6 +1719,8 @@ struct Index {
 
   aboutToDisappear(): void {
     this.stopTransferTicker();
+    this.deviceFilter.dispose();
+    this.pairingSlot?.dispose();
     try {
       accessibility.offAnimationReduceStateChange(this.onAnimationReduce);
     } catch (e) {
@@ -1605,80 +1757,132 @@ struct Index {
     return false;
   }
 
-  // Every navigation into/out of the Me tab's sub-screens goes through
-  // this - not just a plain field assignment - because opening 'pairing'
-  // also ends any quiet time (see RequestQuiet).
-  // Also drives the real push/pop on meNavStack, since immersive material
-  // requires the back button to live in an actual NavDestination title bar
-  // (see mePageMap) rather than plain content - this single call site is
-  // what keeps meScreen and the nav stack in sync regardless of
-  // whether a sub-screen is entered via settingsRow's onTap or left via its
-  // own title bar back button / a system back gesture (onBackPressed).
-  // Set when pairing was opened from the Devices tab's + button rather
-  // than from Me, so backing out of pairing returns to where it started
-  // instead of stranding the user on a Me screen they never opened.
-  @State pairingReturnTab: number = -1;
-
-  private openPairingFromDevices(): void {
-    this.pairingReturnTab = this.currentTabIndex;
-    this.currentTabIndex = 2;
-    this.setMeScreen('pairing');
-  }
-
-  // animated only matters when going back to 'main': false when Me is not on
-  // screen (see returnTabToMain).
-  private setMeScreen(screen: 'main' | 'pairing' | 'passcode' | 'network' | 'devicename' | 'diagnostics' | 'log', animated: boolean = true): void {
-    const previous = this.meScreen;
+  // Every navigation into/out of the Me tab's sub-screens goes through this,
+  // not a plain field assignment: it also drives the real push/pop on
+  // meNavStack, since immersive material requires the back button to live in
+  // an actual NavDestination title bar (see mePageMap). This single call site
+  // keeps meScreen and the nav stack in sync whether a sub-screen is entered
+  // via settingsRow's onTap or left via its title bar back button or a system
+  // back gesture (onBackPressed). animated only matters when going back to
+  // 'main': false when Me is not on screen (see returnTabToMain).
+  private setMeScreen(screen: MeScreen, animated: boolean = true): void {
+    const previous: MeScreen = this.meScreen;
     this.meScreen = screen;
-    // The user is here to pair: no device stays held back.
-    if (screen === 'pairing') this.requestQuiet.clear();
-    if (screen !== 'passcode') this.passcodeChanging = false;
+    if (previous === 'autoconnect' && screen !== 'autoconnect') this.endPasscodeEdit();
     if (screen === 'main' && previous !== 'main') {
       this.meNavStack.pop(animated);
-      if (this.pairingReturnTab >= 0) {
-        this.currentTabIndex = this.pairingReturnTab;
-        this.pairingReturnTab = -1;
-      }
     } else if (screen !== 'main' && previous === 'main') {
       this.meNavStack.pushPath({ name: screen }, true);
     } else if (screen !== 'main' && screen !== previous) {
-      // Sub-screen to sub-screen: only happens via the Devices tab's "+"
-      // while Me was left on another sub-screen (e.g. Tailscale IP). Without
-      // this, meScreen said 'pairing' while the stack still showed the old
-      // screen.
       this.meNavStack.replacePath({ name: screen }, false);
     }
   }
 
+  // ---- Pair a device: pushed on the Devices tab's own stack ----
+
+  // Pair a device is open (on whichever Devices stack holds it). The + button
+  // hides while it is.
+  @State pairingOpen: boolean = false;
+  // Which view the pairing page shows (ui/pairing/PairingSwitch.ets).
+  @State pairingView: number = PAIRING_NEARBY;
+  // What the switch in the pairing title bar follows; see TitleBarSlot for why
+  // the slot is a plain field.
+  private pairingSwitch: PairingSwitchParams = new PairingSwitchParams();
+  private pairingSlot: TitleBarSlot<PairingSwitchParams> | null = null;
+  // The layout pairing was pushed in: one column on devicesNavStack, the split
+  // on devicesSplitStack (its right pane).
+  private pairingInSplit: boolean = false;
+
+  private pairingStack(): NavPathStack {
+    return this.pairingInSplit ? this.devicesSplitStack : this.devicesNavStack;
+  }
+
+  // From the Devices + button, a pairing link or anything else that wants to
+  // pair: shows the Devices tab with Pair a device on top.
+  private openPairing(): void {
+    // The user is here to pair: no device stays held back.
+    this.requestQuiet.clear();
+    if (this.currentTabIndex !== DEVICES_TAB) this.currentTabIndex = DEVICES_TAB;
+    if (this.pairingOpen) return;
+    if (this.deviceDetailShown()) this.dropDeviceDetail();
+    this.pairingInSplit = this.isSplitLayout();
+    this.pairingOpen = true;
+    this.pairingStack().pushPath({ name: 'pairing' }, true);
+  }
+
+  // Back to the device list, popping Auto connect too if it sits over pairing.
+  private closePairing(animated: boolean = true): void {
+    if (!this.pairingOpen) return;
+    this.pairingOpen = false;
+    this.endPasscodeEdit();
+    const stack: NavPathStack = this.pairingStack();
+    const at: number = stack.getAllPathName().indexOf('pairing');
+    if (at > 0) stack.popToIndex(at - 1, animated);
+  }
+
+  // The pairing page's Auto connect button: the same page as Me's row, over
+  // pairing, so back returns there.
+  private openAutoConnectFromPairing(): void {
+    if (!this.pairingOpen) return;
+    this.pairingStack().pushPath({ name: 'autoconnect' }, true);
+  }
+
+  private closeAutoConnectOverPairing(): void {
+    this.endPasscodeEdit();
+    const stack: NavPathStack = this.pairingStack();
+    const names: string[] = stack.getAllPathName();
+    if (names.length > 0 && names[names.length - 1] === 'autoconnect') stack.pop(true);
+  }
+
+  // The window crossed the split width with pairing open: move it to the
+  // stack the new layout shows, without animation.
+  private followPairingLayout(): void {
+    if (!this.pairingOpen || this.pairingInSplit === this.isSplitLayout()) return;
+    const old: NavPathStack = this.pairingStack();
+    const names: string[] = old.getAllPathName();
+    const at: number = names.indexOf('pairing');
+    if (at > 0) old.popToIndex(at - 1, false);
+    this.pairingInSplit = this.isSplitLayout();
+    for (const name of names.slice(Math.max(at, 0))) {
+      this.pairingStack().pushPath({ name: name }, false);
+    }
+  }
+
+  // The pairing switch lives in a title-bar slot and cannot read accent().
+  onAccentThemeChanged(): void {
+    this.pairingSwitch.accent = this.accent();
+  }
+
+  private pickPairingView(index: number): void {
+    this.pairingSwitch.index = index;
+    this.pairingView = index;
+  }
+
   // The tab shown before the last switch. Not currentTabIndex: when the switch
-  // is made in code (openPairingFromDevices, the pairing return) that already
-  // holds the new tab by the time Tabs reports the change.
+  // is made in code (openPairing) that already holds the new tab by the time
+  // Tabs reports the change.
   private lastShownTab: number = 0;
 
   // Each tab keeps its own navigation stack, so a tab left on a sub-screen (an
-  // item preview, a device's detail, a Me screen) came back showing that
-  // sub-screen instead of the tab the user tapped. Two callers: the tab that
-  // was just left, once it is off screen (nobody is watching, so no animation),
-  // and the tab that is being tapped while it is already showing (on screen, so
-  // the same animated pop the back button makes). Either way it goes back to
-  // its main screen.
+  // item preview, a device's detail or pairing, a Me screen) came back showing
+  // that sub-screen instead of the tab the user tapped. Two callers: the tab
+  // that was just left, once it is off screen (nobody is watching, so no
+  // animation), and the tab that is being tapped while it is already showing
+  // (on screen, so the same animated pop the back button makes). Either way it
+  // goes back to its main screen.
   private returnTabToMain(tab: number, onScreen: boolean = false): void {
-    if (tab === 0) {
+    if (tab === SYNCED_TAB) {
       if (this.syncedNavStack.size() > 1) {
         if (onScreen) this.closeItemDetail(); else this.dropItemDetail();
       }
-    } else if (tab === 1) {
-      if (this.devicesNavStack.size() > 1) {
+    } else if (tab === DEVICES_TAB) {
+      if (this.pairingOpen) {
+        this.closePairing(onScreen);
+      } else if (this.deviceDetailShown()) {
         if (onScreen) this.closeDeviceDetail(); else this.dropDeviceDetail();
       }
     } else if (this.meScreen !== 'main') {
-      // Left by the tab bar, so no jump back to the tab pairing was opened from.
-      // That tab was left on purpose for pairing and kept as it was (see
-      // onChange); it goes back to its main screen now, like any tab left.
-      const origin: number = this.pairingReturnTab;
-      this.pairingReturnTab = -1;
       this.setMeScreen('main', onScreen);
-      if (origin >= 0 && origin !== 2) this.returnTabToMain(origin);
     }
   }
 
@@ -1770,23 +1974,21 @@ struct Index {
     return null;
   }
 
-  // The Accept/Reject prompt's text. The name is whatever the other device
-  // chose to call itself, so it could claim to be one of yours; its
-  // fingerprint (what its own Me screen shows) and address are shown under
-  // it, on lines of their own that a name can't fake (a sanitised name
-  // holds no line breaks - see normalizeDeviceName).
-  private pairingRequestMessage(deviceId: string, name: string | null, address: string | null): string {
+  // A pairing request's title: "Pair with {name}?". The name is whatever the
+  // other device chose to call itself, so it could claim to be one of yours;
+  // its fingerprint (what its own Me screen shows) sits on a line of its own
+  // in the body, which a name can't fake (a sanitised name holds no line
+  // breaks - see normalizeDeviceName).
+  private pairingRequestTitle(deviceId: string, name: string | null): string {
     const claimed: string | null = this.peerName(deviceId, name);
-    const who: string = claimed !== null
-      ? this.str($r('app.string.pairing_request_named'), claimed)
-      : this.str($r('app.string.pairing_request_unnamed'));
-    // Each line is a resource of its own; only the line breaks between them
-    // are fixed here.
-    let text: string = `${who}\n${this.str($r('app.string.pairing_request_id_line'), deviceFingerprint(deviceId))}`;
-    if (address !== null && address.length > 0) {
-      text += `\n${this.str($r('app.string.pairing_request_address_line'), address)}`;
-    }
-    return `${text}\n\n${this.str($r('app.string.pairing_request_warning'))}`;
+    return claimed !== null
+      ? this.str($r('app.string.pairing_request_title_named'), claimed)
+      : this.str($r('app.string.pairing_request_title_unnamed'));
+  }
+
+  // A pairing request's body: the warning line, then the fingerprint line.
+  private pairingRequestMessage(deviceId: string): string {
+    return `${this.str($r('app.string.pairing_request_warning'))}\n${this.str($r('app.string.pairing_request_fingerprint_line'), deviceFingerprint(deviceId))}`;
   }
 
   // The actual "foreground lifecycle" requirement: connect automatically
@@ -1936,8 +2138,8 @@ struct Index {
     const requester: string = conn.peerDeviceId;
     this.pairingDialogShown = true;
     this.getUIContext().showAlertDialog({
-      title: $r('app.string.dialog_pairing_request_title'),
-      message: this.pairingRequestMessage(requester, conn.peerName, this.pendingPairingAddress.length > 0 ? this.pendingPairingAddress : null),
+      title: this.pairingRequestTitle(requester, conn.peerName),
+      message: this.pairingRequestMessage(requester),
       primaryButton: { value: $r('app.string.pairing_trust'), action: () => { void this.acceptPairing(requester); } },
       secondaryButton: { value: $r('app.string.pairing_ignore'), action: () => { this.rejectPairing(requester); } },
       cancel: () => { this.rejectPairing(requester); },
@@ -2046,6 +2248,102 @@ struct Index {
 
   // ---- the notification, for a request while the app is out of view ----
 
+  // ---- First launch (ui/onboarding) ----
+
+  // Up a moment after the page, so the sheet rises over it rather than
+  // appearing with it.
+  private openOnboarding(): void {
+    this.onboardingStep = ONB_WELCOME;
+    setTimeout(() => { this.onboardingShown = true; }, ONBOARDING_OPEN_DELAY_MS);
+  }
+
+  // Agree: the answer is kept, the app starts for real, and the permissions
+  // step shows what is already allowed (an upgrade may have both).
+  private async agreeToPrivacy(): Promise<void> {
+    const context = getContext(this) as common.UIAbilityContext;
+    this.privacyAgreed = true;
+    this.autoCapture = this.autoCaptureWanted && isPasteboardReadGranted();
+    this.onbClipboardAllowed = this.autoCapture;
+    this.onboardingStep = ONB_PERMISSIONS;
+    try {
+      await this.deviceSettings.setPrivacyAgreed(context, true);
+    } catch (e) {
+      // not kept: the sheet comes back next launch, but this run goes on
+    }
+    this.startServices(true);
+    this.onbNotifyAllowed = this.notifyReceived && (await this.notificationsEnabled());
+  }
+
+  // Disagree: ClipLink cannot work without it, so it closes.
+  private declinePrivacy(): void {
+    (getContext(this) as common.UIAbilityContext).terminateSelf().catch(() => { /* closing anyway */ });
+  }
+
+  // The policy in the browser, in the app's language (privacy_url).
+  private openPrivacyPolicy(): void {
+    const context = getContext(this) as common.UIAbilityContext;
+    const url: string = context.resourceManager.getStringSync($r('app.string.privacy_url').id);
+    context.openLink(url).catch((err: BusinessError) => {
+      this.log(`Could not open the privacy policy: ${err.code} ${err.message}`);
+    });
+  }
+
+  // The permissions step's clipboard Allow: the same as turning on the Me
+  // switch, so the sheet and Me never disagree.
+  private async allowClipboardFromOnboarding(): Promise<void> {
+    const context = getContext(this) as common.UIAbilityContext;
+    this.autoCaptureWanted = true;
+    await this.deviceSettings.setAutoCapture(context, true);
+    await this.deviceSettings.setPasteboardAsked(context, true);
+    const granted: boolean = isPasteboardReadGranted() || (await requestPasteboardRead(context));
+    this.autoCapture = granted;
+    this.onbClipboardAllowed = granted;
+    if (granted) void this.captureOnOpen();
+  }
+
+  // The notifications Allow: the system's own prompt, and the Me switch on
+  // only if the system said yes.
+  private async allowNotifyFromOnboarding(): Promise<void> {
+    await this.ensureNotificationPermission();
+    if (!(await this.notificationsEnabled())) return;
+    this.notifyReceived = true;
+    this.onbNotifyAllowed = true;
+    await this.deviceSettings.setNotifyReceived(getContext(this) as common.UIAbilityContext, true);
+  }
+
+  private async notificationsEnabled(): Promise<boolean> {
+    try {
+      return await notificationManager.isNotificationEnabled();
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // The sheet goes only by Done or Disagree: a swipe down, a tap outside or
+  // back never close it. Back on the consent step goes back to the welcome.
+  private onOnboardingWillDismiss = (action: DismissSheetAction): void => {
+    if (action.reason === DismissReason.PRESS_BACK && this.onboardingStep === ONB_CONSENT) {
+      this.onboardingStep = ONB_WELCOME;
+    }
+  };
+
+  @Builder
+  onboardingContent() {
+    OnboardingSheet({
+      step: $onboardingStep,
+      accent: this.accent(),
+      accentTint: this.accentTint(),
+      clipboardAllowed: this.onbClipboardAllowed,
+      notifyAllowed: this.onbNotifyAllowed,
+      onPolicy: () => { this.openPrivacyPolicy(); },
+      onAgree: () => { void this.agreeToPrivacy(); },
+      onDisagree: () => { this.declinePrivacy(); },
+      onAllowClipboard: () => { void this.allowClipboardFromOnboarding(); },
+      onAllowNotify: () => { void this.allowNotifyFromOnboarding(); },
+      onDone: () => { this.onboardingShown = false; },
+    })
+  }
+
   // Local notifications need the user's say-so, asked for once at start so
   // the system's own dialog doesn't pop up in the middle of a pairing.
   private async ensureNotificationPermission(): Promise<void> {
@@ -2086,8 +2384,6 @@ struct Index {
       const ignore: WantAgent = await this.pairingWantAgent(context, PAIRING_ACTION_IGNORE, requester, 22);
       // Answered, or expired, while the agents were being made.
       if (this.pendingPairingConn !== conn) return;
-      const claimed: string | null = this.peerName(requester, conn.peerName);
-      const who: string = claimed !== null ? claimed : this.str($r('app.string.pairing_request_unnamed'));
       const request: notificationManager.NotificationRequest = {
         id: PAIRING_NOTIFICATION_ID,
         // A service reminder, not the default "other": that one is folded into
@@ -2096,11 +2392,11 @@ struct Index {
         content: {
           notificationContentType: notificationManager.ContentType.NOTIFICATION_CONTENT_BASIC_TEXT,
           normal: {
-            title: this.str($r('app.string.notif_pairing_title')),
-            text: this.str($r('app.string.notif_pairing_text'), who),
+            title: this.pairingRequestTitle(requester, conn.peerName),
+            text: this.str($r('app.string.pairing_request_warning')),
             // The name is whatever that device chose; the fingerprint comes
             // from its id, so the two are shown together.
-            additionalText: this.str($r('app.string.pairing_request_id_line'), deviceFingerprint(requester)),
+            additionalText: this.str($r('app.string.pairing_request_fingerprint_line'), deviceFingerprint(requester)),
           },
         },
         wantAgent: open,
@@ -2449,17 +2745,6 @@ struct Index {
     this.log(`unblocked ${shortDeviceId(deviceId)}`);
   }
 
-  // Copies another device's id, from its card menu or detail screen.
-  async copyPeerDeviceId(deviceId: string): Promise<void> {
-    try {
-      const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, deviceId);
-      await pasteboard.getSystemPasteboard().setData(data);
-      this.noteOwnClipboardWrite([textPrint(deviceId)]);
-    } catch (e) {
-      promptAction.showToast({ message: $r('app.string.toast_copy_failed') });
-    }
-  }
-
   // Recomputes the QR/manual pairing payload - called whenever ownDeviceId,
   // tailscaleIp or the device name changes, since the QR code needs to
   // reflect whichever is current rather than whatever was true when the
@@ -2489,14 +2774,11 @@ struct Index {
     this.noticeOnOpen = await this.deviceSettings.getNoticeNewCopies(context);
     this.notifyReceived = await this.deviceSettings.getNotifyReceived(context);
     this.autoCaptureWanted = await this.deviceSettings.getAutoCapture(context);
+    // Clipboard access is asked for by the first-launch sheet's permissions
+    // step, and after that only by the switch in Me. Before the policy is
+    // agreed to, not even checked.
+    if (!this.privacyAgreed) return;
     this.autoCapture = this.autoCaptureWanted && isPasteboardReadGranted();
-    // First run: ask for clipboard access once, with the reason from
-    // module.json5. A refusal is not asked again at every start; the switch
-    // in Me asks when it is turned on.
-    if (this.autoCaptureWanted && !this.autoCapture && !(await this.deviceSettings.getPasteboardAsked(context))) {
-      await this.deviceSettings.setPasteboardAsked(context, true);
-      this.autoCapture = await requestPasteboardRead(context);
-    }
     void this.captureOnOpen();
     // onPageShow has usually already run by now using the default (on), so
     // settle the hint against the real setting.
@@ -2527,14 +2809,20 @@ struct Index {
   }
 
   // Sends what was copied in another app, by itself, when ClipLink comes
-  // forward - the one moment HarmonyOS lets it (READ_PASTEBOARD, in use only;
-  // nothing is read in the background). Only if the user wants it and the
+  // forward or while it is in front (a copy beside it: the watcher's callback
+  // in startServices) - the moments HarmonyOS lets it (READ_PASTEBOARD, in use
+  // only; nothing is read in the background). Only if the user wants it and the
   // system has granted it; only if the clipboard has changed since the last
   // look (getChangeCount needs no permission, and the last look is saved, so a
   // restart does not send the same copy again); and not before the key and the
   // sync engine exist - startup calls this again when they do.
   private async captureOnOpen(): Promise<void> {
-    if (!this.appVisible || !this.autoCaptureWanted || this.captureBusy) return;
+    if (this.captureBusy) {
+      // Copied again while the last copy was still going out: sent after it.
+      this.captureQueued = true;
+      return;
+    }
+    if (!this.appVisible || !this.autoCaptureWanted) return;
     if (this.syncManager === null || this.ownDeviceId.length === 0) return;
     if (!isPasteboardReadGranted() || !this.watcher.hasUnseenChange()) return;
     this.captureBusy = true;
@@ -2544,6 +2832,11 @@ struct Index {
       read = await this.syncClipboard('auto');
     } finally {
       this.captureBusy = false;
+    }
+    if (this.captureQueued) {
+      this.captureQueued = false;
+      void this.captureOnOpen();
+      return;
     }
     // A read that failed left the change unseen (and its hint up): tried once
     // more a moment later, rather than the copy being lost until a Paste tap.
@@ -2568,8 +2861,8 @@ struct Index {
 
   private async setNotifyReceived(value: boolean): Promise<void> {
     this.notifyReceived = value;
-    // Asked for at start already; this is the second chance for someone who
-    // said no then and has turned the option on now.
+    // Asked for at start (or in the first-launch sheet) already; this is the
+    // second chance for someone who said no then and has turned it on now.
     if (value) void this.ensureNotificationPermission();
     const context = getContext(this) as common.UIAbilityContext;
     await this.deviceSettings.setNotifyReceived(context, value);
@@ -2622,7 +2915,8 @@ struct Index {
   private confirmClearPassphrase(): void {
     this.getUIContext().showAlertDialog({
       title: $r('app.string.dialog_clear_passcode_title'),
-      message: $r('app.string.dialog_clear_passcode_message'),
+      // Title only: message is required by the type, empty shows no body.
+      message: '',
       primaryButton: { value: $r('app.string.common_cancel'), action: () => {} },
       secondaryButton: { value: $r('app.string.common_clear'), fontColor: $r('sys.color.warning'), action: () => { void this.clearPassphrase(); } },
     });
@@ -2637,7 +2931,12 @@ struct Index {
       await this.passphraseKeyStore.clearPassphrase(context);
       this.passcodeChanging = false;
       this.passphraseInput = '';
-      await this.refreshPassphraseState();
+      // On with no passcode means nothing: the switch goes off with it.
+      if (this.autoConnectOn) {
+        await this.applyAutoConnect(false);
+      } else {
+        await this.refreshPassphraseState();
+      }
     } catch (e) {
       const be = e as BusinessError;
       promptAction.showToast({ message: this.str($r('app.string.toast_passcode_clear_failed'), `${be.message ?? e}`), duration: 3000 });
@@ -2649,7 +2948,7 @@ struct Index {
       title: $r('app.string.dialog_clear_history_title'),
       message: $r('app.string.dialog_clear_history_message'),
       primaryButton: { value: $r('app.string.common_cancel'), action: () => {} },
-      secondaryButton: { value: $r('app.string.common_clear'), fontColor: $r('sys.color.warning'), action: () => { void this.clearSyncedHistory(); } },
+      secondaryButton: { value: $r('app.string.common_clear_all'), fontColor: $r('sys.color.warning'), action: () => { void this.clearSyncedHistory(); } },
     });
   }
 
@@ -2814,13 +3113,57 @@ struct Index {
       if (!stored) return; // cleared while deriving - the Clear stands
       this.passphraseInput = '';
       this.passcodeChanging = false;
-      await this.refreshPassphraseState();
+      // The passcode Auto connect asked for: now it can go on.
+      if (this.autoConnectAsking) {
+        this.autoConnectAsking = false;
+        await this.applyAutoConnect(true);
+      } else {
+        await this.refreshPassphraseState();
+      }
     } catch (e) {
       const be = e as BusinessError;
       promptAction.showToast({ message: this.str($r('app.string.toast_passcode_set_failed'), `${be.message ?? e}`), duration: 3000 });
     } finally {
       this.settingPassphrase = false;
     }
+  }
+
+  // Auto connect's switch flipped (see identity/AutoConnect.ets).
+  private onAutoConnectToggle(turnOn: boolean): void {
+    switch (autoConnectStep(turnOn, this.hasPassphrase)) {
+      case 'enable':
+        void this.applyAutoConnect(true);
+        break;
+      case 'ask-passcode':
+        this.passphraseInput = '';
+        this.autoConnectAsking = true;
+        break;
+      default:
+        this.endPasscodeEdit();
+        void this.applyAutoConnect(false);
+        break;
+    }
+  }
+
+  // Stores the switch and makes the proofs follow it: off, beacons and
+  // handshakes carry no proof and no beacon is auto-trusted.
+  private async applyAutoConnect(on: boolean): Promise<void> {
+    this.autoConnectOn = on;
+    this.passphraseKeyStore.enabled = on;
+    try {
+      await this.deviceSettings.setAutoConnect(getContext(this) as common.UIAbilityContext, on);
+    } catch (e) {
+      netLog(`auto connect: could not store ${on}: ${JSON.stringify(e)}`);
+    }
+    await this.refreshPassphraseState();
+  }
+
+  // Leaves a passcode being typed: a new one (Change) or the first one the
+  // switch asked for (which leaves the switch off).
+  private endPasscodeEdit(): void {
+    this.passcodeChanging = false;
+    this.autoConnectAsking = false;
+    this.passphraseInput = '';
   }
 
   // Mirrors Program.cs's auto-trust block in discovery.PeerDiscovered: if
@@ -2830,6 +3173,7 @@ struct Index {
   // for the same reason Windows does: UDP broadcasts loop back to the
   // sender on localhost.
   private async maybeAutoTrustViaPassphrase(beacon: PeerBeacon): Promise<void> {
+    if (!this.autoConnectOn) return; // Auto connect off: as if no passcode were set
     if (beacon.deviceId === this.ownDeviceId) return;
     if (this.isBlockedNow(beacon.deviceId)) return; // a blocked device is never auto-trusted
     if (beacon.proof === null) return;
@@ -2918,6 +3262,12 @@ struct Index {
     }
   }
 
+  // How a scan or a pairing link went (it used to be a line under the old
+  // tiles): a toast, as for Enter address.
+  private pairingToast(message: string): void {
+    promptAction.showToast({ message: message, duration: 3500 });
+  }
+
   async scanToPair(): Promise<void> {
     const context = getContext(this) as common.UIAbilityContext;
     try {
@@ -2929,7 +3279,7 @@ struct Index {
         // user canceled the scan - routine, not an error
         return;
       }
-      this.scanStatus = this.str($r('app.string.scan_failed'), `${be.message}`);
+      this.pairingToast(this.str($r('app.string.scan_failed'), `${be.message}`));
     }
   }
 
@@ -2948,7 +3298,7 @@ struct Index {
     const scannedKey: string = pairingInfo !== null && typeof pairingInfo.PublicKey === 'string' ? pairingInfo.PublicKey : '';
     const publicKey = scannedKey.length > 0 ? scannedKey : text;
     if (publicKey.length === 0) {
-      this.scanStatus = this.str($r('app.string.scan_empty'));
+      this.pairingToast(this.str($r('app.string.scan_empty')));
       return;
     }
     const address: string | undefined = pairingInfo !== null && typeof pairingInfo.Address === 'string' ? pairingInfo.Address : undefined;
@@ -2956,13 +3306,13 @@ struct Index {
     const sentName: string | undefined = pairingInfo !== null ? pairingInfo.Name : undefined;
     const scannedName: string | null = typeof sentName === 'string' ? normalizeDeviceName(sentName) : null;
     if (address === undefined) {
-      this.scanStatus = this.str($r('app.string.scan_no_address'), this.peerLabel(publicKey, scannedName));
+      this.pairingToast(this.str($r('app.string.scan_no_address'), this.peerLabel(publicKey, scannedName)));
       return;
     }
     const candidates = this.addressCandidatesFor(publicKey, address);
-    this.scanStatus = this.str($r('app.string.scan_connecting'), candidates[0]);
+    this.pairingToast(this.str($r('app.string.scan_connecting'), candidates[0]));
     const dial = await this.connectToFirstReachable(candidates, TCP_PORT);
-    this.scanStatus = this.pairingOutcomeMessage(dial);
+    this.pairingToast(this.pairingOutcomeMessage(dial));
   }
 
   // A scanner read another device's pairing QR code and opened ClipLink with
@@ -2974,13 +3324,11 @@ struct Index {
     if (this.ownDeviceId.length === 0) return;
     const link: string | null = takePendingPairingLink();
     if (link === null) return;
-    if (this.meScreen !== 'pairing') {
-      this.openPairingFromDevices();
-    }
+    this.openPairing();
     try {
       await this.pairFromScanned(link);
     } catch (e) {
-      this.scanStatus = this.str($r('app.string.scan_failed'), `${(e as BusinessError).message}`);
+      this.pairingToast(this.str($r('app.string.scan_failed'), `${(e as BusinessError).message}`));
     }
   }
 
@@ -3033,15 +3381,31 @@ struct Index {
     this.noteOwnClipboardWrite([textPrint(payload)]);
   }
 
-  async copyDeviceId(): Promise<void> {
-    if (this.ownDeviceId.length === 0) return;
+  // The pairing link (what the QR encodes) through the system share sheet:
+  // opened on the other device it starts ClipLink's pairing, or the website.
+  async sharePairingLink(): Promise<void> {
+    if (this.myPairingPayload.length === 0) return;
+    const ui: UIContext = this.getUIContext();
     try {
-      const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, this.ownDeviceId);
-      await pasteboard.getSystemPasteboard().setData(data);
-      this.noteOwnClipboardWrite([textPrint(this.ownDeviceId)]);
+      const context = ui.getHostContext() as common.UIAbilityContext;
+      await this.showShareSheet(context, { utd: 'general.plain-text', content: wrapPairingLink(this.myPairingPayload) });
     } catch (e) {
-      promptAction.showToast({ message: $r('app.string.toast_copy_failed') });
+      try {
+        ui.getPromptAction().showToast({ message: $r('app.string.toast_share_sheet_failed') });
+      } catch (toastError) {
+        // Nothing left to tell the user with.
+      }
     }
+  }
+
+  // A Nearby row's Pair: the same trust-and-dial as a scanned QR's device.
+  private pairWithNearby(deviceId: string): void {
+    const beacon: PeerBeacon | undefined = this.receivedBeacons.find((b: PeerBeacon) => b.deviceId === deviceId);
+    if (beacon !== undefined) void this.trustAndConnect(beacon);
+  }
+
+  private nearbyPeers(): NearbyPeer[] {
+    return this.nearbyMemo.get(this.receivedBeacons, this.trustedDevices, this.blockedDevices, this.ownDeviceId);
   }
 
   // After this app writes to the clipboard, the clipboard holds OUR data -
@@ -3077,11 +3441,12 @@ struct Index {
   // skipped) - without touching this device's clipboard. A cancelled picker says
   // nothing.
   private async pickAndSyncFiles(): Promise<void> {
+    if (!this.privacyAgreed) return;
     const context = getContext(this) as common.UIAbilityContext;
     let uris: string[] = [];
     try {
       const options: picker.DocumentSelectOptions = new picker.DocumentSelectOptions();
-      options.maxSelectNumber = 50; // as for a share (module.json5)
+      options.maxSelectNumber = 100; // as for a share (module.json5), the history cap
       uris = await new picker.DocumentViewPicker(context).select(options);
     } catch (e) {
       this.log(`file picker: ${JSON.stringify(e)}`);
@@ -3093,6 +3458,8 @@ struct Index {
   }
 
   async onPasteButtonClick(result: PasteButtonOnClickResult) {
+    // Paste is on screen a moment before the first-launch sheet rises over it.
+    if (!this.privacyAgreed) return;
     if (result !== PasteButtonOnClickResult.SUCCESS) {
       return; // the system did not grant the read: nothing was read, so nothing to say
     }
@@ -3195,10 +3562,13 @@ struct Index {
   // Something this device originated - a PasteButton read, or something
   // shared to ClipLink: signed, sent to every connected peer, recorded, and
   // listed. A file's bytes must already be in FileStore under its hash.
-  private async recordLocalEntry(type: string, content: string): Promise<void> {
+  // batch: set when this entry goes out with others from one action (see
+  // EntryBatch.ets); outside the signature, so added after signing.
+  private async recordLocalEntry(type: string, content: string, batch: EntryBatch | null = null): Promise<void> {
     const identity = new DeviceIdentity();
     const myDeviceId = await identity.getPublicKeyBase64();
     const entry = await signEntry(identity, content, type, myDeviceId);
+    if (batch !== null) entry.Batch = batch;
     await this.syncManager?.broadcastEntry(entry);
     await primeContentKeys([entry]);
 
@@ -3249,16 +3619,19 @@ struct Index {
     const sent: Set<string> = new Set<string>();
     let files = 0;
     let texts = 0;
-    let tooLarge = 0;
     let folders = 0;
     let unreadable = 0;
     let own = 0;
+    // Two passes: everything is read in and checked for repeats first, so
+    // the items that do go out know how many went out together (their Batch,
+    // which lets a receiver put them on its clipboard as one).
+    const outgoing: OutgoingItem[] = [];
     for (const shared of batch) {
       try {
         if (shared.kind === 'text' && shared.text !== undefined) {
           const print: string = textPrint(shared.text);
           if (!newest.has(print) && !sent.has(print)) {
-            await this.recordLocalEntry('text', shared.text);
+            outgoing.push({ type: 'text', content: shared.text });
             sent.add(print);
           }
           texts++;
@@ -3271,12 +3644,10 @@ struct Index {
           const print: string | null = filePrint(hash);
           if (print === null || (!newest.has(print) && !sent.has(print))) {
             const payload: FilePayload = { FileName: shared.fileName ?? 'file', FileHash: hash, FileSize: size };
-            await this.recordLocalEntry('file', JSON.stringify(payload));
+            outgoing.push({ type: 'file', content: JSON.stringify(payload) });
             if (print !== null) sent.add(print);
           }
           files++;
-        } else if (shared.reason === 'too-large') {
-          tooLarge++;
         } else if (shared.reason === 'folder') {
           folders++;
         } else if (shared.reason === 'own') {
@@ -3296,35 +3667,30 @@ struct Index {
         }
       }
     }
-    netLog(`share: files=${files} texts=${texts} tooLarge=${tooLarge} folders=${folders} unreadable=${unreadable} own=${own}`);
+    const tags: (EntryBatch | null)[] = batchTags(outgoing.length, newBatchId(), MAX_HISTORY_ITEMS);
+    for (let i = 0; i < outgoing.length; i++) {
+      try {
+        await this.recordLocalEntry(outgoing[i].type, outgoing[i].content, tags[i]);
+      } catch (e) {
+        netLog(`share: could not send a ${outgoing[i].type}: ${JSON.stringify(e)}`);
+        if (outgoing[i].type === 'file') files--; else texts--;
+        unreadable++;
+      }
+    }
+    netLog(`share: files=${files} texts=${texts} folders=${folders} unreadable=${unreadable} own=${own}`);
     const count = this.syncManager?.connectionCount ?? 0;
     // The new cards are on screen (the Synced tab is shown, below), and the Devices
     // tab already says nobody is connected, so a plain success - connected or not -
     // needs no toast: only something skipped, or nothing shared, does.
-    if (files + texts === 0 || tooLarge + folders + unreadable + own > 0) {
+    if (files + texts === 0 || folders + unreadable + own > 0) {
       promptAction.showToast({
-        message: shareOutcomeMessage(getContext(this), files, texts, tooLarge, folders, unreadable, own, count),
+        message: shareOutcomeMessage(getContext(this), files, texts, folders, unreadable, own, count),
         duration: 3000,
       });
     }
     // Show where it went, unless that would pull the user out of pairing.
-    if (files + texts > 0 && this.meScreen !== 'pairing') {
+    if (files + texts > 0 && !this.pairingOpen) {
       this.currentTabIndex = 0;
-    }
-  }
-
-  async runSelfTest() {
-    try {
-      const identity = new DeviceIdentity();
-      await identity.getPublicKeyBase64();
-      const testBytes = new Uint8Array([1, 2, 3]);
-      await identity.sign(testBytes);
-      const context = getContext(this) as common.UIAbilityContext;
-      await this.trustStore.isTrusted(context, 'self-test-probe');
-      promptAction.showToast({ message: $r('app.string.toast_self_test_passed') });
-    } catch (e) {
-      const be = e as BusinessError;
-      promptAction.showToast({ message: this.str($r('app.string.toast_self_test_failed'), `${be.message ?? e}`) });
     }
   }
 
@@ -3375,14 +3741,37 @@ struct Index {
   // SPLIT_MIN_WIDTH_VP). Read from windowWidthVp/windowHeightVp, which the
   // window's size listener keeps, so rotating or resizing re-lays the page out.
   isSplitLayout(): boolean {
-    return this.windowWidthVp >= SPLIT_MIN_WIDTH_VP && this.windowHeightVp > 0 &&
+    return this.contentWidthVp() >= SPLIT_MIN_WIDTH_VP && this.windowHeightVp > 0 &&
       this.windowHeightVp / this.windowWidthVp <= SPLIT_MAX_ASPECT;
+  }
+
+  // Whether the wide window's sidebar holds the tabs and the devices, in place
+  // of the floating tab bar and the device chips (see ShellLayout).
+  sidebarShown(): boolean {
+    return sidebarShown(this.windowWidthVp);
+  }
+
+  // The width the pages have beside the sidebar (the whole window without it).
+  contentWidthVp(): number {
+    return contentWidthVp(this.windowWidthVp);
+  }
+
+  // The room every page leaves at the bottom for the navigation: the floating
+  // tab pill's, or a little air when the sidebar has replaced it. Constant
+  // within a layout, so no content offset animates.
+  tabPillClearance(): number {
+    return bottomNavClearance(this.sidebarShown());
+  }
+
+  // The Synced list's: the same plus the paste dock above it.
+  syncedBottomClearance(): number {
+    return syncedBottomClearance(this.sidebarShown());
   }
 
   // How far the divider of a split can be dragged: neither pane narrower than
   // SPLIT_PANE_MIN_VP.
   splitPaneRange(): NavBarWidthRangeOptions {
-    return { minWidth: SPLIT_PANE_MIN_VP, maxWidth: Math.max(SPLIT_PANE_MIN_VP, this.windowWidthVp - SPLIT_PANE_MIN_VP) };
+    return { minWidth: SPLIT_PANE_MIN_VP, maxWidth: Math.max(SPLIT_PANE_MIN_VP, this.contentWidthVp() - SPLIT_PANE_MIN_VP) };
   }
 
   // The Synced grid's columns: two on a phone, and on anything wider as many
@@ -3390,17 +3779,18 @@ struct Index {
   // so it follows a divider being dragged or the window being resized), shared
   // out evenly. (The OS's repeat(auto-fill, track) form of columnsTemplate
   // also counts columns by width, but leaves the remainder empty at the edge.)
-  syncedGridColumns(): string {
-    if (this.syncedPaneWidthVp < SPLIT_MIN_WIDTH_VP) return '1fr 1fr';
-    const columns: number = Math.max(2, Math.min(8, Math.floor((this.syncedPaneWidthVp - 32 + 10) / (SYNCED_GRID_TRACK_VP + 10))));
-    return Array<string>(columns).fill('1fr').join(' ');
+  // The cards' WaterFlow section is laid out in this many (see
+  // syncedFlowSections).
+  syncedGridColumnCount(): number {
+    if (this.syncedPaneWidthVp < SPLIT_MIN_WIDTH_VP) return 2;
+    return Math.max(2, Math.min(8, Math.floor((this.syncedPaneWidthVp - 32 + 10) / (SYNCED_GRID_TRACK_VP + 10))));
   }
 
   // How many columns the Me page's sections go in: one on a phone, two at
   // medium widths, three on a wide window.
   meColumns(): number {
-    if (this.windowWidthVp < 600) return 1;
-    return this.windowWidthVp < 1100 ? 2 : 3;
+    if (this.contentWidthVp() < 600) return 1;
+    return this.contentWidthVp() < 1100 ? 2 : 3;
   }
 
   meColumnsTemplate(): string {
@@ -3409,7 +3799,8 @@ struct Index {
 
   // The width, in vp, of one pane of a split, as a fraction of the window.
   splitPaneWidthVp(fraction: number): number {
-    return Math.round(Math.max(SPLIT_PANE_MIN_VP, Math.min(this.windowWidthVp - SPLIT_PANE_MIN_VP, this.windowWidthVp * fraction)));
+    const width: number = this.contentWidthVp();
+    return Math.round(Math.max(SPLIT_PANE_MIN_VP, Math.min(width - SPLIT_PANE_MIN_VP, width * fraction)));
   }
 
   // The preview's item as a list of one (or none), for syncedPreviewPane.
@@ -3428,8 +3819,9 @@ struct Index {
   // The item the split layout's preview shows: the selected one if it is
   // still there, else the newest.
   previewItem(): SyncedItem | undefined {
-    const selected: SyncedItem | undefined = this.syncedItems.find((i: SyncedItem) => i.id === this.selectedItemId);
-    return selected !== undefined ? selected : this.syncedItems[0];
+    const shown: SyncedItem[] = this.filteredSyncedItems();
+    const selected: SyncedItem | undefined = shown.find((i: SyncedItem) => i.id === this.selectedItemId);
+    return selected !== undefined ? selected : shown[0];
   }
 
   // The outline that marks the card whose item the split's preview shows.
@@ -3595,19 +3987,7 @@ struct Index {
       const uris: Array<string> = await documentPicker.save({ newFileNames: [safeFileName(payload.FileName, 'file')] });
       if (uris.length === 0) return; // user canceled the picker
 
-      const srcFile = fs.openSync(fileStore.getPath(payload.FileHash), fs.OpenMode.READ_ONLY);
-      const destFile = fs.openSync(uris[0], fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
-      try {
-        const buffer = new ArrayBuffer(256 * 1024);
-        let bytesRead = fs.readSync(srcFile.fd, buffer);
-        while (bytesRead > 0) {
-          fs.writeSync(destFile.fd, buffer.slice(0, bytesRead) as ArrayBuffer);
-          bytesRead = fs.readSync(srcFile.fd, buffer);
-        }
-      } finally {
-        fs.closeSync(srcFile);
-        fs.closeSync(destFile);
-      }
+      await fileStore.saveCopyTo(payload.FileHash, uris[0]);
       // No toast: the file went through the system's picker.
     } catch (e) {
       promptAction.showToast({ message: $r('app.string.toast_save_file_failed') });
@@ -3753,9 +4133,9 @@ struct Index {
   }
 
   // Width over height of a picture, read from its header - not from the
-  // decoded image - so a card has its final shape the moment it is built: a
-  // size that changes after layout makes the WaterFlow lay everything out
-  // again (see syncedGridCard). 1 when it can't be told. Kept per item.
+  // decoded image - so the preview places the picture (see
+  // detailPicturePlace and pictureFlight) before it decodes. 1 when it can't
+  // be told. Kept per item.
   private pictureRatios: Map<string, number> = new Map<string, number>();
 
   private pictureRatio(item: SyncedItem): number {
@@ -3981,7 +4361,10 @@ struct Index {
   // move while the menu is still opening waits for it to finish: then the
   // menu closes and the card goes to the finger, as other apps do.
   private menuDrag(item: SyncedItem, event: GestureEvent): void {
-    const pointerId: number = event.fingerList.length > 0 ? event.fingerList[0].id : 0;
+    // The list can hold empty slots (seen on the phone: length 1, [0]
+    // undefined), so the first real finger is the one taken.
+    const finger: FingerInfo | undefined = (event.fingerList ?? []).find((f: FingerInfo | undefined) => f !== undefined);
+    const pointerId: number = finger !== undefined ? finger.id : 0;
     if (this.menuOpenKey === item.id) {
       this.startMenuDrag(item, pointerId);
     } else {
@@ -4027,8 +4410,14 @@ struct Index {
     const dragInfo: dragController.DragInfo = { pointerId: pointerId };
     if (data !== null) dragInfo.data = data;
     const dragItem: DragItemInfo = { pixelMap: preview, extraInfo: item.preview };
-    this.getUIContext().getDragController().executeDrag(dragItem, dragInfo)
-      .catch((e: BusinessError) => { netLog(`card drag failed: ${e.code} ${e.message}`); });
+    // executeDrag throws, rather than rejecting, when a drag is already under
+    // way ("only one drag is allowed at the same time"), so both are caught.
+    try {
+      this.getUIContext().getDragController().executeDrag(dragItem, dragInfo)
+        .catch((e: BusinessError) => { netLog(`card drag failed: ${e.code} ${e.message}`); });
+    } catch (e) {
+      netLog(`card drag not started: ${(e as BusinessError).code} ${(e as BusinessError).message}`);
+    }
   }
 
   // Builds the UnifiedData payload a card's onDragStart hands to the
@@ -4084,12 +4473,7 @@ struct Index {
   }
 
   openItemDetail(item: SyncedItem): void {
-    this.imageZoomScale = 1;
-    this.imageZoomBase = 1;
-    this.imageOffsetX = 0;
-    this.imageOffsetY = 0;
-    this.imageOffsetBaseX = 0;
-    this.imageOffsetBaseY = 0;
+    this.resetZoom();
     // Set BEFORE the push, not inside animateTo like the old selectedItemId
     // assignment was - the 'itemDetail' NavDestination's builder (see
     // syncedPageMap) reads this synchronously the moment the push mounts
@@ -4124,16 +4508,18 @@ struct Index {
     // A second back while it closes: it is already on its way.
     if (this.itemZoom.closing) return;
     const item: SyncedItem | undefined = this.syncedItems.find(i => i.id === this.selectedItemId);
-    this.imageZoomScale = 1;
-    this.imageOffsetX = 0;
-    this.imageOffsetY = 0;
     // Back onto the card that shows it: its own, or - when the same content
     // came in again while it was open - the newer twin's, which is the one
     // the list draws (see foldTwins).
     const cardId: string = item !== undefined ? this.drawnTwinOf(item.id) : '';
+    // The picture flies from where it is on screen, zoomed or not, so a zoomed
+    // picture doesn't snap back to its fitted size first. Measured before the
+    // zoom resets (the placed picture is hidden while it flies).
+    const flight: PictureFlight | null = item !== undefined && this.isPictureItem(item) ? this.pictureFlight(item, cardId, true) : null;
+    this.resetZoom();
     this.closeZoom(this.itemZoom, 'item', cardId.length > 0 ? this.cardDomId(cardId) : '', SYNCED_PANE_DOM_ID,
       this.syncedPaneWidthVp, this.syncedPaneHeightVp,
-      item !== undefined && this.isPictureItem(item) ? this.pictureFlight(item, cardId) : null,
+      flight,
       (shown: number) => { this.detailBackdrop = shown; },
       () => {
         if (this.syncedNavStack.size() > 1) this.syncedNavStack.pop(false);
@@ -4180,21 +4566,30 @@ struct Index {
     return item.type === 'image' ? `data:image/png;base64,${item.content}` : this.imagePreviewUri(item) as string;
   }
 
-  // Where a picture card's picture flies from, and where to: the grid card's
-  // picture, fitted whole into its box, or the list card's square chip; and
-  // the preview's own place for it (detailPicturePlace).
-  private pictureFlight(item: SyncedItem, cardItemId: string = item.id): PictureFlight {
-    const ratio: number = this.pictureRatio(item);
-    const grid: boolean = this.syncedViewMode !== 'list';
-    return new PictureFlight(this.cardPicDomId(cardItemId), this.cardPartDomId(cardItemId), ratio, grid,
-      grid ? (ratio >= 1 / 3 ? 12 : 0) : 44 / 3.2, this.detailPicturePlace(item));
+  // Where a picture flies from, and where to: its tile's picture, and the
+  // preview's own place for it (detailPicturePlace). A picture's card is its tile in the "Files & media" strip, which crops it
+  // to a square (ImageFit.Cover) as the flying picture does while its box is
+  // square. The tile has no footer, so nothing is pictured but the picture.
+  // zoomed: the preview end is the picture as zoomed now, not its fitted place.
+  private pictureFlight(item: SyncedItem, cardItemId: string = item.id, zoomed: boolean = false): PictureFlight {
+    const place: ZoomRect = this.detailPicturePlace(item);
+    return new PictureFlight(this.cardPicDomId(cardItemId), this.cardPartDomId(cardItemId), this.pictureRatio(item),
+      stripTileRadiusVp(this.sidebarShown()), zoomed ? this.zoomedPlace(place) : place);
+  }
+
+  // Where a placed picture is drawn with its zoom: scaled about its centre,
+  // then moved by its offset.
+  private zoomedPlace(place: ZoomRect): ZoomRect {
+    const w: number = place.w * this.imageZoomScale;
+    const h: number = place.h * this.imageZoomScale;
+    return zoomRect(place.x + place.w / 2 + this.imageOffsetX - w / 2, place.y + place.h / 2 + this.imageOffsetY - h / 2, w, h);
   }
 
   // Where the one-column preview draws a picture (see picturePlace): between
   // its title bar and the tab pill, on the Synced page.
   private detailPicturePlace(item: SyncedItem): ZoomRect {
     return picturePlace(this.pictureRatio(item), this.syncedPaneWidthVp, this.syncedPaneHeightVp,
-      this.detailContentTop(), this.bottomInsetVp + this.TAB_PILL_CLEARANCE);
+      this.detailContentTop(), this.bottomInsetVp + this.tabPillClearance());
   }
 
   // Where a full view's content starts: below the status bar and its title bar.
@@ -4291,10 +4686,9 @@ struct Index {
       z.flying = false;
       return;
     }
-    // The grid card fits its picture whole into its box (ImageFit.Contain); the
-    // list card's chip crops it to a square, which is what the flying picture
-    // does too while its box is square (ImageFit.Cover).
-    z.picFrom = flight.contained ? containRect(pic, flight.ratio) : pic;
+    // The tile crops its picture to a square, as the flying picture does
+    // while its box is square (see PictureFlight).
+    z.picFrom = pic;
     z.picRadiusFrom = flight.radius;
     z.picTo = flight.place;
     if (!this.zoomShots.has(`${key}Pic`)) this.setShot(`${key}Pic`, this.shotOf(flight.picId));
@@ -4414,7 +4808,7 @@ struct Index {
   }
 
   private abandonDeviceClose(): void {
-    this.abandonClose(this.deviceZoom, 'device', () => { if (this.devicesNavStack.size() > 1) this.devicesNavStack.pop(false); });
+    this.abandonClose(this.deviceZoom, 'device', () => { this.popDeviceDetail(); });
   }
 
   // Puts a zoom back at rest, with its pictures let go.
@@ -4448,20 +4842,11 @@ struct Index {
   // for why: that used to only "live update" incidentally, as a side
   // effect of being called inside the same @Builder that also reads
   // connectedCount.
-  // Every activity-log line goes through here so each one carries a
-  // wall-clock time to the second. The log was previously bare strings
-  // with no time at all, which made it useless for working out the order
-  // or spacing of events.
+  // Connection, trust and pairing events, for `hdc shell hilog` (there is no
+  // in-app activity log any more). Straight to hilog: this must never call
+  // this.log(), which would recurse forever.
   private log(message: string): void {
-    const d = new Date();
-    const hh = d.getHours().toString().padStart(2, '0');
-    const mm = d.getMinutes().toString().padStart(2, '0');
-    const ss = d.getSeconds().toString().padStart(2, '0');
-    // Writes syncLog DIRECTLY. This must never call this.log() - doing so
-    // recurses forever and every caller dies of a stack overflow, which is
-    // precisely what silently killed connection registration and the paste
-    // button when the timestamp rewrite accidentally replaced this line.
-    this.syncLog = [`${hh}:${mm}:${ss}  ${message}`, ...this.syncLog].slice(0, 30);
+    netLog(message);
   }
 
   // Opens the website in the browser. A failure (no browser) is only logged:
@@ -4474,8 +4859,12 @@ struct Index {
 
   // Just the ids, in display order: all the Devices list's ForEach needs to
   // know is which rows exist and where - what a row shows is read live.
+  // Paired and blocked devices only: devices that are merely nearby are
+  // listed on the Pair a device screen, where they get paired.
   private deviceRowIds(): string[] {
-    return this.deviceRows().map((r: DeviceRow) => r.deviceId);
+    return this.deviceRows()
+      .filter((r: DeviceRow) => r.trusted || r.blocked)
+      .map((r: DeviceRow) => r.deviceId);
   }
 
   // The current state of one device, read at the moment a card's attribute
@@ -4607,12 +4996,13 @@ struct Index {
   }
 
   // The three dots on a card and on its detail screen: block it (or unblock
-  // it), and copy its id.
+  // it).
   private deviceMenuItems(deviceId: string): MenuElement[] {
     const blocked: boolean = this.liveRow(deviceId).blocked;
     const items: MenuElement[] = [];
     items.push({
       value: blocked ? $r('app.string.devices_unblock') : $r('app.string.devices_block'),
+      icon: blocked ? $r('app.media.ic_menu_unblock') : $r('app.media.ic_menu_block'),
       action: () => {
         tapHaptic();
         if (blocked) {
@@ -4621,10 +5011,6 @@ struct Index {
           this.confirmBlockDevice(deviceId);
         }
       },
-    });
-    items.push({
-      value: $r('app.string.devices_copy_id'),
-      action: () => { tapHaptic(); void this.copyPeerDeviceId(deviceId); },
     });
     return items;
   }
@@ -4635,7 +5021,7 @@ struct Index {
   deviceContextMenu(deviceId: string) {
     Menu() {
       ForEach(this.deviceMenuItems(deviceId), (element: MenuElement, index: number) => {
-        MenuItem({ content: element.value }).onClick(() => { element.action(); })
+        MenuItem({ content: element.value, startIcon: element.icon }).onClick(() => { element.action(); })
       }, (element: MenuElement, index: number) => `${index}`)
     }
   }
@@ -4647,8 +5033,12 @@ struct Index {
     // Set BEFORE the push: the destination's builder reads it the moment it mounts.
     this.openDeviceId = deviceId;
     // In the split the detail is already on screen: selecting is enough.
-    if (this.isSplitLayout()) return;
-    if (this.devicesNavStack.size() > 1) this.devicesNavStack.pop(false);
+    if (this.isSplitLayout()) {
+      // A device picked beside Pair a device: its detail takes the pane back.
+      this.closePairing();
+      return;
+    }
+    this.popDeviceDetail();
     // The same zoom as a Synced card's, with the device list behind blurred
     // and dimmed like the Synced list (see openItemDetail).
     this.prepareZoom(this.deviceZoom, 'device', this.deviceCardDomId(deviceId), DEVICES_PANE_DOM_ID,
@@ -4658,7 +5048,7 @@ struct Index {
   }
 
   closeDeviceDetail(): void {
-    if (this.devicesNavStack.size() <= 1) {
+    if (!this.deviceDetailShown()) {
       this.dropDeviceDetail();
       return;
     }
@@ -4666,11 +5056,22 @@ struct Index {
     this.closeZoom(this.deviceZoom, 'device', this.deviceCardDomId(this.openDeviceId), DEVICES_PANE_DOM_ID,
       this.devicesPaneWidthVp, this.devicesPaneHeightVp, null,
       (shown: number) => { this.deviceBackdrop = shown; },
-      () => { if (this.devicesNavStack.size() > 1) this.devicesNavStack.pop(false); });
+      () => { this.popDeviceDetail(); });
+  }
+
+  // Whether the one-column Devices stack has a device's detail on top (it can
+  // hold Pair a device instead).
+  private deviceDetailShown(): boolean {
+    const names: string[] = this.devicesNavStack.getAllPathName();
+    return names.length > 0 && names[names.length - 1] === 'deviceDetail';
+  }
+
+  private popDeviceDetail(): void {
+    if (this.deviceDetailShown()) this.devicesNavStack.pop(false);
   }
 
   private dropDeviceDetail(): void {
-    if (this.devicesNavStack.size() > 1) this.devicesNavStack.pop(false);
+    this.popDeviceDetail();
     this.deviceBackdrop = 0;
     this.endZoom(this.deviceZoom, 'device');
   }
@@ -4716,17 +5117,153 @@ struct Index {
     setTimeout(() => { this.freshStacks.delete(frontId); }, 2500);
   }
 
+  // ---- the device filter: Synced narrowed to one device ----
+
+  // The devices Synced can be narrowed to, in a fixed order (see
+  // DeviceSources.deviceSources), cached until the list, this device or the
+  // paired devices change.
+  private deviceSources(): string[] {
+    return this.deviceFilter.sources(this.syncedItems, this.ownDeviceId, this.trustedDevices,
+      (trusted: TrustedDevice[]): KnownDevice[] => trusted.map((t: TrustedDevice): KnownDevice => ({
+        id: t.publicKey,
+        name: t.name !== undefined && t.name.length > 0 ? t.name : null,
+        trusted: true,
+      })));
+  }
+
+  // The filter in effect: the chosen device while it is still a source, else All.
+  private activeDeviceFilter(): string {
+    return resolveDeviceFilter(this.syncedDeviceFilter, this.deviceSources());
+  }
+
+  // The Synced list narrowed to that device: the same array until the list or
+  // the filter changes, so the rows built from it (syncedRows) stay cached.
+  private filteredSyncedItems(): SyncedItem[] {
+    return this.deviceFilter.filtered(this.syncedItems, this.syncedDeviceFilter, this.deviceSources());
+  }
+
+  // That list as the "Files & media" strip's pictures and files (twins of an
+  // item before them dropped, as the cards drop theirs) and the cards' items.
+  private filesSplit(): FilesSplit<SyncedItem> {
+    return this.filesSplitMemo.split(this.filteredSyncedItems(),
+      (media: SyncedItem[]): SyncedItem[] => foldTwins<SyncedItem>(media, syncedItemKey));
+  }
+
+  // The strip shows only when the (narrowed) list has a picture or a file.
+  private filesShown(): boolean {
+    return this.filesSplit().media.length > 0;
+  }
+
+  // The grid's sections for what it draws now: written in the same pass that
+  // changes its FlowItems (this is read where the WaterFlow is built), so the
+  // counts always match them.
+  private syncedFlowSections(split: boolean): WaterFlowSections {
+    const keeper: FlowSectionsKeeper = split ? this.flowSectionsSplit : this.flowSectionsSingle;
+    return keeper.apply(flowSectionPlan(this.filesShown(), this.syncedRows().length, this.syncedGridColumnCount()));
+  }
+
+  // A WaterFlow only reads the changes made since it last looked, so the next
+  // one built here must start from an empty set of sections.
+  private resetFlowSections(split: boolean): void {
+    (split ? this.flowSectionsSplit : this.flowSectionsSingle).reset();
+  }
+
+  private toggleFilesCollapsed(): void {
+    tapHaptic();
+    const collapsed: boolean = !this.filesCollapsed;
+    if (this.reduceMotion) {
+      this.filesCollapsed = collapsed;
+    } else {
+      this.getUIContext().animateTo({ curve: curves.springMotion(0.3, 0.85) }, () => { this.filesCollapsed = collapsed; });
+    }
+  }
+
+  // A file tile's second line: "PDF · 2.4 MB", or the size alone.
+  private filesTileDetail(item: SyncedItem): string {
+    const size: string = formatFileSize(this.filePayloadOf(item)?.FileSize ?? 0);
+    const extension: string = this.cardExtensionText(item);
+    return extension.length > 0 ? `${extension} · ${size}` : size;
+  }
+
+  // Whether the device chips show under the Synced title: on a phone or a
+  // medium window, when there are two devices or more to choose between.
+  private chipsInBar(): boolean {
+    return !this.sidebarShown() && offersChoice(this.deviceSources());
+  }
+
+  private deviceOnline(deviceId: string): boolean {
+    void this.connectedCount;
+    void this.linkChanges;
+    return this.syncManager?.isProven(deviceId) ?? false;
+  }
+
+  // Keeps the chips' and sidebar's choices in step with what they are built
+  // from (a @Watch on each of those states), and puts the filter back to All
+  // once its device is no longer a source.
+  refreshDeviceChoices(): void {
+    const sources: string[] = this.deviceSources();
+    if (resolveDeviceFilter(this.syncedDeviceFilter, sources) !== this.syncedDeviceFilter) {
+      this.syncedDeviceFilter = ALL_DEVICES;
+      return; // its own @Watch comes back here
+    }
+    this.deviceFilter.refresh(sources, this.ownDeviceId, this.syncedDeviceFilter, {
+      labelOf: (id: string): string => this.sourceLabelFor(id),
+      onlineOf: (id: string): boolean => this.deviceOnline(id),
+    }, this.str($r('app.string.synced_filter_all')));
+  }
+
+  // A chip or a sidebar device row: Synced, narrowed to that device. The list
+  // changes in one animateTo, as when new cards join it (see showSynced).
+  private selectDeviceFilter(deviceId: string): void {
+    if (this.currentTabIndex !== SYNCED_TAB) this.currentTabIndex = SYNCED_TAB;
+    if (deviceId === this.syncedDeviceFilter) return;
+    tapHaptic();
+    if (this.reduceMotion) {
+      this.getUIContext().animateTo({ duration: 120, curve: Curve.EaseInOut }, () => { this.syncedDeviceFilter = deviceId; });
+    } else {
+      this.getUIContext().animateTo({ curve: curves.springMotion(0.3, 0.85) }, () => { this.syncedDeviceFilter = deviceId; });
+    }
+  }
+
+  // A sidebar tab row. Synced shows every device again; a tap on the tab that
+  // is showing goes back to its main screen, as on the tab bar.
+  private selectSidebarTab(index: number): void {
+    if (index === SYNCED_TAB) this.selectDeviceFilter(ALL_DEVICES);
+    if (index === this.lastShownTab) {
+      this.returnTabToMain(index, true);
+    } else {
+      this.currentTabIndex = index;
+    }
+  }
+
+  // ComponentContent slots do not follow a light/dark switch by themselves.
+  onColorModeChanged(): void {
+    this.deviceFilter.updateConfiguration();
+    this.pairingSlot?.updateConfiguration();
+  }
+
   // ---- stacks: the items one history batch brought, as one card ----
 
   // The rows of the Synced list: an ordinary card, or one stack standing for
   // the items of a batch (see SyncedRows.buildRows). Worked out again when the
   // list changes, and once for all the rows that ask.
   private syncedRows(): StackRow<SyncedItem>[] {
-    const items: SyncedItem[] = this.syncedItems;
+    // Narrowed to the chosen device first (the same array for as long as the
+    // list and the filter stay), so a twin from another device never hides a
+    // card of this one, and the cache below holds.
+    // Pictures and files are the strip's (see filesSplit): the cards are the
+    // rest, the same array while the narrowed list stays.
+    const items: SyncedItem[] = this.filesSplit().clips;
     if (items !== this.rowsSource) {
       this.rowsSource = items;
       // One card per content: a twin of a card above it is not drawn.
-      this.rowsCache = buildRows<SyncedItem>(foldTwins<SyncedItem>(items, syncedItemKey));
+      const shown: SyncedItem[] = foldTwins<SyncedItem>(items, syncedItemKey);
+      this.rowsItemCount = shown.length;
+      // A batch that also brought pictures or files announced their number
+      // too; those are in the strip, so such a stack forms only from the
+      // text that is here (no phantom layers that vanish when it settles).
+      const mixed: Set<string> = stripGroupIds<SyncedItem>(this.filteredSyncedItems());
+      this.rowsCache = buildRows<SyncedItem>(shown, (groupId: string): boolean => !mixed.has(groupId));
       this.rowsByFront = new Map<string, StackRow<SyncedItem>>();
       for (const row of this.rowsCache) this.rowsByFront.set(row.front.id, row);
     }
@@ -5035,7 +5572,7 @@ struct Index {
   @Builder
   syncedGridRow(item: SyncedItem) {
     StackedCard({
-      front: (chrome: StackChrome): void => { this.syncedGridCard(item, chrome) },
+      front: (chrome: StackChrome): void => { this.syncedGridTextCard(item, chrome) },
       behind: this.stackBehind(item.id),
       groupId: this.stackGroup(item.id),
       layerFill: this.stackLayerFill(),
@@ -5046,7 +5583,7 @@ struct Index {
   }
 
   // The list used to be filled only by live callbacks, so it came up empty
-  // after every restart even though up to 25 entries were saved (Android
+  // after every restart even though up to MAX_HISTORY_ITEMS (100) entries were saved (Android
   // rebuilds its list from history the same way). Needs ownDeviceId, to tell
   // this device's own entries from peers'.
   private async loadHistoryIntoList(): Promise<void> {
@@ -5335,7 +5872,7 @@ struct Index {
   private cardBodyText(item: SyncedItem): ResourceStr {
     if (this.syncedViewMode === 'list' || item.type !== 'text') return this.previewLabel(item);
     const full: string = item.content;
-    return full.length > 280 ? `${full.slice(0, 280)}...` : full;
+    return full.length > 280 ? `${full.slice(0, 280)}…` : full;
   }
 
   private chipKindFor(item: SyncedItem): string {
@@ -5379,7 +5916,12 @@ struct Index {
         // adapt.
         MenuItem({ content: $r('app.string.action_copy'), startIcon: $r('app.media.ic_menu_copy') }).onClick(() => { tapHaptic(); this.copyItemContent(item); })
       }
-      MenuItem({ content: $r('app.string.action_share'), startIcon: $r('app.media.ic_menu_share') }).onClick(() => { tapHaptic(); void this.shareItem(item); })
+      // The system share symbol, as on the detail page's title bar, so both
+      // places show the same Share.
+      MenuItem({
+        content: $r('app.string.action_share'),
+        symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.share')).fontColor([$r('sys.color.icon_primary')])
+      }).onClick(() => { tapHaptic(); void this.shareItem(item); })
       if (item.type !== 'text') {
         // Files and pictures alike (a picture saves as a file, through the
         // same picker, not to the gallery). Same shape as the preview title bar's Open button
@@ -5423,8 +5965,8 @@ struct Index {
 
   // The solid colored tile with a type's glyph, never a thumbnail - a
   // picture gets the image glyph (see chipKindFor). Alone, it is what the
-  // grid cards' footer uses (see syncedCardFooter); a grid file card draws
-  // the same tile with its kind of file's own glyph (see syncedGridFileCard).
+  // grid cards' footer uses (see syncedCardFooter); a file tile draws the
+  // same tile with its kind of file's own glyph (see StripFileFace).
   @Builder
   typeGlyphTile(item: SyncedItem, size: number) {
     Stack() {
@@ -5449,7 +5991,7 @@ struct Index {
   // (see cardBylineText) on the left, a file's extension on the right, and
   // a stack's "+N" count after it. Only the glyph and the extension differ
   // between kinds. The tile fixes the row's height, so a card is the same
-  // size from its first layout whatever kind it is (see syncedGridCard).
+  // size from its first layout whatever kind it is (see syncedGridTextCard).
   @Builder
   syncedCardFooter(item: SyncedItem, chrome: StackChrome) {
     Row({ space: 6 }) {
@@ -5491,74 +6033,57 @@ struct Index {
 
   @Builder
   syncedItemCard(item: SyncedItem, chrome: StackChrome) {
+    // Every card is a text item's: pictures and files are the strip's tiles
+    // (see filesTile).
     Row({ space: 12 }) {
-      // In a Stack only to carry the id a picture's flight starts from.
-      Stack() {
-        this.typeChip(item, 44)
-      }
-      .id(this.cardPicDomId(item.id))
+      this.typeChip(item, 44)
 
       Column({ space: 3 }) {
-        // A picture is its own content (the thumbnail beside it), so no
-        // name or caption - a file with nothing to preview keeps its name.
-        if (this.chipKindFor(item) !== 'image') {
-          if (this.looksLikeOpaqueData(item.preview)) {
-            // Machine noise: label what it is, then show a short fragment
-            // rather than two lines of characters nobody can read. The full
-            // value is still one tap away in the detail view.
-            Text(item.type === 'file' ? $r('app.string.item_file') : $r('app.string.item_encoded_data'))
-              .fontSize(14)
-              .fontColor($r('sys.color.font_primary'))
-              .fontWeight(FontWeight.Medium)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-            Text(item.preview.slice(0, 24))
-              .fontSize(11)
-              .fontColor($r('sys.color.font_tertiary'))
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .wordBreak(WordBreak.BREAK_ALL)
-          } else {
-            Text(this.cardBodyText(item))
-              .fontSize(14)
-              // font_primary, not the type accent - a themed token that
-              // inverts with the background instead of a fixed accent that
-              // could land the same color as whatever is behind it.
-              .fontColor($r('sys.color.font_primary'))
-              .fontWeight(FontWeight.Medium)
-              // Grid cells are narrow but tall, so 2 lines truncated almost
-              // every note to an ellipsis. Show the body instead, capped so
-              // one long note can't grow a cell past itemConstraintSize.
-              .maxLines(this.syncedViewMode === 'list' ? 2 : 8)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              // BREAK_WORD (the default) for prose - BREAK_ALL here was
-              // splitting ordinary words mid-character ("bro/wn fox",
-              // "develo/per.huawei"). The unbreakable-blob case that
-              // originally motivated BREAK_ALL no longer reaches this
-              // branch: looksLikeOpaqueData catches it above and renders a
-              // short labeled fragment instead.
-              .wordBreak(WordBreak.BREAK_WORD)
-          }
+        if (this.looksLikeOpaqueData(item.preview)) {
+          // Machine noise: label what it is, then show a short fragment
+          // rather than two lines of characters nobody can read. The full
+          // value is still one tap away in the detail view.
+          Text($r('app.string.item_encoded_data'))
+            .fontSize(14)
+            .fontColor($r('sys.color.font_primary'))
+            .fontWeight(FontWeight.Medium)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text(item.preview.slice(0, 24))
+            .fontSize(11)
+            .fontColor($r('sys.color.font_tertiary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .wordBreak(WordBreak.BREAK_ALL)
+        } else {
+          Text(this.cardBodyText(item))
+            .fontSize(14)
+            // font_primary, not the type accent - a themed token that
+            // inverts with the background instead of a fixed accent that
+            // could land the same color as whatever is behind it.
+            .fontColor($r('sys.color.font_primary'))
+            .fontWeight(FontWeight.Medium)
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            // BREAK_WORD (the default) for prose - BREAK_ALL here was
+            // splitting ordinary words mid-character ("bro/wn fox",
+            // "develo/per.huawei"). The unbreakable-blob case that
+            // originally motivated BREAK_ALL no longer reaches this
+            // branch: looksLikeOpaqueData catches it above and renders a
+            // short labeled fragment instead.
+            .wordBreak(WordBreak.BREAK_WORD)
         }
         // The footer without its own icon: the chip beside the card is it.
         // One line, always - a byline that wraps competes with the content
-        // preview above it for the eye. A file that is arriving has its
-        // transfer bar there instead, until its bytes are stored.
-        if (this.isArriving(item)) {
-          this.arrivingFooter(item, 11, chrome)
-        } else {
-          Row({ space: 6 }) {
-            this.cardBylineParts(item, 11, chrome)
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Center)
+        // preview above it for the eye.
+        Row({ space: 6 }) {
+          this.cardBylineParts(item, 11, chrome)
         }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
-      // A picture card's zoom pictures only this, not its picture (see
-      // prepareZoom).
-      .id(this.cardPartDomId(item.id))
     }
     .width('100%')
     .padding({ left: 12, right: 12, top: 12, bottom: 12 + this.stackHandleRoom(item.id) })
@@ -5608,7 +6133,7 @@ struct Index {
       aboutToAppear: () => { this.menuCardKey = item.id; },
       onDidAppear: () => { this.menuOpened(item); },
       onDisappear: () => { this.menuShownKey = ''; this.menuClosed(); },
-      // See syncedGridCard's identical options for why preview is set.
+      // See the note at syncedGridTextCard for why preview is set.
       preview: MenuPreviewMode.IMAGE,
       // Lifted from, and put back at, the card's own size. The default starts
       // at 0.95: right after the system's own long press, which presses the card
@@ -5620,36 +6145,26 @@ struct Index {
     })
   }
 
-  // Grid-mode counterpart to syncedItemCard - an item with a real image
-  // (native 'image' type, or a 'file' entry imagePreviewUri recognizes)
-  // gets the photo featured full-width on top with the caption below,
-  // instead of the same fixed 44x44 thumbnail every card uses in list
-  // mode. The picture's box takes the picture's own proportions (see
-  // pictureRatio), so the card is as tall as the picture is and nothing is
-  // cropped - a landscape one is short, a phone screenshot is tall.
-  // The box has its final size from the first layout, which matters: per
-  // the official WaterFlow reference, "When the main axis size of a
-  // FlowItem changes after it is displayed, WaterFlow clears the affected
-  // layout information and recalculates...", and a base64 Image decodes
-  // asynchronously, so a box that took its size from the decoded image
-  // changed once after the first layout - that is what let a card's box
-  // visually bridge into its neighboring WaterFlow column (confirmed via
-  // on-device pixel measurement: the column gap band between two cards
-  // vanished exactly where a larger image card sat). The ratio comes from
-  // the file header instead, read before the card is built. Non-image
-  // items don't get this treatment - the compact row card already fits a
-  // 2-column cell fine without manufacturing a fake masonry effect for
-  // plain text.
-  // Text-ish card for GRID mode. Deliberately not syncedItemCard: that one
-  // leads with a 44pt chip, which in a half-width cell ate roughly a third
-  // of the line length and forced everything to wrap early. Here the body
-  // gets the full width and the type marker shrinks to a small glyph in
-  // the bottom-left, beside the timestamp.
+  // The grid's card. Every card is a text item's: pictures and files are the
+  // "Files & media" strip's tiles (see filesTile). Deliberately not
+  // syncedItemCard: that one leads with a 44pt chip, which in a half-width
+  // cell ate roughly a third of the line length and forced everything to wrap
+  // early. Here the body gets the full width and the type marker shrinks to a
+  // small glyph in the bottom-left, beside the timestamp.
+  //
+  // Why every card's menu sets preview: without it, this overload of
+  // bindContextMenu documents the menu as appearing "at the click position" -
+  // anchored to the finger, which is on top of the card, so it covered it.
+  // MenuPreviewMode.IMAGE lifts a snapshot of the card and lays the preview
+  // and the menu out as ONE region, so the menu is placed relative to the card
+  // instead of the touch point. previewBorderRadius matches the card's own
+  // corners so the lifted snapshot does not show different ones from the card
+  // beneath it.
   @Builder
   syncedGridTextCard(item: SyncedItem, chrome: StackChrome) {
     Column({ space: 8 }) {
       if (this.looksLikeOpaqueData(item.preview)) {
-        Text(item.type === 'file' ? $r('app.string.item_file') : $r('app.string.item_encoded_data'))
+        Text($r('app.string.item_encoded_data'))
           .fontSize(14)
           .fontColor($r('sys.color.font_primary'))
           .fontWeight(FontWeight.Medium)
@@ -5713,91 +6228,101 @@ struct Index {
     })
   }
 
-  // The glyph for a kind of file - a PDF, a spreadsheet, a song... (see
-  // fileGlyphKind) - or the plain file glyph for any other. White baked in,
-  // like the chip glyphs (see typeGlyphTile).
+  // The glyph for a kind of file (see FileGlyph).
   private fileGlyph(item: SyncedItem): Resource {
-    const kind: string = fileGlyphKind(item.preview);
-    if (kind === 'pdf') return $r('app.media.ic_file_pdf');
-    if (kind === 'doc') return $r('app.media.ic_file_doc');
-    if (kind === 'sheet') return $r('app.media.ic_file_sheet');
-    if (kind === 'slides') return $r('app.media.ic_file_slides');
-    if (kind === 'txt') return $r('app.media.ic_file_txt');
-    if (kind === 'data') return $r('app.media.ic_file_data');
-    if (kind === 'code') return $r('app.media.ic_file_code');
-    if (kind === 'archive') return $r('app.media.ic_file_archive');
-    if (kind === 'audio') return $r('app.media.ic_file_audio');
-    if (kind === 'video') return $r('app.media.ic_file_video');
-    if (kind === 'package') return $r('app.media.ic_file_package');
-    if (kind === 'ebook') return $r('app.media.ic_file_ebook');
-    if (kind === 'font') return $r('app.media.ic_file_font');
-    if (kind === 'disc') return $r('app.media.ic_file_disc');
-    return $r('app.media.ic_chip_file');
+    return fileGlyphFor(item.preview);
   }
 
-  // A file's card in GRID mode (a file shown as a picture gets the picture
-  // card instead). Drawn by syncedGridTextCard, as it used to be, a file read
-  // the same as a note with its name in it - only the small glyph in the
-  // footer told them apart. So a file leads with a tile showing what kind of
-  // file it is, then its name, extension and all. The list card needs none of
-  // this: its 44 vp chip already says what it is. The tile and up to 3 lines
-  // of name keep the card's height known from its first layout (see
-  // syncedGridCard).
+  // The "Files & media" section at the top of the Synced list or grid: its
+  // header, the pictures and files as tiles in one sideways row (unless the
+  // header folded them away), and the "Clips" heading over the cards when
+  // there are any. Its height is fixed for a layout (see
+  // filesSectionHeightVp), so the cards under it never move as tiles come.
   @Builder
-  syncedGridFileCard(item: SyncedItem, chrome: StackChrome) {
-    Column({ space: 8 }) {
-      // The tile typeGlyphTile draws, with the kind of file's own glyph.
-      Stack() {
-        Image(this.fileGlyph(item))
-          .width(36 * 0.52)
-          .height(36 * 0.52)
-      }
-      .width(36)
-      .height(36)
-      .backgroundColor(this.accent())
-      .borderRadius(36 / 3.2)
-      // Always the name, even one looksLikeOpaqueData would call a key: it is
-      // still a file. BREAK_ALL, unlike the text card's body - a file name is
-      // often one long word ("backup_20240501_093012.tar.gz") that would
-      // otherwise run past the card's edge.
-      Text(this.previewLabel(item))
-        .fontSize(14)
-        .fontColor($r('sys.color.font_primary'))
-        .fontWeight(FontWeight.Medium)
-        .maxLines(3)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .wordBreak(WordBreak.BREAK_ALL)
-        .width('100%')
+  filesSection() {
+    FilesSection({
+      count: this.filesSplit().media.length,
+      collapsed: this.filesCollapsed,
+      wide: this.sidebarShown(),
+      clipsCount: this.clipsShownCount(),
+      showClips: this.syncedRows().length > 0,
+      gutter: SYNCED_LIST_GUTTER_VP,
+      onToggle: (): void => { this.toggleFilesCollapsed(); },
+    }) {
+      // Keyed as the cards are (see syncedItemKey), so a tile becomes a
+      // picture when its bytes land, and its transfer bar comes and goes.
+      ForEach(this.filesSplit().media, (item: SyncedItem) => {
+        // The tile's drag picture is taken of this (see startMenuDrag).
+        Stack() {
+          this.filesTile(item)
+        }
+        .id(this.rowDomId(item.id))
+        .transition(this.rowTransition(item.id))
+      }, (item: SyncedItem) => this.syncedItemKey(item))
+    }
+  }
 
-      // The footer without its small glyph: the tile on top already says
-      // what the file is, and the two together looked cluttered. As tall as
-      // the other cards' footers, which their 18 vp glyph sets. The transfer
-      // bar in its place while the file is arriving.
+  // How many items the cards stand for.
+  private clipsShownCount(): number {
+    this.syncedRows();
+    return this.rowsItemCount;
+  }
+
+  // One tile of the strip: a picture, cropped square, or a file in the grid
+  // file card's language (see StripFileFace). Everything else is a card's:
+  // a tap opens it (or selects it beside the split's preview, with the same
+  // constant 2 vp outline), a long press opens the card's menu, and moving
+  // after that drags the item out into another app.
+  @Builder
+  filesTile(item: SyncedItem) {
+    Stack() {
       if (this.isArriving(item)) {
-        this.arrivingFooter(item, 10, chrome)
-      } else {
-        Row({ space: 6 }) {
-          this.cardBylineParts(item, 10, chrome)
+        StripFileFace({
+          glyph: this.fileGlyph(item),
+          glyphFill: this.accent(),
+          name: this.previewLabel(item),
+          detail: this.filesTileDetail(item),
+          wide: this.sidebarShown(),
+        }) {
+          this.transferBar(item, false, this.sidebarShown() ? 11 : 9)
+        }
+      } else if (this.isPictureItem(item)) {
+        Stack({ alignContent: Alignment.BottomStart }) {
+          Image(this.pictureSrc(item))
+            .width('100%')
+            .height('100%')
+            .objectFit(ImageFit.Cover)
+            .autoResize(true) // see typeChip
+            .id(this.cardPicDomId(item.id))
+          // The wide tiles name the device the picture came from.
+          if (this.sidebarShown()) {
+            StripSourceLabel({ label: this.sourceLabelFor(item.deviceId) })
+          }
         }
         .width('100%')
-        .constraintSize({ minHeight: 18 })
-        .alignItems(VerticalAlign.Center)
+        .height('100%')
+      } else {
+        StripFileFace({
+          glyph: this.fileGlyph(item),
+          glyphFill: this.accent(),
+          name: this.previewLabel(item),
+          detail: this.filesTileDetail(item),
+          wide: this.sidebarShown(),
+        })
       }
     }
-    .width('100%')
-    .padding({ left: 12, right: 12, top: 12, bottom: 12 + this.stackHandleRoom(item.id) })
-    .borderRadius(18)
+    .width(stripTileVp(this.sidebarShown()))
+    .height(stripTileVp(this.sidebarShown()))
+    .borderRadius(stripTileRadiusVp(this.sidebarShown()))
     .backgroundColor(this.cardFillFor(item.id))
-    .alignItems(HorizontalAlign.Start)
     .clip(true)
     .border(this.cardSelectBorder(item.id))
     .id(this.cardDomId(item.id))
     .scale(this.pressScaleFor(item.id))
     .onTouch((event: TouchEvent) => { this.cardTouch(item.id, event); })
     .onClick(() => { if (this.endsLongPress(item.id)) return; tapHaptic(); this.activateItem(item); })
-    // Held for MENU_LONG_PRESS_MS: the menu. Moved after that: the card is
-    // dragged out into another app (see menuDrag) - started here, not by
-    // draggable(): the system's drag needs the finger still for 500 ms.
+    // As on the cards: held for MENU_LONG_PRESS_MS, the menu; moved after
+    // that, the drag (see menuDrag).
     .parallelGesture(GestureGroup(GestureMode.Sequence,
       LongPressGesture({ duration: MENU_LONG_PRESS_MS }).onAction(() => { this.openMenuByLongPress(item.id); }),
       PanGesture({ distance: MENU_DRAG_DISTANCE_VP })
@@ -5810,95 +6335,12 @@ struct Index {
       aboutToAppear: () => { this.menuCardKey = item.id; },
       onDidAppear: () => { this.menuOpened(item); },
       onDisappear: () => { this.menuShownKey = ''; this.menuClosed(); },
-      // See syncedGridCard's identical options for why preview is set.
+      // See the note at syncedGridTextCard.
       preview: MenuPreviewMode.IMAGE,
-      // Lifted from, and put back at, the card's own size (see
-      // syncedGridTextCard).
       previewAnimationOptions: { scale: [1.0, 1.1] },
-      previewBorderRadius: 18,
+      previewBorderRadius: stripTileRadiusVp(this.sidebarShown()),
       targetSpace: LengthMetrics.vp(12),
     })
-  }
-
-  @Builder
-  syncedGridCard(item: SyncedItem, chrome: StackChrome) {
-    if (item.type === 'file' && (this.imagePreviewUri(item) === null || this.isArriving(item))) {
-      this.syncedGridFileCard(item, chrome)
-    } else if (item.type !== 'image' && this.imagePreviewUri(item) === null) {
-      this.syncedGridTextCard(item, chrome)
-    } else {
-      Column({ space: 8 }) {
-        Image(item.type === 'image' ? `data:image/png;base64,${item.content}` : this.imagePreviewUri(item) as string)
-          .width('100%')
-          // The picture's own proportions, whole: the card is as tall as the
-          // picture is (never cropped). One more than 3 times as tall as wide
-          // gets a box of that height and is fitted into it. Known from the
-          // header, so the box never changes size once the picture decodes.
-          .aspectRatio(Math.max(this.pictureRatio(item), 1 / 3))
-          .objectFit(ImageFit.Contain)
-          .autoResize(true) // see typeChip
-          .borderRadius(12)
-          .id(this.cardPicDomId(item.id))
-        // The picture is the content, so no name or caption under it - a file
-        // with nothing to preview keeps its name (see syncedGridFileCard).
-        // The standard footer. The 4 of padding on top of the card's 8 puts
-        // the glyph where the text card's 12 does.
-        Row() {
-          this.syncedCardFooter(item, chrome)
-        }
-        .width('100%')
-        .padding({ left: 4, right: 4, bottom: 4 })
-        .id(this.cardPartDomId(item.id))
-      }
-      .width('100%')
-      .padding({ left: 8, right: 8, top: 8, bottom: 8 + this.stackHandleRoom(item.id) })
-      .borderRadius(18)
-      .backgroundColor(this.cardFillFor(item.id))
-      .alignItems(HorizontalAlign.Start)
-      // See syncedItemCard's identical comment - clip(true) backstop so
-      // this card can never bleed into its WaterFlow neighbor.
-      .clip(true)
-      .border(this.cardSelectBorder(item.id))
-      // Same zoom, click/drag/long-press wiring as syncedItemCard - only one
-      // of the two card variants is ever mounted for a given item at a time
-      // (list XOR grid mode), so the ids never clash.
-      .id(this.cardDomId(item.id))
-      .scale(this.pressScaleFor(item.id))
-      .onTouch((event: TouchEvent) => { this.cardTouch(item.id, event); })
-      .onClick(() => { if (this.endsLongPress(item.id)) return; tapHaptic(); this.activateItem(item); })
-      // Held for MENU_LONG_PRESS_MS: the menu. Moved after that: the card is
-      // dragged out into another app (see menuDrag) - started here, not by
-      // draggable(): the system's drag needs the finger still for 500 ms.
-      .parallelGesture(GestureGroup(GestureMode.Sequence,
-        LongPressGesture({ duration: MENU_LONG_PRESS_MS }).onAction(() => { this.openMenuByLongPress(item.id); }),
-        PanGesture({ distance: MENU_DRAG_DISTANCE_VP })
-          .onActionStart((event: GestureEvent) => { this.menuDrag(item, event); })
-          .onActionEnd(() => { this.menuDragPending = null; })
-          .onActionCancel(() => { this.menuDragPending = null; })))
-      .bindContextMenu(this.menuShownKey === item.id, this.itemActionMenu(item), {
-        systemMaterial: this.menuMaterial(),
-        hapticFeedbackMode: HapticFeedbackMode.ENABLED,
-        aboutToAppear: () => { this.menuCardKey = item.id; },
-        onDidAppear: () => { this.menuOpened(item); },
-        onDisappear: () => { this.menuShownKey = ''; this.menuClosed(); },
-        // Without preview, THIS overload of bindContextMenu documents the
-        // menu as appearing "at the click position" - i.e. anchored to the
-        // finger, which is on top of the card, which is why it covered it.
-        // MenuPreviewMode.IMAGE lifts a snapshot of the card and lays the
-        // preview and the menu out as ONE region, so the menu is placed
-        // relative to the card instead of the touch point. previewBorderRadius
-        // matches the card's own 18 so the lifted snapshot doesn't show
-        // different corners from the card beneath it.
-        preview: MenuPreviewMode.IMAGE,
-        // Lifted from, and put back at, the card's own size. The default starts
-        // at 0.95: right after the system's own long press, which presses the card
-        // down first, but this one opens on a card at full size - closing, the
-        // preview shrank past the card before it went.
-        previewAnimationOptions: { scale: [1.0, 1.1] },
-        previewBorderRadius: 18,
-        targetSpace: LengthMetrics.vp(12),
-      })
-    }
   }
 
   // Full-screen detail view for a tapped card - see openItemDetail/
@@ -5908,13 +6350,9 @@ struct Index {
   // black screen (the caller already has the item in hand from the same
   // find() it used to decide whether to show this view at all, so this
   // also avoids a redundant second lookup).
-  // Two-finger pinch zoom, clamped to [1x, 4x] - imageZoomScale/imageZoomBase
-  // are reset in openItemDetail so a previous item's zoom never carries over.
-  // GestureEvent.scale is relative to THIS gesture's start, not cumulative,
-  // which is why onActionStart snapshots the current scale into
-  // imageZoomBase rather than multiplying onto imageZoomScale directly.
+  // Pinch and pan sit on the preview area, not here - see itemDetailView.
   @Builder
-  zoomableImage(src: string) {
+  zoomableImage(src: string, ratio: number) {
     Image(src)
       .width('100%')
       .constraintSize({ maxHeight: '65%' })
@@ -5922,27 +6360,15 @@ struct Index {
       .borderRadius(20)
       .scale({ x: this.imageZoomScale, y: this.imageZoomScale })
       .translate({ x: this.imageOffsetX, y: this.imageOffsetY })
-      // Parallel, not Sequence - pinch and pan need to both be live at once
-      // (pinching with two fingers while drifting them sideways is one
-      // continuous gesture to the user, not two separate ones).
-      .gesture(
-        GestureGroup(GestureMode.Parallel,
-          PinchGesture()
-            .onActionStart(() => { this.pinchStart(); })
-            .onActionUpdate((event: GestureEvent) => { this.pinchUpdate(event); }),
-          PanGesture()
-            .onActionStart(() => { this.panStart(); })
-            .onActionUpdate((event: GestureEvent) => { this.panUpdate(event); })
-            .onActionEnd(() => { this.panEnd(); })
-        )
-      )
+      .zIndex(1)
+      .onAreaChange((_old: Area, area: Area) => { this.notePictureFrame(area, ratio); })
   }
 
   // The one-column preview's picture: at the place the zoom's flying picture
   // lands on (detailPicturePlace), so the two are the same picture in the same
   // place when one hands over to the other. Hidden while the picture flies.
   @Builder
-  placedImage(src: string, place: ZoomRect) {
+  placedImage(src: string, place: ZoomRect, ratio: number) {
     Image(src)
       .position({ x: place.x, y: place.y })
       .width(place.w)
@@ -5952,58 +6378,130 @@ struct Index {
       .opacity(this.itemZoom.flying ? 0 : 1)
       .scale({ x: this.imageZoomScale, y: this.imageZoomScale })
       .translate({ x: this.imageOffsetX, y: this.imageOffsetY })
-      .gesture(
-        GestureGroup(GestureMode.Parallel,
-          PinchGesture()
-            .onActionStart(() => { this.pinchStart(); })
-            .onActionUpdate((event: GestureEvent) => { this.pinchUpdate(event); }),
-          PanGesture()
-            .onActionStart(() => { this.panStart(); })
-            .onActionUpdate((event: GestureEvent) => { this.panUpdate(event); })
-            .onActionEnd(() => { this.panEnd(); })
-        )
-      )
+      .zIndex(1)
+      .onAreaChange((_old: Area, area: Area) => { this.notePictureFrame(area, ratio); })
   }
 
-  private pinchStart(): void {
-    this.imageZoomBase = this.imageZoomScale;
+  // A picture's time-and-device line goes while the picture is zoomed in:
+  // it sat under the picture and, once the picture grew over it, read as
+  // text printed across the middle of the image.
+  // A little above 1x, so the spring's overshoot on its way back from under
+  // 1x doesn't flicker it.
+  private pictureBylineOpacity(): number {
+    return this.imageZoomScale > BYLINE_HIDE_ZOOM ? 0 : 1;
   }
 
+  private zoomView(): ZoomView {
+    return { scale: this.imageZoomScale, x: this.imageOffsetX, y: this.imageOffsetY };
+  }
+
+  private showZoom(view: ZoomView): void {
+    this.imageZoomScale = view.scale;
+    this.imageOffsetX = view.x;
+    this.imageOffsetY = view.y;
+  }
+
+  private resetZoom(): void {
+    this.cancelSettle();
+    this.stopZoomSpring();
+    this.pictureFingers = 0;
+    this.showZoom(restingZoom());
+  }
+
+  // The picture's box in the gesture area (its parent), from layout only, so
+  // its own scale and translate don't move it.
+  private notePictureFrame(area: Area, ratio: number): void {
+    this.pictureZoom.setFrame(Number(area.position.x), Number(area.position.y), Number(area.width), Number(area.height), ratio);
+  }
+
+  // Counts the fingers, so the picture springs back only once the last one
+  // lifts (the gestures' own ends can come with a finger still down). A finger
+  // that lands mid-spring stops it where the picture is.
+  //
+  // The spring waits SETTLE_GRACE_MS: when two fingers pinch close together
+  // the screen can merge them, reporting both lifted and one landing again
+  // in quick succession, and the picture shouldn't spring back in that gap.
+  private pictureTouch(event: TouchEvent): void {
+    if (event.type === TouchType.Down) {
+      this.cancelSettle();
+      if (this.pictureFingers === 0) {
+        this.stopZoomSpring();
+        this.pictureZoom.begin();
+      }
+      this.pictureFingers++;
+    } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+      this.pictureFingers = Math.max(0, this.pictureFingers - 1);
+      if (this.pictureFingers === 0 && !this.itemZoom.closing) {
+        this.cancelSettle();
+        this.settleTimer = setTimeout(() => {
+          this.settleTimer = -1;
+          this.settleZoom();
+        }, SETTLE_GRACE_MS);
+      }
+    }
+  }
+
+  private cancelSettle(): void {
+    if (this.settleTimer === -1) return;
+    clearTimeout(this.settleTimer);
+    this.settleTimer = -1;
+  }
+
+  private pinchStart(event: GestureEvent): void {
+    this.pictureZoom.pinchStart(this.zoomView(), event.scale, event.pinchCenterX, event.pinchCenterY);
+  }
+
+  // Once the preview closes, a pinch or pan still going would zoom the picture
+  // flying back to its card, which already starts from where it is on screen.
   private pinchUpdate(event: GestureEvent): void {
-    this.imageZoomScale = Math.max(1, Math.min(4, this.imageZoomBase * event.scale));
+    if (this.itemZoom.closing) return;
+    const view: ZoomView | null = this.pictureZoom.pinchUpdate(event.scale, event.pinchCenterX, event.pinchCenterY);
+    if (view !== null) this.showZoom(view);
   }
 
-  // offsetX/offsetY are relative to THIS gesture's start, same reasoning as
-  // the pinch scale handling above - panStart snapshots the running offset so
-  // each new drag adds on top of where the last one left off instead of
-  // resetting to it.
+  private pinchEnd(): void {
+    this.pictureZoom.pinchEnd(this.zoomView());
+  }
+
   private panStart(): void {
-    this.imageOffsetBaseX = this.imageOffsetX;
-    this.imageOffsetBaseY = this.imageOffsetY;
+    this.pictureZoom.panStart(this.zoomView());
   }
 
   private panUpdate(event: GestureEvent): void {
-    // Only meaningful once zoomed in - at 1x the image already fills the
-    // frame, and panning it here would just be a confusing swipe that goes
-    // nowhere (this is also what makes it safe to have Tabs.scrollable(false)
-    // above: panning an unzoomed image is a no-op, not a competing gesture).
-    if (this.imageZoomScale <= 1) return;
-    // offsetX/offsetY come back in real screen vp, but translate() is applied
-    // to THIS node's own (pre-scale) coordinate space - once .scale() is also
-    // active, the same requested translate paints as visibly less screen
-    // movement the higher the scale goes (exactly the "faster at low zoom,
-    // slower at high zoom" reported). Multiplying the raw offset by the
-    // current scale is what cancels that out and keeps the point under the
-    // finger actually under the finger at any zoom level.
-    this.imageOffsetX = this.imageOffsetBaseX + event.offsetX * this.imageZoomScale;
-    this.imageOffsetY = this.imageOffsetBaseY + event.offsetY * this.imageZoomScale;
+    if (this.itemZoom.closing) return;
+    const view: ZoomView | null = this.pictureZoom.panUpdate(this.zoomView(), event.offsetX, event.offsetY);
+    if (view !== null) this.showZoom(view);
   }
 
-  private panEnd(): void {
-    if (this.imageZoomScale <= 1) {
-      this.imageOffsetX = 0;
-      this.imageOffsetY = 0;
+  // The last finger is up: the picture springs back within limits, frame by
+  // frame, so what is stored is always what is on screen.
+  private settleZoom(): void {
+    const from: ZoomView = this.zoomView();
+    const to: ZoomView = this.pictureZoom.settle(from);
+    if (sameZoom(from, to)) return;
+    this.stopZoomSpring();
+    if (this.reduceMotion) {
+      this.showZoom(to);
+      return;
     }
+    const spring: AnimatorResult = this.getUIContext().createAnimator({
+      duration: SPRING_MS, easing: 'linear', delay: 0, fill: 'forwards', direction: 'normal', iterations: 1, begin: 0, end: 1
+    });
+    spring.onFrame = (p: number) => { this.showZoom(lerpZoom(from, to, springAt(p * SPRING_MS / 1000))); };
+    spring.onFinish = () => {
+      this.showZoom(to);
+      this.zoomSpring = null;
+    };
+    this.zoomSpring = spring;
+    spring.play();
+  }
+
+  private stopZoomSpring(): void {
+    if (this.zoomSpring === null) return;
+    const spring: AnimatorResult = this.zoomSpring;
+    this.zoomSpring = null;
+    spring.onFinish = () => {};
+    spring.cancel();
   }
 
   // The back button and Copy/Share live in the HDS title bar (see
@@ -6020,27 +6518,69 @@ struct Index {
         // Placed, not centred by a Column: where the picture is must be known
         // before it is laid out, for the zoom's picture to fly to it.
         Stack({ alignContent: Alignment.TopStart }) {
-          this.placedImage(this.pictureSrc(item), this.detailPicturePlace(item))
+          this.placedImage(this.pictureSrc(item), this.detailPicturePlace(item), this.pictureRatio(item))
           Text(this.bylineText(item))
             .fontSize(12)
             .fontColor($r('sys.color.font_secondary'))
             .textAlign(TextAlign.Center)
+            // Only the fade animates: set before width and position, so a
+            // resize moves the line with the picture instead of sliding it.
+            .opacity(this.pictureBylineOpacity())
+            .animation({ duration: BYLINE_FADE_MS })
             .width(Math.max(0, this.syncedPaneWidthVp - 2 * PICTURE_SIDE_VP))
             .position({ x: PICTURE_SIDE_VP, y: this.detailPicturePlace(item).y + this.detailPicturePlace(item).h + 16 })
         }
         .width('100%')
         .height('100%')
+        .onTouch((event: TouchEvent) => { this.pictureTouch(event); })
+        // A different picture, or another layout: never with this one's zoom.
+        .onDisAppear(() => { this.resetZoom(); })
+        // On the whole preview, not the picture: a small picture left no room
+        // for two fingers on it. Parallel - pinching while drifting sideways
+        // is one gesture to the user, not two.
+        .gesture(
+          GestureGroup(GestureMode.Parallel,
+            PinchGesture()
+              .onActionStart((event: GestureEvent) => { this.pinchStart(event); })
+              .onActionUpdate((event: GestureEvent) => { this.pinchUpdate(event); })
+              .onActionEnd(() => { this.pinchEnd(); })
+              .onActionCancel(() => { this.pinchEnd(); }),
+            PanGesture()
+              .onActionStart(() => { this.panStart(); })
+              .onActionUpdate((event: GestureEvent) => { this.panUpdate(event); })
+          )
+        )
       } else if (this.isPictureItem(item)) {
         Column({ space: 16 }) {
-          this.zoomableImage(this.pictureSrc(item))
+          this.zoomableImage(this.pictureSrc(item), this.pictureRatio(item))
           Text(this.bylineText(item)).fontSize(12).fontColor($r('sys.color.font_secondary'))
+            .opacity(this.pictureBylineOpacity())
+            .animation({ duration: BYLINE_FADE_MS })
         }
         .width('100%')
         .height('100%')
         // Room for the floating title bar above and the tab pill below.
         // Padding is fine here: an image preview doesn't scroll.
-        .padding({ left: 20, right: 20, top: this.topInsetVp + this.TITLE_BAR_HEIGHT + 8, bottom: this.bottomInsetVp + this.TAB_PILL_CLEARANCE })
+        .padding({ left: 20, right: 20, top: this.topInsetVp + this.TITLE_BAR_HEIGHT + 8, bottom: this.bottomInsetVp + this.tabPillClearance() })
         .justifyContent(FlexAlign.Center)
+        .onTouch((event: TouchEvent) => { this.pictureTouch(event); })
+        // A different picture, or another layout: never with this one's zoom.
+        .onDisAppear(() => { this.resetZoom(); })
+        // On the whole preview, not the picture: a small picture left no room
+        // for two fingers on it. Parallel - pinching while drifting sideways
+        // is one gesture to the user, not two.
+        .gesture(
+          GestureGroup(GestureMode.Parallel,
+            PinchGesture()
+              .onActionStart((event: GestureEvent) => { this.pinchStart(event); })
+              .onActionUpdate((event: GestureEvent) => { this.pinchUpdate(event); })
+              .onActionEnd(() => { this.pinchEnd(); })
+              .onActionCancel(() => { this.pinchEnd(); }),
+            PanGesture()
+              .onActionStart(() => { this.panStart(); })
+              .onActionUpdate((event: GestureEvent) => { this.panUpdate(event); })
+          )
+        )
       } else if (item.type === 'file') {
         this.fileDetailView(item)
       } else {
@@ -6056,7 +6596,7 @@ struct Index {
           }
           .width('100%')
           .alignItems(HorizontalAlign.Start)
-          .padding({ left: 20, right: 20, top: this.topInsetVp + this.TITLE_BAR_HEIGHT + 8, bottom: this.bottomInsetVp + this.TAB_PILL_CLEARANCE })
+          .padding({ left: 20, right: 20, top: this.topInsetVp + this.TITLE_BAR_HEIGHT + 8, bottom: this.bottomInsetVp + this.tabPillClearance() })
         }
         .width('100%')
         .height('100%')
@@ -6192,6 +6732,12 @@ struct Index {
         .height(lerp(this.zoomOf(key).picFrom.h, this.zoomOf(key).picTo.h, this.zoomOf(key).p))
         .borderRadius(lerp(this.zoomOf(key).picRadiusFrom, 20, this.zoomOf(key).p))
         .clip(true)
+        // A pinch or pan while it flies in zooms the hidden preview picture;
+        // shown here too, so the zoom answers at once rather than after the
+        // landing. The offset is in vp of the landed picture, so it is only
+        // exact once this copy lands, where the two match and hand over.
+        .scale({ x: this.imageZoomScale, y: this.imageZoomScale })
+        .translate({ x: this.imageOffsetX, y: this.imageOffsetY })
         .opacity(this.zoomOf(key).flying ? 1 : 0)
         .hitTestBehavior(HitTestMode.Transparent)
       }
@@ -6252,11 +6798,11 @@ struct Index {
   fileDetailBody(item: SyncedItem) {
     if (this.isArriving(item)) {
       this.fileInfoCard(item)
-    } else if (filePreviewKindOf(safeFileName((this.filePayloadOf(item)?.FileName) ?? '', 'file')) === 'pdf' && this.fileLocalPath(item) !== '') {
+    } else if (PDF_KIT_PRESENT && filePreviewKindOf(safeFileName((this.filePayloadOf(item)?.FileName) ?? '', 'file')) === 'pdf' && this.fileLocalPath(item) !== '') {
       PdfPreviewPane({ filePath: this.fileLocalPath(item) })
         .width('100%')
         .height('100%')
-        .padding({ top: this.topInsetVp + this.TITLE_BAR_HEIGHT + 8, bottom: this.bottomInsetVp + this.TAB_PILL_CLEARANCE })
+        .padding({ top: this.topInsetVp + this.TITLE_BAR_HEIGHT + 8, bottom: this.bottomInsetVp + this.tabPillClearance() })
     } else if (filePreviewKindOf(safeFileName((this.filePayloadOf(item)?.FileName) ?? '', 'file')) === 'text' && this.fileLocalPath(item) !== '') {
       Scroll(this.detailScroller) {
         Column({ space: 16 }) {
@@ -6271,7 +6817,7 @@ struct Index {
         }
         .width('100%')
         .alignItems(HorizontalAlign.Start)
-        .padding({ left: 20, right: 20, top: this.topInsetVp + this.TITLE_BAR_HEIGHT + 8, bottom: this.bottomInsetVp + this.TAB_PILL_CLEARANCE })
+        .padding({ left: 20, right: 20, top: this.topInsetVp + this.TITLE_BAR_HEIGHT + 8, bottom: this.bottomInsetVp + this.tabPillClearance() })
       }
       .width('100%')
       .height('100%')
@@ -6280,22 +6826,6 @@ struct Index {
     } else {
       this.fileInfoCard(item)
     }
-  }
-
-  // A card's footer while its file is arriving: the transfer bar, and a
-  // stack's "+N" count after it as in the usual footer (no room taken on any
-  // other card, see StackBadge).
-  @Builder
-  arrivingFooter(item: SyncedItem, fontSize: number, chrome: StackChrome) {
-    Row({ space: 6 }) {
-      Column() {
-        this.transferBar(item, false, fontSize)
-      }
-      .layoutWeight(1)
-      StackBadge({ chrome: chrome, fill: this.stackBadgeFill() })
-    }
-    .width('100%')
-    .alignItems(VerticalAlign.Center)
   }
 
   // A file's transfer bar (see stack/TransferBar.ets), on its card or in the
@@ -6335,18 +6865,18 @@ struct Index {
         .constraintSize({ maxWidth: 320 })
         .padding({ top: 4, bottom: 4 })
       } else if (this.fileLocalPath(item) !== '') {
-        Button($r('app.string.file_preview_open_in_app'))
-          .fontSize(14)
-          .fontColor($r('sys.color.font_on_primary'))
-          .backgroundColor(this.accent())
-          .padding({ left: 20, right: 20 })
-          .onClick(() => { tapHaptic(); void this.openFileWithSystem(item); })
-        Button($r('app.string.action_save_file'))
-          .fontSize(14)
-          .fontColor($r('sys.color.font_secondary'))
-          .backgroundColor($r('sys.color.comp_background_tertiary'))
-          .padding({ left: 20, right: 20 })
-          .onClick(() => { tapHaptic(); void this.saveFileToDocuments(item); })
+        Button() {
+          iconLabel({ icon: $r('sys.symbol.arrow_right_up_and_square'), label: $r('app.string.action_open'), color: $r('sys.color.font_on_primary') })
+        }
+        .height(40)
+        .backgroundColor(this.accent())
+        .onClick(() => { tapHaptic(); void this.openFileWithSystem(item); })
+        Button() {
+          iconLabel({ icon: $r('sys.symbol.square_and_arrow_down'), label: $r('app.string.action_save_file'), color: $r('sys.color.font_secondary') })
+        }
+        .height(40)
+        .backgroundColor($r('sys.color.comp_background_tertiary'))
+        .onClick(() => { tapHaptic(); void this.saveFileToDocuments(item); })
       } else if ((this.filePayloadOf(item)?.FileSize ?? 0) > 0) {
         // Listed before its bytes arrived (from history, say): nothing to
         // show or open yet.
@@ -6359,7 +6889,7 @@ struct Index {
     }
     .width('100%')
     .height('100%')
-    .padding({ left: 24, right: 24, top: this.topInsetVp + this.TITLE_BAR_HEIGHT + 8, bottom: this.bottomInsetVp + this.TAB_PILL_CLEARANCE })
+    .padding({ left: 24, right: 24, top: this.topInsetVp + this.TITLE_BAR_HEIGHT + 8, bottom: this.bottomInsetVp + this.tabPillClearance() })
     .justifyContent(FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
   }
@@ -6375,19 +6905,12 @@ struct Index {
   }
 
   private readonly TITLE_BAR_HEIGHT: number = 56;
-  // What a scrollable has to reserve at the bottom so its last item can
-  // settle clear of the floating tab pill (content still scrolls THROUGH
-  // this region - it's clearance for the resting position, not a wall).
-  private readonly TAB_PILL_CLEARANCE: number = 84;
+  // What a scrollable reserves at the bottom for the navigation is
+  // tabPillClearance(), and for the Synced list with its paste dock
+  // syncedBottomClearance() (see ShellLayout).
   // On top of that, the Me tab and its sub-screens end with some air: the pill's
   // clearance alone left their last card touching it.
   private readonly ME_END_GAP: number = 28;
-  // The Synced tab additionally has the paste dock sitting above the pill,
-  // so its scrollables need to reserve that too or the last card comes to
-  // rest underneath the paste button. The dock is the pill clearance (84) + 10
-  // + the Paste / picker pill (about 76 tall with its padding) = 170 to its top,
-  // and the last card needs some air above that.
-  private readonly SYNCED_BOTTOM_CLEARANCE: number = 190;
 
   // The soft theme-colour glow along the bottom of every page (except the
   // preview): the accent at the screen edge fading out well above the
@@ -6410,14 +6933,15 @@ struct Index {
     // Fades to the accent at zero alpha rather than plain transparent
     // (black at zero alpha), which would grey the mid-tones in light mode.
     const colors: Array<[ResourceColor, number]> = [[this.colorWithAlpha(accent, 0), 0]];
-    // Smoothstep rather than a straight fade: it holds near full strength
-    // at the bottom and eases into nothing at the top, so there's no
-    // visible edge where the glow ends. t is 1 at the glow's top, 0 at the
-    // screen's bottom edge.
+    // Strongest right at the screen's bottom edge and still growing as it
+    // gets there (smoothstep held flat over the last stretch, so the glow
+    // seemed to start above the edge), easing into nothing at the top so
+    // there's no visible line where it ends: (1 - t)^2 (1 + t). t is 1 at
+    // the glow's top, 0 at the screen's bottom edge.
     for (let i = GLOW_STOPS; i >= 0; i--) {
       const t: number = i / GLOW_STOPS;
-      const eased: number = t * t * (3 - 2 * t);
-      colors.push([this.colorWithAlpha(accent, GLOW_OPACITY * (1 - eased)), 1 - fraction * t]);
+      const strength: number = (1 - t) * (1 - t) * (1 + t);
+      colors.push([this.colorWithAlpha(accent, GLOW_OPACITY * strength), 1 - fraction * t]);
     }
     return { direction: GradientDirection.Bottom, colors: colors };
   }
@@ -6471,16 +6995,14 @@ struct Index {
 
   // Synced tab: one menu icon that flips between list and grid. It shows
   // the layout you'd switch TO, the usual convention for a two-state view
-  // toggle. viewMode and connectedCount are passed in (read at the call
-  // site) rather than read here so the title bar re-evaluates when they
-  // change. Under the title it says how many devices are connected, as
-  // Android and iOS do under their Synced title.
-  private syncedTitleBar(viewMode: string, connectedCount: number): HdsNavigationTitleBarOptions {
+  // toggle. viewMode, the title and subtitle and the chip slot are passed in
+  // (read at the call site) so the title bar re-evaluates when they change.
+  // Under the bar's title sit the device chips when there is a choice
+  // (chipsInBar); the slot object is the same one on every rebuild.
+  private syncedTitleBar(viewMode: string, title: ResourceStr, subTitle: ResourceStr,
+    chips: TitleBarSlot<DeviceChipsParams> | null): HdsNavigationTitleBarOptions {
     const toGrid: boolean = viewMode === 'list';
-    const status: ResourceStr = connectedCount === 0
-      ? $r('app.string.devices_none_connected')
-      : this.countStr($r('app.plural.devices_connected_count'), connectedCount);
-    return this.hdsTitleBar($r('app.string.tab_synced'), true, [{
+    const options: HdsNavigationTitleBarOptions = this.hdsTitleBar(title, true, [{
       content: {
         label: toGrid ? $r('app.string.synced_view_grid') : $r('app.string.synced_view_list'),
         icon: toGrid ? $r('sys.symbol.square_grid_2x2') : $r('sys.symbol.list_bullet'),
@@ -6490,7 +7012,33 @@ struct Index {
           void this.deviceSettings.setSyncedViewMode(getContext(this) as common.UIAbilityContext, this.syncedViewMode);
         },
       },
-    }], status);
+    }], subTitle);
+    return chips === null ? options : withBottomSlot(options, chips.bottom);
+  }
+
+  // Pair a device's title, with the Nearby | This device switch under it.
+  private pairingTitleBar(): HdsNavigationTitleBarOptions {
+    const options: HdsNavigationTitleBarOptions = this.hdsTitleBar($r('app.string.me_qr_scan'), false, []);
+    return this.pairingSlot === null ? options : withBottomSlot(options, this.pairingSlot.bottom);
+  }
+
+  // Synced's title: the device it is narrowed to, else Synced.
+  private syncedTitle(): ResourceStr {
+    const filterId: string = this.activeDeviceFilter();
+    if (filterId === ALL_DEVICES) return $r('app.string.tab_synced');
+    return this.sourceLabelFor(filterId);
+  }
+
+  // Under it: whether that device is online, else how many devices are
+  // connected, as Android and iOS say under their Synced title.
+  private syncedSubtitle(): ResourceStr {
+    const filterId: string = this.activeDeviceFilter();
+    if (filterId !== ALL_DEVICES && filterId !== this.ownDeviceId) {
+      return this.deviceOnline(filterId) ? $r('app.string.device_online') : $r('app.string.device_offline');
+    }
+    return this.connectedCount === 0
+      ? $r('app.string.devices_none_connected')
+      : this.countStr($r('app.plural.devices_connected_count'), this.connectedCount);
   }
 
   // Item preview: Copy for text, Share for every type, and Open (left of
@@ -6576,9 +7124,10 @@ struct Index {
   @Builder
   syncedSplitTab() {
     HdsNavigation(this.syncedSplitStack) {
-      this.syncedListContent()
+      this.syncedListContent(true)
     }
-    .titleBar(this.syncedTitleBar(this.syncedViewMode, this.connectedCount))
+    .titleBar(this.syncedTitleBar(this.syncedViewMode, this.syncedTitle(), this.syncedSubtitle(),
+      this.deviceFilter.slotFor(true, this.chipsInBar())))
     .titleMode(HdsNavigationTitleMode.MINI)
     .bindToScrollable([this.syncedListScroller, this.syncedFlowScroller])
     .hideBackButton(true)
@@ -6623,7 +7172,7 @@ struct Index {
         this.itemDetailView(item)
       }, (item: SyncedItem) => this.previewKey(item))
       if (this.previewItem() === undefined) {
-        this.emptyState($r('app.string.synced_preview_none_title'), $r('app.string.synced_preview_none_detail'), $r('app.media.ic_empty_synced'))
+        this.emptyState($r('app.string.synced_preview_none_title'), $r('app.media.ic_empty_synced'))
       }
     }
     .width('100%')
@@ -6660,11 +7209,12 @@ struct Index {
   syncedPageMap(name: string) {
     if (name === 'syncedList') {
       HdsNavDestination() {
-        this.syncedListContent()
+        this.syncedListContent(false)
       }
       // syncedViewMode is read here, in the attribute expression itself, so
       // the title bar (and its list/grid icon) re-evaluates when it flips.
-      .titleBar(this.syncedTitleBar(this.syncedViewMode, this.connectedCount))
+      .titleBar(this.syncedTitleBar(this.syncedViewMode, this.syncedTitle(), this.syncedSubtitle(),
+        this.deviceFilter.slotFor(false, this.chipsInBar())))
       .titleMode(HdsNavDestinationTitleMode.MINI)
       // Both scrollers: only one of List/WaterFlow exists at a time, and
       // whichever is showing drives the blur.
@@ -6754,7 +7304,8 @@ struct Index {
   // Top clearance for the Synced scrollables: enough that the first card
   // rests below the floating title bar while still scrolling up behind it.
   private syncedTopClearance(): number {
-    return this.topInsetVp + this.TITLE_BAR_HEIGHT + 8;
+    const chips: number = this.chipsInBar() ? DEVICE_CHIPS_SLOT_HEIGHT : 0;
+    return this.topInsetVp + this.TITLE_BAR_HEIGHT + chips + 8;
   }
 
   // The paste action, docked directly above the floating tab pill so it
@@ -6785,7 +7336,9 @@ struct Index {
   // when someone would reach for it.
   @Builder
   pasteDock() {
-    Row({ space: 10 }) {
+    // The hint sits ABOVE the Paste pill, not beside it, so Paste stays centred
+    // in its pane whether or not the hint shows.
+    Column({ space: 8 }) {
       // The "Point out new copies" hint lives on the capsule, never on
       // PasteButton itself: a security component's look must not change at
       // runtime or its tap can come back TEMPORARY_AUTHORIZATION_FAILED.
@@ -6795,20 +7348,37 @@ struct Index {
         // components only get material in title bars and the bottom tab
         // bar), so without a background this label sat bare over the cards.
         // Points at Paste, which is what sends it.
-        Text($r('app.string.synced_new_item'))
-          .fontSize(13)
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('sys.color.font_on_primary'))
-          .padding({ left: 14, right: 14, top: 8, bottom: 8 })
-          .borderRadius(18)
-          .backgroundColor(this.accent())
-          .shadow(ShadowStyle.OUTER_DEFAULT_SM)
+        Row({ space: 6 }) {
+          Text($r('app.string.synced_new_item'))
+            .fontSize(13)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('sys.color.font_on_primary'))
+          SymbolGlyph($r('sys.symbol.arrow_down'))
+            .fontSize(14)
+            .fontColor([$r('sys.color.font_on_primary')])
+        }
+        .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+        .borderRadius(18)
+        .backgroundColor(this.accent())
+        .shadow(ShadowStyle.OUTER_DEFAULT_SM)
       }
-      // Paste and the file picker in one pill: a solid capsule of their own, since the
-      // dock Row's material does not render here (see above) and a bare pair of buttons
-      // let the cards behind show through.
+      Row() {
+      // Paste and the file picker in one pill of liquid glass: the dock Row's
+      // material does not render here (see above), so the glass is a GlassPill
+      // under them, sized to them. Solid where the device has no material, or
+      // a bare pair of buttons would let the cards behind show through.
+      Stack() {
+      if (this.immersiveSupported && this.pasteDockWidth > 0) {
+        GlassPill({ pillWidth: this.pasteDockWidth, pillHeight: this.pasteDockHeight })
+      }
       Row({ space: 6 }) {
+        // In the theme colour rather than the system blue. Its text is white
+        // in light mode and black in dark mode, where the theme colours are
+        // light (white on them is under 3:1).
         PasteButton({ icon: PasteIconStyle.LINES, text: PasteDescription.PASTE, buttonType: ButtonType.Capsule })
+          .backgroundColor(this.accent())
+          .fontColor($r('app.color.on_accent'))
+          .iconColor($r('app.color.on_accent'))
           .onClick((event: ClickEvent, result: PasteButtonOnClickResult) => { tapHaptic(); void this.onPasteButtonClick(result); })
         // A file or a photo from the system file picker, beside Paste as on Android
         // and iOS: synced like a share (see pickAndSyncFiles). An ordinary button -
@@ -6829,49 +7399,61 @@ struct Index {
       .padding(6)
       .borderRadius(24)
       .alignItems(VerticalAlign.Center)
-      .backgroundColor($r('sys.color.comp_background_primary'))
-      .shadow(ShadowStyle.OUTER_DEFAULT_SM)
+      .backgroundColor(this.immersiveSupported ? Color.Transparent : $r('sys.color.comp_background_primary'))
+      .shadow(this.immersiveSupported ? undefined : ShadowStyle.OUTER_DEFAULT_SM)
+      .onAreaChange((_old: Area, area: Area) => {
+        this.pasteDockWidth = Number(area.width);
+        this.pasteDockHeight = Number(area.height);
+      })
+      }
+      }
+      .padding(14)
+      .borderRadius(34)
+      .alignItems(VerticalAlign.Center)
+      .systemMaterial(new uiMaterial.ImmersiveMaterial({
+        style: uiMaterial.ImmersiveStyle.REGULAR,
+        applyShadow: true,
+        colorInvert: true,
+        materialColor: $r('sys.color.comp_background_primary'),
+      }))
     }
-    .padding(14)
-    .borderRadius(34)
-    .alignItems(VerticalAlign.Center)
-    .systemMaterial(new uiMaterial.ImmersiveMaterial({
-      style: uiMaterial.ImmersiveStyle.REGULAR,
-      applyShadow: true,
-      colorInvert: true,
-      materialColor: $r('sys.color.comp_background_primary'),
-    }))
-    .margin({ bottom: this.bottomInsetVp + this.TAB_PILL_CLEARANCE + 10 })
+    .alignItems(HorizontalAlign.Center)
+    .margin({ bottom: this.bottomInsetVp + this.tabPillClearance() + 10 })
   }
 
-  // Empty states - a headline plus one line of explanation, centered,
-  // rather than a stray line of small gray text against a blank screen.
+  // Empty states - a mark on a soft accent disc and a short headline,
+  // centered, rather than a stray line of small gray text on a blank screen.
   @Builder
-  emptyState(headline: ResourceStr, detail: ResourceStr, art: Resource) {
-    Column({ space: 8 }) {
-      // A small plain mark, like the Windows app's, not an illustration: the
-      // words are what the screen is about. The Windows glyph is about twice
-      // the headline's size and sits close above it; this is the same.
-      Image(art)
-        .width(40)
-        .height(40)
-        .margin({ bottom: 8 })
+  emptyMark(headline: ResourceStr, art: Resource) {
+    Column({ space: 16 }) {
+      Stack() {
+        Image(art)
+          .width(34)
+          .height(34)
+      }
+      .width(72)
+      .height(72)
+      .borderRadius(36)
+      .backgroundColor(this.accentTint())
       Text(headline)
-        .fontSize(17)
-        .fontWeight(FontWeight.Medium)
+        .fontSize(20)
+        .fontWeight(FontWeight.Bold)
         .fontColor($r('sys.color.font_primary'))
         .textAlign(TextAlign.Center)
-      Text(detail)
-        .fontSize(13)
-        .fontColor($r('sys.color.font_secondary'))
-        .textAlign(TextAlign.Center)
+    }
+  }
+
+  @Builder
+  emptyState(headline: ResourceStr, art: Resource) {
+    Column() {
+      this.emptyMark(headline, art)
     }
     // Fills its container and centers, rather than sizing to its own text:
     // as a bare-height child of a TopStart-aligned Stack it was landing at
     // the very top of the screen, tucked up behind the floating title bar.
     .width('100%')
     .height('100%')
-    .padding({ left: 40, right: 40, top: this.topInsetVp, bottom: this.bottomInsetVp + this.TAB_PILL_CLEARANCE })
+    .padding({ left: 32, right: 32, top: this.topInsetVp, bottom: this.bottomInsetVp + this.tabPillClearance() })
     .alignItems(HorizontalAlign.Center)
     .justifyContent(FlexAlign.Center)
   }
@@ -6882,12 +7464,21 @@ struct Index {
   // what lets scrolled content pass visibly behind them, the same way the
   // floating tab-bar pill already does via Tabs' barOverlap.
   @Builder
-  syncedListContent() {
+  syncedListContent(split: boolean) {
     Stack({ alignContent: Alignment.Bottom }) {
-      if (this.syncedItems.length === 0) {
-        this.emptyState($r('app.string.synced_empty_title'), $r('app.string.synced_empty_detail'), $r('app.media.ic_empty_synced'))
+      if (this.filteredSyncedItems().length === 0) {
+        this.emptyState($r('app.string.synced_empty_title'), $r('app.media.ic_empty_synced'))
       } else if (this.syncedViewMode === 'list') {
         List({ space: 10, scroller: this.syncedListScroller }) {
+          // The "Files & media" section, across every lane: a group with only
+          // a header takes a whole row of a multi-lane list. Inside the List,
+          // so the content offsets and the title bar's blur treat it as content.
+          if (this.filesShown()) {
+            ListItemGroup({ header: this.filesSection() }) {
+            }
+            .width('100%')
+            .clip(false)
+          }
           ForEach(this.syncedRows(), (row: StackRow<SyncedItem>) => {
             ListItem() { this.syncedListRow(row.front) }
               .id(this.rowDomId(row.front.id))
@@ -6901,7 +7492,10 @@ struct Index {
         }
         .width('100%')
         .height('100%')
-        .padding({ left: 16, right: 16 })
+        .padding({ left: SYNCED_LIST_GUTTER_VP, right: SYNCED_LIST_GUTTER_VP })
+        // Items are clipped to the whole box, not inside the side padding, so the
+        // Files & media strip's tiles slide out to the window's edge (FilesSection).
+        .clipContent(ContentClipMode.BOUNDARY)
         // As many lanes as the list's own width allows with each lane between
         // these two widths (the lanes(LengthConstrain) form of the OS List
         // API): one on a phone, several on a tablet, and each card stays wide
@@ -6921,7 +7515,7 @@ struct Index {
         // the content without clipping, which is exactly the
         // content-under-floating-chrome case they exist for.
         .contentStartOffset(this.syncedTopClearance())
-        .contentEndOffset(this.bottomInsetVp + this.SYNCED_BOTTOM_CLEARANCE)
+        .contentEndOffset(this.bottomInsetVp + this.syncedBottomClearance())
         // alwaysEnabled: a List only bounces by default once it's taller
         // than the screen, so a short list felt dead.
         .onScrollStart(() => { this.abandonItemClose(); })
@@ -6935,10 +7529,15 @@ struct Index {
       } else {
         // Same WaterFlow pattern devicesTab uses below - a 2-column grid
         // rather than a single stacked list, per request.
-        WaterFlow({ scroller: this.syncedFlowScroller }) {
+        // Sections: the "Files & media" strip as one full-width item, then the
+        // cards in columns (see syncedFlowSections).
+        WaterFlow({ scroller: this.syncedFlowScroller, sections: this.syncedFlowSections(split) }) {
+          if (this.filesShown()) {
+            FlowItem() { this.filesSection() }.width('100%').clip(false)
+          }
           ForEach(this.syncedRows(), (row: StackRow<SyncedItem>) => {
             // .width('100%') directly on FlowItem, not just on
-            // syncedGridCard's own inner Column two levels down - per the
+            // syncedGridTextCard's own inner Column two levels down - per the
             // official FlowItem reference, FlowItem itself has no
             // component-specific attributes, so its cross-axis box comes
             // entirely from whatever universal attributes are set on it;
@@ -6958,14 +7557,14 @@ struct Index {
         .width('100%')
         .height('100%')
         // Two columns on a phone; wider than that, as many as fit at a
-        // reasonable card width (see syncedGridColumns).
-        .columnsTemplate(this.syncedGridColumns())
+        // reasonable card width: set by the cards' section (see
+        // syncedGridColumnCount), which the OS uses in place of a template.
         .columnsGap(10)
         .rowsGap(10)
         // Per the official WaterFlow reference: "When the main axis size
         // of a FlowItem changes after it is displayed, WaterFlow clears
         // the affected layout information and recalculates..." - an
-        // async-decoding base64 Image (see syncedGridCard) is exactly
+        // async-decoding base64 Image (once in the grid cards) is exactly
         // this case, and the resulting reflow was what let a card's box
         // visually bridge into its neighboring column (confirmed via
         // pixel measurement on-device: the columnsGap band between two
@@ -6973,14 +7572,14 @@ struct Index {
         // itemConstraintSize applies a hard constraintSize to every
         // FlowItem directly (not a nested grandchild), so no single
         // item's post-reflow box can ever exceed this regardless of what
-        // its content does. The bound has to clear the tallest card that is
-        // allowed: a picture 3 times as tall as it is wide (see
-        // syncedGridCard) in the widest column (about 280 vp, 2 columns at
-        // the 600 vp split width) is about 3 x 264 + 46 of padding, gap and
-        // footer. A phone screenshot (about 2.2 : 1) in the 2-column phone
-        // grid already passed the old 320 and had its footer cut off.
+        // its content does. Pictures are the strip's square tiles now, so
+        // the cards (8 lines of text at most) and the strip stay well
+        // under it.
         .itemConstraintSize({ maxHeight: 840 })
-        .padding({ left: 16, right: 16 })
+        .padding({ left: SYNCED_LIST_GUTTER_VP, right: SYNCED_LIST_GUTTER_VP })
+        // Items are clipped to the whole box, not inside the side padding, so the
+        // Files & media strip's tiles slide out to the window's edge (FilesSection).
+        .clipContent(ContentClipMode.BOUNDARY)
         // Same contentStartOffset/contentEndOffset treatment as the List
         // branch. An earlier revision claimed these were "List-only" after
         // grepping water_flow.d.ts and finding nothing - that was wrong:
@@ -6999,7 +7598,7 @@ struct Index {
         // (the full screen), so items keep painting all the way under the
         // bars, and these two offsets supply the resting clearance instead.
         .contentStartOffset(this.syncedTopClearance())
-        .contentEndOffset(this.bottomInsetVp + this.SYNCED_BOTTOM_CLEARANCE)
+        .contentEndOffset(this.bottomInsetVp + this.syncedBottomClearance())
         // WaterFlow doesn't default to Spring the way List does - without
         // this the grid view felt visually inconsistent with the list
         // view's bounce feedback at the scroll ends. alwaysEnabled so a
@@ -7007,6 +7606,7 @@ struct Index {
         .onScrollStart(() => { this.abandonItemClose(); })
         .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })        // See the List branch's identical comment above.
         .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+        .onDisAppear(() => { this.resetFlowSections(split); })
       }
 
       // The page title and List/Grid toggle live in the HDS title bar
@@ -7104,40 +7704,15 @@ struct Index {
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
 
-      if (!this.liveRow(deviceId).blocked && !this.liveRow(deviceId).trusted && this.liveRow(deviceId).discovered) {
-        // Deliberately a plain solid button, no systemMaterial: material
-        // WOULD render here (it is a CommonMethod attribute, available on
-        // every component - see itemDetailView's note correcting the
-        // earlier claim otherwise), but a frosted primary action competes
-        // with the frosted nav chrome for attention. Chrome is frosted,
-        // actions are solid. Note also that where material does take
-        // effect on a mid/high-tier device it RESETS backgroundColor to
-        // transparent, so the two can't simply be combined - materialColor
-        // is the documented way to tint a material.
-        // Sized to its label and sitting beside the device, not stretched
-        // to the full card width underneath it - a full-width button read
-        // as the card's primary action when it's a secondary one.
-        Button($r('app.string.devices_trust'))
-          .fontSize(13)
-          .fontColor($r('sys.color.font_on_primary'))
-          .backgroundColor(this.accent())
-          .height(34)
-          .padding({ left: 16, right: 16 })
-          .onClick(() => {
-            tapHaptic();
-            const beacon = this.receivedBeacons.find(b => b.deviceId === deviceId);
-            if (beacon) void this.trustAndConnect(beacon);
-          })
-      } else if (!this.liveRow(deviceId).blocked && this.liveRow(deviceId).trusted) {
+      if (!this.liveRow(deviceId).blocked && this.liveRow(deviceId).trusted) {
         // Destructive, so it stays quiet: a tinted secondary surface
-        // rather than a filled brand button competing with Trust.
-        Button($r('app.string.devices_remove'))
-          .fontSize(13)
-          .fontColor($r('sys.color.font_secondary'))
-          .backgroundColor($r('sys.color.comp_background_tertiary'))
-          .height(34)
-          .padding({ left: 16, right: 16 })
-          .onClick(() => { tapHaptic(); void this.untrustDevice(deviceId); })
+        // rather than a filled brand button.
+        Button() {
+          iconLabel({ icon: $r('sys.symbol.minus_circle'), label: $r('app.string.devices_remove'), color: $r('sys.color.font_secondary') })
+        }
+        .backgroundColor($r('sys.color.comp_background_tertiary'))
+        .height(34)
+        .onClick(() => { tapHaptic(); void this.untrustDevice(deviceId); })
       }
 
       // The three dots: block (or unblock) and copy the id.
@@ -7264,7 +7839,6 @@ struct Index {
           // From the id, so it is the same on every device that shows it: a
           // name is whatever the device calls itself, a fingerprint cannot be copied.
           this.deviceFact($r('app.string.device_detail_fingerprint'), deviceFingerprint(deviceId), deviceId)
-          this.deviceFact($r('app.string.device_detail_id'), deviceId, deviceId)
         }
         .width('100%')
         .alignItems(HorizontalAlign.Start)
@@ -7272,50 +7846,38 @@ struct Index {
         .borderRadius(18)
         .backgroundColor(this.liveRow(deviceId).blocked ? BLOCKED_CARD : this.cardFill())
 
-        // The actions: the one that fits, then block (or unblock).
-        Row({ space: 10 }) {
+        // The actions: the one that fits, then block (or unblock). Wraps, so
+        // three icon + text buttons never clip on a narrow phone or pane.
+        Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(10), cross: LengthMetrics.vp(10) } }) {
           if (this.liveRow(deviceId).blocked) {
-            Button($r('app.string.devices_unblock'))
-              .fontSize(14)
-              .fontColor($r('sys.color.font_on_primary'))
-              .backgroundColor(this.accent())
-              .onClick(() => { tapHaptic(); void this.unblockDevice(deviceId); })
+            Button() {
+              iconLabel({ icon: $r('sys.symbol.lock_open'), label: $r('app.string.devices_unblock'), color: $r('sys.color.font_on_primary') })
+            }
+            .height(40)
+            .backgroundColor(this.accent())
+            .onClick(() => { tapHaptic(); void this.unblockDevice(deviceId); })
           } else if (this.liveRow(deviceId).trusted) {
-            Button($r('app.string.devices_remove'))
-              .fontSize(14)
-              .fontColor($r('sys.color.font_secondary'))
-              .backgroundColor($r('sys.color.comp_background_tertiary'))
-              .onClick(() => { tapHaptic(); void this.untrustDevice(deviceId); })
-          } else if (this.liveRow(deviceId).discovered) {
-            Button($r('app.string.devices_trust'))
-              .fontSize(14)
-              .fontColor($r('sys.color.font_on_primary'))
-              .backgroundColor(this.accent())
-              .onClick(() => {
-                tapHaptic();
-                const beacon = this.receivedBeacons.find(b => b.deviceId === deviceId);
-                if (beacon) void this.trustAndConnect(beacon);
-              })
+            Button() {
+              iconLabel({ icon: $r('sys.symbol.minus_circle'), label: $r('app.string.devices_remove'), color: $r('sys.color.font_secondary') })
+            }
+            .height(40)
+            .backgroundColor($r('sys.color.comp_background_tertiary'))
+            .onClick(() => { tapHaptic(); void this.untrustDevice(deviceId); })
           }
           if (!this.liveRow(deviceId).blocked) {
-            Button($r('app.string.devices_block'))
-              .fontSize(14)
-              .fontColor($r('sys.color.warning'))
-              .backgroundColor($r('sys.color.comp_background_tertiary'))
-              .onClick(() => { tapHaptic(); this.confirmBlockDevice(deviceId); })
-          }
-          Button($r('app.string.devices_copy_id'))
-            .fontSize(14)
-            .fontColor($r('sys.color.font_secondary'))
+            Button() {
+              iconLabel({ icon: $r('sys.symbol.nosign'), label: $r('app.string.devices_block'), color: $r('sys.color.warning') })
+            }
+            .height(40)
             .backgroundColor($r('sys.color.comp_background_tertiary'))
-            .onClick(() => { tapHaptic(); void this.copyPeerDeviceId(deviceId); })
+            .onClick(() => { tapHaptic(); this.confirmBlockDevice(deviceId); })
+          }
         }
         .width('100%')
-        .justifyContent(FlexAlign.Start)
       }
       .width('100%')
       // No topInsetVp compensation - see pairingScreenContent's comment.
-      .padding({ left: 16, right: 16, top: this.topInsetVp + this.TITLE_BAR_HEIGHT + 8, bottom: this.bottomInsetVp + this.TAB_PILL_CLEARANCE })
+      .padding({ left: 16, right: 16, top: this.topInsetVp + this.TITLE_BAR_HEIGHT + 8, bottom: this.bottomInsetVp + this.tabPillClearance() })
       .alignItems(HorizontalAlign.Start)
     }
     .width('100%')
@@ -7345,7 +7907,7 @@ struct Index {
   }
 
   // "Get ClipLink on your other devices": the website's address, a tap opens
-  // it in the browser. On the Devices tab and the pairing screen, where it
+  // it in the browser. On the Devices tab, where it
   // comes up that the other device does not have ClipLink yet.
   @Builder
   websiteLinkCard() {
@@ -7380,31 +7942,30 @@ struct Index {
       ListItem() {
         Row().width('100%').height(this.topInsetVp + this.TITLE_BAR_HEIGHT + 8 - 10)
       }
-      ListItem() {
-        // Summary line reads as a status, not a stat: the count is the
-        // part worth emphasizing, the rest is context.
-        Text(this.connectedCount === 0
-          ? $r('app.string.devices_none_connected')
-          : this.countStr($r('app.plural.devices_connected_count'), this.connectedCount))
-          .fontSize(13)
-          .fontColor(this.connectedCount > 0 ? $r('sys.color.confirm') : $r('sys.color.font_secondary'))
-          .fontWeight(FontWeight.Medium)
-          .width('100%')
-          .padding({ left: 4, bottom: 2 })
-      }
-      if (this.deviceRows().length === 0) {
+      if (this.deviceRowIds().length === 0) {
         ListItem() {
-          // Not this.emptyState here - that one fills and centers its
-          // container, which inside a ListItem would mean centering
-          // within a single row. Plain copy is right for a list that
-          // still has its summary line above it.
-          Text($r('app.string.devices_empty'))
-            .fontSize(13)
-            .fontColor($r('sys.color.font_secondary'))
-            .width('100%')
-            .padding({ left: 4, top: 8 })
+          // The mark alone, not this.emptyState - that one fills and centers
+          // its container, which inside a ListItem would mean a single row.
+          // The website card follows it.
+          Column() {
+            this.emptyMark($r('app.string.devices_empty'), $r('app.media.ic_empty_devices'))
+          }
+          .width('100%')
+          .padding({ top: 64, bottom: 40 })
         }
       } else {
+        ListItem() {
+          // Summary line reads as a status, not a stat: the count is the
+          // part worth emphasizing, the rest is context.
+          Text(this.connectedCount === 0
+            ? $r('app.string.devices_none_connected')
+            : this.countStr($r('app.plural.devices_connected_count'), this.connectedCount))
+            .fontSize(13)
+            .fontColor(this.connectedCount > 0 ? $r('sys.color.confirm') : $r('sys.color.font_secondary'))
+            .fontWeight(FontWeight.Medium)
+            .width('100%')
+            .padding({ left: 4, bottom: 2 })
+        }
         // Keyed by device id alone, and the card reads its row live
         // (liveRow), so a device connecting, dropping, being named or
         // changing address updates its card in place instead of destroying
@@ -7421,7 +7982,7 @@ struct Index {
       ListItem() { this.websiteLinkCard() }
       // The matching clearance under the last card, above the tab pill.
       ListItem() {
-        Row().width('100%').height(this.bottomInsetVp + this.TAB_PILL_CLEARANCE - 10)
+        Row().width('100%').height(this.bottomInsetVp + this.tabPillClearance() - 10)
       }
     }
     // Single column, not the old 2-column WaterFlow: this list is
@@ -7456,22 +8017,22 @@ struct Index {
   addDeviceFab() {
     Column() {
       Button() {
-        Text('+')
-          .fontSize(28)
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('sys.color.font_on_primary'))
+        SymbolGlyph($r('sys.symbol.plus'))
+          .fontSize(26)
+          .fontColor([$r('sys.color.font_on_primary')])
       }
       .type(ButtonType.Circle)
       .width(56)
       .height(56)
       .backgroundColor(this.accent())
-      .onClick(() => { tapHaptic(); setTimeout(() => { this.openPairingFromDevices(); }, 50); })
+      .accessibilityText($r('app.string.devices_add'))
+      .onClick(() => { tapHaptic(); setTimeout(() => { this.openPairing(); }, 50); })
     }
     .width('100%')
     .height('100%')
     .justifyContent(FlexAlign.End)
     .alignItems(HorizontalAlign.End)
-    .padding({ right: this.deviceFabRightVp(), bottom: this.bottomInsetVp + this.TAB_PILL_CLEARANCE + 10 })
+    .padding({ right: this.deviceFabRightVp(), bottom: this.bottomInsetVp + this.tabPillClearance() + 10 })
     // See pasteDock's note on None vs Transparent.
     .hitTestBehavior(HitTestMode.None)
   }
@@ -7515,7 +8076,40 @@ struct Index {
       // 'itemDetail' destination).
       .mode(NavDestinationMode.DIALOG)
       .backgroundColor(Color.Transparent)
+    } else if (name === 'pairing') {
+      this.pairingDestination()
+    } else if (name === 'autoconnect') {
+      this.autoConnectOverPairingDestination()
     }
+  }
+
+  // Pair a device, pushed on whichever Devices stack the layout shows (see
+  // openPairing). Its own back button and the system back both close it.
+  @Builder
+  pairingDestination() {
+    HdsNavDestination() {
+      this.pairingScreenContent()
+    }
+    .titleBar(this.pairingTitleBar())
+    .titleMode(HdsNavDestinationTitleMode.MINI)
+    .bindToScrollable([this.nearbyScroller, this.pairingQrScroller])
+    .hideBackButton(false)
+    .onBackPressed(() => { this.closePairing(); return true; })
+    .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
+  }
+
+  // Auto connect opened from the pairing page's button, over it.
+  @Builder
+  autoConnectOverPairingDestination() {
+    HdsNavDestination() {
+      this.autoConnectContent(this.autoConnectPairScroller)
+    }
+    .titleBar(this.hdsTitleBar($r('app.string.me_auto_connect'), false, []))
+    .titleMode(HdsNavDestinationTitleMode.MINI)
+    .bindToScrollable([this.autoConnectPairScroller])
+    .hideBackButton(false)
+    .onBackPressed(() => { this.closeAutoConnectOverPairing(); return true; })
+    .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
   }
 
   @Builder
@@ -7560,11 +8154,16 @@ struct Index {
       .bindToScrollable([this.deviceDetailScroller])
       .hideBackButton(true)
       .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
+    } else if (name === 'pairing') {
+      this.pairingDestination()
+    } else if (name === 'autoconnect') {
+      this.autoConnectOverPairingDestination()
     }
   }
 
   // The device the split's detail shows: the selected one if it is still
-  // listed, else the first in the list; nothing while there are no devices.
+  // listed, else the first in the list; nothing while there are no devices
+  // (the list's own empty state says so, once).
   shownDeviceId(): string {
     const ids: string[] = this.deviceRowIds();
     if (this.openDeviceId.length > 0 && ids.includes(this.openDeviceId)) return this.openDeviceId;
@@ -7580,9 +8179,6 @@ struct Index {
       ForEach(this.shownDeviceId().length > 0 ? [this.shownDeviceId()] : [], (deviceId: string) => {
         this.deviceDetailView(deviceId)
       }, (deviceId: string) => deviceId)
-      if (this.shownDeviceId().length === 0) {
-        this.emptyState($r('app.string.devices_detail_none_title'), $r('app.string.devices_detail_none_detail'), $r('app.media.ic_empty_synced'))
-      }
     }
     .width('100%')
     .height('100%')
@@ -7601,7 +8197,7 @@ struct Index {
   // the right edge of the device list pane.
   deviceFabRightVp(): number {
     if (!this.isSplitLayout() || this.devicesPaneWidthVp <= 0) return 20;
-    return Math.max(20, this.windowWidthVp - this.devicesPaneWidthVp + 20);
+    return Math.max(20, this.contentWidthVp() - this.devicesPaneWidthVp + 20);
   }
 
   @Builder
@@ -7620,11 +8216,10 @@ struct Index {
   @Builder
   sectionHeader(text: ResourceStr) {
     Text(text)
-      .textCase(TextCase.UpperCase)
-      .fontSize(11)
+      .fontSize(13)
       .fontColor($r('sys.color.font_secondary'))
       .fontWeight(FontWeight.Medium)
-      .padding({ left: 4, bottom: 2 })
+      .padding({ left: 16, right: 16 })
   }
 
   // A single row inside a grouped settings card - consistent height/padding
@@ -7643,17 +8238,30 @@ struct Index {
         // Since this icon set is stroke-based line art, colour is baked
         // into the asset instead and light/dark ship as a
         // resources/base + resources/dark qualifier pair.
-      Image(opts.icon)
-        .width(22)
-        .height(22)
-      Text(opts.title).fontSize(14).layoutWeight(1)
+      if (opts.destructive === true) {
+        SymbolGlyph($r('sys.symbol.trash'))
+          .fontSize(20)
+          .fontColor([$r('sys.color.warning')])
+      } else if (opts.symbol !== undefined) {
+        SymbolGlyph(opts.symbol)
+          .fontSize(20)
+          .fontColor([$r('sys.color.font_primary')])
+      } else {
+        Image(opts.icon)
+          .width(SETTINGS_ICON_VP)
+          .height(SETTINGS_ICON_VP)
+      }
+      Text(opts.title)
+        .fontSize(15)
+        .fontColor(opts.destructive === true ? $r('sys.color.warning') : $r('sys.color.font_primary'))
+        .layoutWeight(1)
       if (opts.value !== '') {
         // Capped so a long value (a device name can be 64 characters)
         // ellipsizes instead of squeezing the title out.
-        Text(opts.value).fontSize(13).fontColor($r('sys.color.font_secondary'))
+        Text(opts.value).fontSize(15).fontColor($r('sys.color.font_secondary'))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .constraintSize({ maxWidth: '55%' })
+          .constraintSize({ maxWidth: '45%' })
       }
       if (opts.navigates) {
         Image($r('app.media.ic_chevron_right'))
@@ -7662,7 +8270,8 @@ struct Index {
       }
     }
     .width('100%')
-    .padding({ left: 14, right: 14, top: 13, bottom: 13 })
+    .constraintSize({ minHeight: SETTINGS_ROW_MIN_VP })
+    .padding({ left: 16, right: opts.navigates ? 12 : 16, top: 12, bottom: 12 })
     .clickEffect({ level: ClickEffectLevel.MIDDLE })
     .onClick(() => { tapHaptic(); opts.onTap(); })
   }
@@ -7675,10 +8284,10 @@ struct Index {
     Column({ space: 14 }) {
       Row({ space: 12 }) {
         Image($r('app.media.ic_settings_palette'))
-          .width(22)
-          .height(22)
-        Text($r('app.string.me_theme')).fontSize(14).fontColor($r('sys.color.font_primary')).layoutWeight(1)
-        Text(this.selectedThemeName()).fontSize(13).fontColor($r('sys.color.font_secondary'))
+          .width(SETTINGS_ICON_VP)
+          .height(SETTINGS_ICON_VP)
+        Text($r('app.string.me_theme')).fontSize(15).fontColor($r('sys.color.font_primary')).layoutWeight(1)
+        Text(this.selectedThemeName()).fontSize(15).fontColor($r('sys.color.font_secondary'))
       }
       .width('100%')
       Row() {
@@ -7707,7 +8316,7 @@ struct Index {
       .justifyContent(FlexAlign.SpaceBetween)
     }
     .width('100%')
-    .padding({ left: 14, right: 14, top: 13, bottom: 14 })
+    .padding({ left: 16, right: 16, top: 14, bottom: 14 })
   }
 
   // How see-through card surfaces are (see cardFill). The API 26
@@ -7721,10 +8330,10 @@ struct Index {
     Column({ space: 4 }) {
       Row({ space: 12 }) {
         Image($r('app.media.ic_settings_cards'))
-          .width(22)
-          .height(22)
-        Text($r('app.string.me_card_transparency')).fontSize(14).fontColor($r('sys.color.font_primary')).layoutWeight(1)
-        Text(`${Math.round(this.cardTransparency)}%`).fontSize(13).fontColor($r('sys.color.font_secondary'))
+          .width(SETTINGS_ICON_VP)
+          .height(SETTINGS_ICON_VP)
+        Text($r('app.string.me_card_transparency')).fontSize(15).fontColor($r('sys.color.font_primary')).layoutWeight(1)
+        Text(`${Math.round(this.cardTransparency)}%`).fontSize(15).fontColor($r('sys.color.font_secondary'))
       }
       .width('100%')
       Slider({ value: this.cardTransparency, min: 0, max: 100, step: 5 })
@@ -7740,7 +8349,7 @@ struct Index {
         })
     }
     .width('100%')
-    .padding({ left: 14, right: 14, top: 12, bottom: 6 })
+    .padding({ left: 16, right: 16, top: 12, bottom: 6 })
   }
 
   // A settings row whose trailing control is an on/off switch.
@@ -7754,30 +8363,33 @@ struct Index {
   // the material style even if the app-level switch is ever changed.
   // No switchStyle/switchPointColor overrides, since those would fight
   // the material's own thumb styling.
+  //
+  // 36 x 24 vp, as AnyWallet's ToggleRow: the SDK default is 36 x 20, while
+  // the system apps' switch measured 36 x 24 on the SGT-AL10.
   @Builder
   settingsSwitchRow(opts: SwitchRowOptions) {
     Row({ space: 12 }) {
       Image(opts.icon)
-        .width(22)
-        .height(22)
-      Column({ space: 2 }) {
-        Text(opts.title).fontSize(14).fontColor($r('sys.color.font_primary'))
-        Text(opts.subtitle).fontSize(12).fontColor($r('sys.color.font_secondary'))
-      }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
+        .width(SETTINGS_ICON_VP)
+        .height(SETTINGS_ICON_VP)
+      Text(opts.title)
+        .fontSize(15)
+        .fontColor($r('sys.color.font_primary'))
+        .layoutWeight(1)
       Toggle({ type: ToggleType.Switch, isOn: opts.isOn })
+        .width(SWITCH_WIDTH_VP)
+        .height(SWITCH_HEIGHT_VP)
         .selectedColor(this.accent())
         .systemMaterial(new uiMaterial.ImmersiveMaterial())
         .enabled(opts.enabled ?? true)
         // Without this a screen reader announced every switch as just
         // "switch, on/off" with nothing to tell them apart.
         .accessibilityText(opts.title)
-        .accessibilityDescription(opts.subtitle)
         .onChange((isOn: boolean) => { tapHaptic(); opts.onChange(isOn); })
     }
     .width('100%')
-    .padding({ left: 14, right: 10, top: 12, bottom: 12 })
+    .constraintSize({ minHeight: SETTINGS_ROW_MIN_VP })
+    .padding({ left: 16, right: 12, top: 8, bottom: 8 })
     .alignItems(VerticalAlign.Center)
   }
 
@@ -7824,27 +8436,16 @@ struct Index {
       .bindToScrollable([this.meMainScroller])
       .hideBackButton(true)
       .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
-    } else if (name === 'pairing') {
+    } else if (name === 'autoconnect') {
       // Sub-screens use the HDS bar's own back button. Its tap and the
       // system back gesture both land in onBackPressed, which routes
-      // through setMeScreen so meScreen stays in step with the stack (a
-      // default pop would leave it on 'pairing').
+      // through setMeScreen so meScreen stays in step with the stack.
       HdsNavDestination() {
-        this.pairingScreenContent()
+        this.autoConnectContent(this.autoConnectMeScroller)
       }
-      .titleBar(this.hdsTitleBar($r('app.string.pairing_title'), false, []))
+      .titleBar(this.hdsTitleBar($r('app.string.me_auto_connect'), false, []))
       .titleMode(HdsNavDestinationTitleMode.MINI)
-      .bindToScrollable([this.pairingScroller])
-      .hideBackButton(false)
-      .onBackPressed(() => { this.setMeScreen('main'); return true; })
-      .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
-    } else if (name === 'passcode') {
-      HdsNavDestination() {
-        this.passcodeScreenContent()
-      }
-      .titleBar(this.hdsTitleBar($r('app.string.me_passcode_auto_trust'), false, []))
-      .titleMode(HdsNavDestinationTitleMode.MINI)
-      .bindToScrollable([this.passcodeScroller])
+      .bindToScrollable([this.autoConnectMeScroller])
       .hideBackButton(false)
       .onBackPressed(() => { this.setMeScreen('main'); return true; })
       .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
@@ -7868,33 +8469,12 @@ struct Index {
       .hideBackButton(false)
       .onBackPressed(() => { this.setMeScreen('main'); return true; })
       .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
-    } else if (name === 'diagnostics') {
-      HdsNavDestination() {
-        this.diagnosticsScreenContent()
-      }
-      .titleBar(this.hdsTitleBar($r('app.string.me_diagnostics'), false, []))
-      .titleMode(HdsNavDestinationTitleMode.MINI)
-      .bindToScrollable([this.diagnosticsScroller])
-      .hideBackButton(false)
-      .onBackPressed(() => { this.setMeScreen('main'); return true; })
-      .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
-    } else if (name === 'log') {
-      HdsNavDestination() {
-        this.activityLogScreenContent()
-      }
-      .titleBar(this.hdsTitleBar($r('app.string.me_activity_log'), false, []))
-      .titleMode(HdsNavDestinationTitleMode.MINI)
-      .bindToScrollable([this.logScroller])
-      .hideBackButton(false)
-      .onBackPressed(() => { this.setMeScreen('main'); return true; })
-      .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
     }
   }
 
-  // Primary "Me" screen: identity + a real settings list, one row per
-  // section (pairing/QR, passcode, diagnostics, activity log), each
-  // navigating to its OWN separate screen - not one page with everything
-  // clumped together.
+  // Primary "Me" screen: identity + a real settings list, rows navigating
+  // to their OWN separate screens - not one page with everything clumped
+  // together. Pairing lives on the Devices tab (its + button).
   @Builder
   meMainContent() {
     if (this.meColumns() > 1) {
@@ -7909,21 +8489,20 @@ struct Index {
   @Builder
   meMainOneColumn() {
       Scroll(this.meMainScroller) {
-        Column({ space: 16 }) {
+        Column({ space: 20 }) {
           // No in-flow page title here - "Me" lives in the HDS title bar
           // (see mePageMap), which this content scrolls underneath.
           this.meSectionDevice()
           this.meSectionSync()
           this.meSectionAppearance()
-          this.meSectionPairing()
-          this.meSectionSupport()
+          this.meSectionNetwork()
           this.meSectionData()
         }
         .width('100%')
         // topInsetVp restored - meTab's Navigation is no longer shifted as
         // a whole (see meTab's comment), so "Me" needs its own clearance
         // again to stay readable below the status bar.
-        .padding({ left: 16, right: 16, top: this.topInsetVp + this.TITLE_BAR_HEIGHT + 8, bottom: this.bottomInsetVp + this.TAB_PILL_CLEARANCE + this.ME_END_GAP })
+        .padding({ left: 16, right: 16, top: this.topInsetVp + this.TITLE_BAR_HEIGHT + 8, bottom: this.bottomInsetVp + this.tabPillClearance() + this.ME_END_GAP })
         .alignItems(HorizontalAlign.Start)
       }
       .width('100%')
@@ -7942,32 +8521,16 @@ struct Index {
   // one-column and the multi-column layouts.
   @Builder
   meSectionDevice() {
-    Column({ space: 16 }) {
+    Column({ space: 8 }) {
       this.sectionHeader($r('app.string.me_section_device'))
       Column() {
         Column({ space: 4 }) {
-          Text($r('app.string.me_device_id_label')).fontSize(12).fontColor($r('sys.color.font_secondary'))
-          Text(this.ownDeviceId.length > 0 ? this.ownDeviceId : $r('app.string.me_generating_identity'))
-            .fontSize(11)
+          // What another device's pairing prompt shows for this one.
+          Text($r('app.string.device_fingerprint_label')).fontSize(12).fontColor($r('sys.color.font_secondary'))
+          Text(this.ownDeviceId.length > 0 ? deviceFingerprint(this.ownDeviceId) : $r('app.string.me_generating_identity'))
+            .fontSize(15)
+            .fontWeight(FontWeight.Medium)
             .fontColor($r('sys.color.font_primary'))
-            .copyOption(CopyOptions.LocalDevice)
-            .wordBreak(WordBreak.BREAK_ALL)
-          // What another device's pairing prompt shows for this one -
-          // the ID above starts the same for every device, so it's no
-          // use for comparing.
-          if (this.ownDeviceId.length > 0) {
-            Text($r('app.string.device_fingerprint_label'))
-              .fontSize(12)
-              .fontColor($r('sys.color.font_secondary'))
-              .margin({ top: 6 })
-            Text(deviceFingerprint(this.ownDeviceId))
-              .fontSize(15)
-              .fontWeight(FontWeight.Medium)
-              .fontColor($r('sys.color.font_primary'))
-            Text($r('app.string.device_fingerprint_hint'))
-              .fontSize(12)
-              .fontColor($r('sys.color.font_secondary'))
-          }
           if (this.localAddresses.length > 0) {
             Text(this.localAddresses.join('  •  '))
               .fontSize(12)
@@ -7977,15 +8540,13 @@ struct Index {
         }
         .width('100%')
         .alignItems(HorizontalAlign.Start)
-        .padding(14)
+        .padding(16)
         Divider().color($r('sys.color.comp_divider'))
         // What other devices list this one as - see DeviceName.ets.
         this.settingsRow({ title: $r('app.string.me_device_name'), value: this.ownDeviceName() ?? $r('app.string.me_not_set'), navigates: true, icon: $r('app.media.ic_device_phone'), onTap: () => { this.deviceNameInput = this.deviceNameOverride; this.setMeScreen('devicename'); } })
-        Divider().color($r('sys.color.comp_divider'))
-        this.settingsRow({ title: $r('app.string.me_copy_device_id'), value: '', navigates: false, icon: $r('app.media.ic_menu_copy'), onTap: () => { void this.copyDeviceId(); } })
       }
       .width('100%')
-      .borderRadius(16)
+      .borderRadius(SETTINGS_CARD_RADIUS_VP)
       .backgroundColor(this.cardFill())
     }
     .width('100%')
@@ -7996,12 +8557,11 @@ struct Index {
   // one-column and the multi-column layouts.
   @Builder
   meSectionSync() {
-    Column({ space: 16 }) {
+    Column({ space: 8 }) {
       this.sectionHeader($r('app.string.me_section_sync'))
       Column() {
         this.settingsSwitchRow({
           title: $r('app.string.me_auto_copy_title'),
-          subtitle: $r('app.string.me_auto_copy_subtitle'),
           isOn: this.autoApply,
           icon: $r('app.media.ic_settings_autocopy'),
           onChange: (isOn: boolean) => { void this.setAutoApply(isOn); },
@@ -8009,7 +8569,6 @@ struct Index {
         Divider().color($r('sys.color.comp_divider'))
         this.settingsSwitchRow({
           title: $r('app.string.me_auto_capture_title'),
-          subtitle: $r('app.string.me_auto_capture_subtitle'),
           isOn: this.autoCapture,
           icon: $r('app.media.ic_settings_send'),
           onChange: (isOn: boolean) => { void this.setAutoCapture(isOn); },
@@ -8019,7 +8578,6 @@ struct Index {
         // ported as-is (see onPageShow) - this is what HarmonyOS allows.
         this.settingsSwitchRow({
           title: $r('app.string.me_notice_title'),
-          subtitle: $r('app.string.me_notice_subtitle'),
           isOn: this.noticeOnOpen,
           icon: $r('app.media.ic_settings_notice'),
           onChange: (isOn: boolean) => { void this.setNoticeNewCopies(isOn); },
@@ -8027,7 +8585,6 @@ struct Index {
         Divider().color($r('sys.color.comp_divider'))
         this.settingsSwitchRow({
           title: $r('app.string.me_notify_received_title'),
-          subtitle: $r('app.string.me_notify_received_subtitle'),
           isOn: this.notifyReceived,
           icon: $r('app.media.ic_settings_bell'),
           onChange: (isOn: boolean) => { void this.setNotifyReceived(isOn); },
@@ -8040,7 +8597,7 @@ struct Index {
         // PC isn't a HarmonyOS distributed/casting connection.
       }
       .width('100%')
-      .borderRadius(16)
+      .borderRadius(SETTINGS_CARD_RADIUS_VP)
       .backgroundColor(this.cardFill())
     }
     .width('100%')
@@ -8051,14 +8608,13 @@ struct Index {
   // one-column and the multi-column layouts.
   @Builder
   meSectionAppearance() {
-    Column({ space: 16 }) {
+    Column({ space: 8 }) {
       this.sectionHeader($r('app.string.me_section_appearance'))
       Column() {
         this.themePicker()
         Divider().color($r('sys.color.comp_divider'))
         this.settingsSwitchRow({
           title: $r('app.string.me_bottom_glow_title'),
-          subtitle: $r('app.string.me_bottom_glow_subtitle'),
           isOn: this.bottomGlowOn,
           icon: $r('app.media.ic_settings_glow'),
           onChange: (isOn: boolean) => { void this.setBottomGlow(isOn); },
@@ -8067,7 +8623,7 @@ struct Index {
         this.cardTransparencyRow()
       }
       .width('100%')
-      .borderRadius(16)
+      .borderRadius(SETTINGS_CARD_RADIUS_VP)
       .backgroundColor(this.cardFill())
     }
     .width('100%')
@@ -8077,37 +8633,17 @@ struct Index {
   // One section of the Me page (its header and its card), shared by the
   // one-column and the multi-column layouts.
   @Builder
-  meSectionPairing() {
-    Column({ space: 16 }) {
-      this.sectionHeader($r('app.string.me_section_pairing'))
+  meSectionNetwork() {
+    Column({ space: 8 }) {
+      this.sectionHeader($r('app.string.me_section_network'))
       Column() {
-        this.settingsRow({ title: $r('app.string.me_qr_scan'), value: '', navigates: true, icon: $r('app.media.ic_settings_qr'), onTap: () => { this.setMeScreen('pairing'); } })
-        Divider().color($r('sys.color.comp_divider'))
-        this.settingsRow({ title: $r('app.string.me_passcode_auto_trust'), value: this.hasPassphrase ? $r('app.string.common_on') : $r('app.string.common_off'), navigates: true, icon: $r('app.media.ic_settings_passcode'), onTap: () => { this.setMeScreen('passcode'); } })
+        // The passcode's auto-trust, with its switch (identity/AutoConnect.ets).
+        this.settingsRow({ title: $r('app.string.me_auto_connect'), value: autoConnectActive(this.autoConnectOn, this.hasPassphrase) ? $r('app.string.common_on') : $r('app.string.common_off'), navigates: true, icon: $r('app.media.ic_settings_passcode'), symbol: $r('sys.symbol.link'), onTap: () => { this.setMeScreen('autoconnect'); } })
         Divider().color($r('sys.color.comp_divider'))
         this.settingsRow({ title: $r('app.string.me_tailscale_ip'), value: this.tailscaleIp.length > 0 ? this.tailscaleIp : $r('app.string.me_not_set'), navigates: true, icon: $r('app.media.ic_settings_network'), onTap: () => { this.setMeScreen('network'); } })
       }
       .width('100%')
-      .borderRadius(16)
-      .backgroundColor(this.cardFill())
-    }
-    .width('100%')
-    .alignItems(HorizontalAlign.Start)
-  }
-
-  // One section of the Me page (its header and its card), shared by the
-  // one-column and the multi-column layouts.
-  @Builder
-  meSectionSupport() {
-    Column({ space: 16 }) {
-      this.sectionHeader($r('app.string.me_section_support'))
-      Column() {
-        this.settingsRow({ title: $r('app.string.me_diagnostics'), value: '', navigates: true, icon: $r('app.media.ic_settings_diagnostics'), onTap: () => { this.setMeScreen('diagnostics'); } })
-        Divider().color($r('sys.color.comp_divider'))
-        this.settingsRow({ title: $r('app.string.me_activity_log'), value: `${this.syncLog.length}`, navigates: true, icon: $r('app.media.ic_settings_log'), onTap: () => { this.setMeScreen('log'); } })
-      }
-      .width('100%')
-      .borderRadius(16)
+      .borderRadius(SETTINGS_CARD_RADIUS_VP)
       .backgroundColor(this.cardFill())
     }
     .width('100%')
@@ -8118,13 +8654,13 @@ struct Index {
   // one-column and the multi-column layouts.
   @Builder
   meSectionData() {
-    Column({ space: 16 }) {
+    Column({ space: 8 }) {
       this.sectionHeader($r('app.string.me_section_data'))
       Column() {
-        this.settingsRow({ title: $r('app.string.me_clear_history'), value: '', navigates: false, icon: $r('app.media.ic_settings_trash'), onTap: () => { this.confirmClearHistory(); } })
+        this.settingsRow({ title: $r('app.string.me_clear_history'), value: '', navigates: false, icon: $r('app.media.ic_settings_trash'), onTap: () => { this.confirmClearHistory(); }, destructive: true })
       }
       .width('100%')
-      .borderRadius(16)
+      .borderRadius(SETTINGS_CARD_RADIUS_VP)
       .backgroundColor(this.cardFill())
       // The version line, as the footer of the last section (like iOS).
       if (this.appVersionName.length > 0) {
@@ -8150,21 +8686,20 @@ struct Index {
       FlowItem() { this.meSectionDevice() }.width('100%')
       FlowItem() { this.meSectionSync() }.width('100%')
       FlowItem() { this.meSectionAppearance() }.width('100%')
-      FlowItem() { this.meSectionPairing() }.width('100%')
-      FlowItem() { this.meSectionSupport() }.width('100%')
+      FlowItem() { this.meSectionNetwork() }.width('100%')
       FlowItem() { this.meSectionData() }.width('100%')
     }
     .width(LayoutPolicy.matchParent)
     .height(LayoutPolicy.matchParent)
     .columnsTemplate(this.meColumnsTemplate())
     .columnsGap(16)
-    .rowsGap(16)
+    .rowsGap(20)
     .padding({ left: 16, right: 16 })
     // Clearance under the floating title bar and over the tab pill, as
     // offsets rather than padding so the sections scroll underneath them (see
     // syncedListContent for why).
     .contentStartOffset(this.topInsetVp + this.TITLE_BAR_HEIGHT + 8)
-    .contentEndOffset(this.bottomInsetVp + this.TAB_PILL_CLEARANCE + this.ME_END_GAP)
+    .contentEndOffset(this.bottomInsetVp + this.tabPillClearance() + this.ME_END_GAP)
     .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
     .transition(TransitionEffect.OPACITY.combine(TransitionEffect.move(TransitionEdge.START)))
     .backgroundColor($r('sys.color.background_secondary'))
@@ -8173,196 +8708,127 @@ struct Index {
     .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
   }
 
-  // Pairing: QR display + scan, mirrors Windows's QrCodeForm/
-  // TrustDeviceForm pair but adapted to a device that actually has a
-  // camera - scanning replaces Windows's paste-the-key fallback. The back
-  // header used to be the first child here (this.subScreenHeader('Pairing'))
-  // - it's now supplied via subScreenDestination's .title() instead (see
-  // mePageMap), so this is just the scrollable body.
+  // Pair a device: the view the title bar's switch names (the nearby devices,
+  // or this device's QR card) with the other ways to pair floating at the
+  // bottom centre. The parts are in ui/pairing; this only hands them the
+  // page's state and actions.
   @Builder
   pairingScreenContent() {
-    Scroll(this.pairingScroller) {
-      Column({ space: 16 }) {
-        Column({ space: 8 }) {
-          Text($r('app.string.pairing_intro_title')).fontSize(13).fontWeight(FontWeight.Medium)
-          Text($r('app.string.pairing_intro_detail'))
-            .fontSize(12)
-            .fontColor($r('sys.color.font_secondary'))
-        }
-        .width('100%')
-        .padding(16)
-        .borderRadius(16)
-        .backgroundColor(this.cardFill())
-        .alignItems(HorizontalAlign.Start)
-
-        Column({ space: 12 }) {
-          if (this.myPairingPayload.length > 0) {
-            // A link to the website's /pair page with the pairing info in it: the
-            // system scanner opens ClipLink, or the website when it is not installed
-            // (see networking/PairingLink.ets). Copy still copies the bare info.
-            QRCode(wrapPairingLink(this.myPairingPayload))
-              .width(220)
-              .height(220)
-              .color(Color.Black)
-              .backgroundColor(Color.White)
-              .borderRadius(16)
-          }
-          Text($r('app.string.pairing_scan_hint')).fontSize(12).fontColor($r('sys.color.font_secondary'))
-          Button($r('app.string.pairing_scan_button')).fontSize(14).fontColor(this.accent()).backgroundColor(this.accentTint()).systemMaterial(this.buttonMaterial())
-            .onClick(() => { tapHaptic(); void this.scanToPair(); })
-          if (this.scanStatus.length > 0) {
-            Text(this.scanStatus).fontSize(12).fontColor($r('sys.color.font_secondary'))
-          }
-        }
-        .width('100%')
-        .padding(16)
-        .borderRadius(16)
-        .backgroundColor(this.cardFill())
-
-        // Windows has no camera to scan the QR above with (see
-        // TrustDeviceForm.cs) - this covers that, plus any cross-network
-        // (Tailscale) case where you'd rather paste an address than type
-        // it. Either way this only ever FINDS the peer; accept/reject still
-        // decides whether it's actually trusted, same as everything else
-        // on this screen.
-        Column({ space: 10 }) {
-          Text($r('app.string.pairing_by_address_title')).fontSize(14).fontWeight(FontWeight.Medium)
-          Text($r('app.string.pairing_by_address_hint'))
-            .fontSize(12)
-            .fontColor($r('sys.color.font_secondary'))
-          TextInput({ placeholder: $r('app.string.pairing_address_placeholder'), text: this.pairByAddressInput })
-            .type(InputType.Normal)
-            .fontSize(14)
-            .enabled(!this.pairingInProgress)
-            .onChange((value: string) => { this.pairByAddressInput = value; })
-          Button(this.pairingInProgress ? $r('app.string.pairing_connecting') : $r('app.string.pairing_by_address_button'))
-            .fontSize(14)
-            .fontColor(this.accent())
-            .backgroundColor(this.accentTint())
-            .systemMaterial(this.buttonMaterial())
-            .enabled(!this.pairingInProgress)
-            .onClick(() => { tapHaptic(); void this.pairByAddress(); })
-        }
-        .width('100%')
-        .padding(16)
-        .borderRadius(16)
-        .backgroundColor(this.cardFill())
-        .alignItems(HorizontalAlign.Start)
-
-        Column({ space: 10 }) {
-          Text($r('app.string.pairing_info_title')).fontSize(14).fontWeight(FontWeight.Medium)
-          Text($r('app.string.pairing_info_hint'))
-            .fontSize(12)
-            .fontColor($r('sys.color.font_secondary'))
-          Button($r('app.string.pairing_copy_info')).fontSize(14).fontColor(this.accent()).backgroundColor(this.accentTint()).systemMaterial(this.buttonMaterial())
-            .enabled(this.myPairingPayload.length > 0)
-            .onClick(() => { tapHaptic(); void this.copyPairingPayload(); })
-        }
-        .width('100%')
-        .padding(16)
-        .borderRadius(16)
-        .backgroundColor(this.cardFill())
-        .alignItems(HorizontalAlign.Start)
-
-        this.websiteLinkCard()
+    Stack({ alignContent: Alignment.Bottom }) {
+      if (this.pairingView === PAIRING_NEARBY) {
+        NearbyList({
+          peers: this.nearbyPeers(),
+          accent: this.accent(),
+          surface: this.cardFill(),
+          tint: this.accentTint(),
+          topClearance: this.pairingTopClearance(),
+          bottomClearance: this.pairingBottomClearance(),
+          maxContentWidth: PAIRING_MAX_WIDTH_VP,
+          scroller: this.nearbyScroller,
+          onPair: (deviceId: string) => { tapHaptic(); this.pairWithNearby(deviceId); },
+        })
+      } else {
+        this.pairingQrView()
       }
-      .width('100%')
-      // topInsetVp + a fixed offset here: the HDS title bar floats over
-      // this content rather than reserving space for it, so this
-      // padding is what keeps the initial view starting below the bar
-      // instead of hidden under it - scrolling still passes content
-      // behind it afterward, which is the point of STACK over STANDARD.
-      .padding({ left: 16, right: 16, top: this.topInsetVp + this.TITLE_BAR_HEIGHT + 8, bottom: this.bottomInsetVp + this.TAB_PILL_CLEARANCE + this.ME_END_GAP })
-      .constraintSize({ maxWidth: SUB_SCREEN_MAX_WIDTH_VP })
-      .alignItems(HorizontalAlign.Center)
+      PairingActions({
+        accent: this.accent(),
+        address: this.pairByAddressInput,
+        busy: this.pairingInProgress,
+        haptic: () => { tapHaptic(); },
+        onScan: () => { void this.scanToPair(); },
+        onAddressChange: (value: string) => { this.pairByAddressInput = value; },
+        onConnect: (): Promise<void> => this.pairByAddress(),
+        onAutoConnect: () => { this.openAutoConnectFromPairing(); },
+      })
+        .margin({ bottom: this.bottomInsetVp + this.tabPillClearance() + PAIRING_ACTIONS_GAP })
     }
     .width('100%')
     .height('100%')
-    .align(Alignment.Top)
-    .edgeEffect(EdgeEffect.Spring)    .transition(TransitionEffect.OPACITY.combine(TransitionEffect.move(TransitionEdge.END)))
+    .transition(TransitionEffect.OPACITY.combine(TransitionEffect.move(TransitionEdge.END)))
     .backgroundColor($r('sys.color.background_secondary'))
     .linearGradient(this.bottomGlow())
     .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+    .onAreaChange((oldValue: Area, newValue: Area) => {
+      const width: number = Math.round(Number(newValue.width));
+      if (width !== this.pairingWidthVp) this.pairingWidthVp = width;
+    })
   }
 
-  // Passcode auto-trust: mirrors Windows's PasscodeForm/PassphraseAuth -
-  // any device that later enters the same passcode auto-trusts this one
-  // over the LAN beacon, no QR needed. Back header moved to
-  // subScreenDestination's .title() - see pairingScreenContent's comment.
+  // The pairing page's width: the whole content, or the split's right pane.
+  @State pairingWidthVp: number = 0;
+
+  // Under the floating title bar and its switch.
+  private pairingTopClearance(): number {
+    return this.topInsetVp + this.TITLE_BAR_HEIGHT + PAIRING_SWITCH_SLOT_HEIGHT + 8;
+  }
+
+  // Over the floating buttons, which sit over the tab pill.
+  private pairingBottomClearance(): number {
+    return this.bottomInsetVp + this.tabPillClearance() + PAIRING_ACTIONS_GAP + PAIRING_ACTIONS_HEIGHT + 16;
+  }
+
+  // This device: its QR card, centred. The QR is a link to the website's /pair
+  // page with the pairing info in it: the system scanner opens ClipLink, or
+  // the website when it is not installed (see networking/PairingLink.ets).
+  // Copy still copies the bare info, which is what another device types into
+  // its own address field.
   @Builder
-  passcodeScreenContent() {
-    Scroll(this.passcodeScroller) {
-      Column({ space: 16 }) {
-        Column({ space: 10 }) {
-          Text($r('app.string.passcode_intro')).fontSize(12).fontColor($r('sys.color.font_secondary'))
-          if (this.hasPassphrase && !this.passcodeChanging) {
-            Text($r('app.string.passcode_is_set')).fontSize(13).fontColor($r('sys.color.confirm'))
-            // Change and Clear, as on Android. Clearing only stops this
-            // device proving the passcode to new devices - ones it already
-            // auto-trusted stay trusted. Both wait for a Set still deriving
-            // (leaving this screen mid-Set shows them again) - see
-            // passphraseClearGen.
-            Row({ space: 10 }) {
-              Button($r('app.string.passcode_change'))
-                .fontSize(14)
-                .fontColor(this.accent())
-                .backgroundColor(this.accentTint())
-                .systemMaterial(this.buttonMaterial())
-                .enabled(!this.settingPassphrase)
-                .onClick(() => { tapHaptic(); this.passphraseInput = ''; this.passcodeChanging = true; })
-              Button($r('app.string.common_clear'))
-                .fontSize(14)
-                .fontColor($r('sys.color.font_secondary'))
-                .backgroundColor($r('sys.color.comp_background_tertiary'))
-                .enabled(!this.settingPassphrase)
-                .onClick(() => { tapHaptic(); this.confirmClearPassphrase(); })
-            }
-          } else {
-            TextInput({ placeholder: this.hasPassphrase ? $r('app.string.passcode_placeholder_new') : $r('app.string.passcode_placeholder'), text: this.passphraseInput })
-              .type(InputType.Password)
-              .fontSize(14)
-              .enabled(!this.settingPassphrase)
-              .onChange((value: string) => { this.passphraseInput = value; })
-            // Advice only - any non-empty passcode is accepted.
-            Text($r('app.string.passcode_length_hint')).fontSize(12).fontColor($r('sys.color.font_secondary'))
-            Row({ space: 10 }) {
-              Button(this.settingPassphrase ? $r('app.string.passcode_setting') : $r('app.string.passcode_set'))
-                .fontSize(14)
-                .fontColor(this.accent())
-                .backgroundColor(this.accentTint())
-                .systemMaterial(this.buttonMaterial())
-                .enabled(!this.settingPassphrase)
-                .onClick(() => { tapHaptic(); void this.setPassphrase(); })
-              if (this.passcodeChanging) {
-                Button($r('app.string.common_cancel'))
-                  .fontSize(14)
-                  .fontColor($r('sys.color.font_secondary'))
-                  .backgroundColor($r('sys.color.comp_background_tertiary'))
-                  .enabled(!this.settingPassphrase)
-                  .onClick(() => { tapHaptic(); this.passphraseInput = ''; this.passcodeChanging = false; })
-              }
-            }
-          }
-        }
-        .width('100%')
-        .padding(16)
-        .borderRadius(16)
-        .backgroundColor(this.cardFill())
-        .alignItems(HorizontalAlign.Start)
+  pairingQrView() {
+    Scroll(this.pairingQrScroller) {
+      Column() {
+        PairingQrCard({
+          deviceName: this.ownDeviceName() ?? $r('app.string.synced_this_device'),
+          link: this.myPairingPayload.length > 0 ? wrapPairingLink(this.myPairingPayload) : '',
+          fingerprint: this.ownDeviceId.length > 0 ? deviceFingerprint(this.ownDeviceId) : '',
+          compact: pairingQrCompact(this.pairingWidthVp),
+          accent: this.accent(),
+          tint: this.accentTint(),
+          surface: this.cardFill(),
+          onCopy: () => { tapHaptic(); void this.copyPairingPayload(); },
+          onShare: () => { tapHaptic(); void this.sharePairingLink(); },
+        })
       }
       .width('100%')
-      // No topInsetVp compensation - see pairingScreenContent's comment.
-      .padding({ left: 16, right: 16, top: this.topInsetVp + this.TITLE_BAR_HEIGHT + 8, bottom: this.bottomInsetVp + this.TAB_PILL_CLEARANCE + this.ME_END_GAP })
-      .constraintSize({ maxWidth: SUB_SCREEN_MAX_WIDTH_VP })
-      .alignItems(HorizontalAlign.Start)
+      .padding({ left: 16, right: 16, top: this.pairingTopClearance(), bottom: this.pairingBottomClearance() })
+      .constraintSize({ maxWidth: PAIRING_QR_MAX_WIDTH_VP })
     }
     .width('100%')
     .height('100%')
     .align(Alignment.Top)
-    .edgeEffect(EdgeEffect.Spring)    .transition(TransitionEffect.OPACITY.combine(TransitionEffect.move(TransitionEdge.END)))
-    .backgroundColor($r('sys.color.background_secondary'))
-    .linearGradient(this.bottomGlow())
-    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+    .edgeEffect(EdgeEffect.Spring)
+  }
+
+  // Auto connect: the passcode's auto-trust with its switch. The page is
+  // ui/AutoConnectPage.ets; this hands it the state. One builder for Me's
+  // page and the one over pairing, each with its own scroller.
+  @Builder
+  autoConnectContent(scroller: Scroller) {
+    AutoConnectPage({
+      switchOn: this.autoConnectOn || this.autoConnectAsking,
+      hasPasscode: this.hasPassphrase,
+      editing: this.passcodeChanging || this.autoConnectAsking,
+      setting: this.settingPassphrase,
+      input: this.passphraseInput,
+      accent: this.accent(),
+      tint: this.accentTint(),
+      surface: this.cardFill(),
+      topClearance: this.topInsetVp + this.TITLE_BAR_HEIGHT + 8,
+      bottomClearance: this.bottomInsetVp + this.tabPillClearance() + this.ME_END_GAP,
+      scroller: scroller,
+      haptic: () => { tapHaptic(); },
+      onToggle: (isOn: boolean) => { this.onAutoConnectToggle(isOn); },
+      onInput: (value: string) => { this.passphraseInput = value; },
+      onSet: () => { void this.setPassphrase(); },
+      onCancel: () => { this.endPasscodeEdit(); },
+      onChangePasscode: () => { this.passphraseInput = ''; this.passcodeChanging = true; },
+      onClearPasscode: () => { this.confirmClearPassphrase(); },
+    })
+      .width('100%')
+      .height('100%')
+      .transition(TransitionEffect.OPACITY.combine(TransitionEffect.move(TransitionEdge.END)))
+      .backgroundColor($r('sys.color.background_secondary'))
+      .linearGradient(this.bottomGlow())
+      .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
   }
 
   // HarmonyOS has no sandboxed way to ask the Tailscale app for this
@@ -8379,29 +8845,32 @@ struct Index {
     Scroll(this.networkScroller) {
       Column({ space: 16 }) {
         Column({ space: 10 }) {
-          Text($r('app.string.network_intro')).fontSize(12).fontColor($r('sys.color.font_secondary'))
           TextInput({ placeholder: $r('app.string.network_ip_placeholder'), text: this.tailscaleIp })
             .type(InputType.Normal)
             .fontSize(14)
             .enabled(!this.savingTailscaleIp)
             .onChange((value: string) => { this.tailscaleIp = value; })
-          Button(this.savingTailscaleIp ? $r('app.string.common_saving') : $r('app.string.common_save'))
-            .fontSize(14)
-            .fontColor(this.accent())
-            .backgroundColor(this.accentTint())
-            .systemMaterial(this.buttonMaterial())
-            .enabled(!this.savingTailscaleIp)
-            .onClick(() => { tapHaptic(); void this.saveTailscaleIp(); })
+          Button() {
+            iconLabel({
+              icon: $r('sys.symbol.checkmark'),
+              label: this.savingTailscaleIp ? $r('app.string.common_saving') : $r('app.string.common_save'),
+              color: $r('sys.color.font_on_primary'),
+            })
+          }
+          .height(40)
+          .backgroundColor(this.accent())
+          .enabled(!this.savingTailscaleIp)
+          .onClick(() => { tapHaptic(); void this.saveTailscaleIp(); })
         }
         .width('100%')
         .padding(16)
-        .borderRadius(16)
+        .borderRadius(SETTINGS_CARD_RADIUS_VP)
         .backgroundColor(this.cardFill())
         .alignItems(HorizontalAlign.Start)
       }
       .width('100%')
       // No topInsetVp compensation - see pairingScreenContent's comment.
-      .padding({ left: 16, right: 16, top: this.topInsetVp + this.TITLE_BAR_HEIGHT + 8, bottom: this.bottomInsetVp + this.TAB_PILL_CLEARANCE + this.ME_END_GAP })
+      .padding({ left: 16, right: 16, top: this.topInsetVp + this.TITLE_BAR_HEIGHT + 8, bottom: this.bottomInsetVp + this.tabPillClearance() + this.ME_END_GAP })
       .constraintSize({ maxWidth: SUB_SCREEN_MAX_WIDTH_VP })
       .alignItems(HorizontalAlign.Start)
     }
@@ -8423,28 +8892,31 @@ struct Index {
     Scroll(this.deviceNameScroller) {
       Column({ space: 16 }) {
         Column({ space: 10 }) {
-          Text($r('app.string.devicename_intro')).fontSize(12).fontColor($r('sys.color.font_secondary'))
           TextInput({ placeholder: this.systemDeviceName.length > 0 ? this.systemDeviceName : $r('app.string.me_device_name'), text: this.deviceNameInput })
             .type(InputType.Normal)
             .fontSize(14)
             .enabled(!this.savingDeviceName)
             .onChange((value: string) => { this.deviceNameInput = value; })
-          Button(this.savingDeviceName ? $r('app.string.common_saving') : $r('app.string.common_save'))
-            .fontSize(14)
-            .fontColor(this.accent())
-            .backgroundColor(this.accentTint())
-            .systemMaterial(this.buttonMaterial())
-            .enabled(!this.savingDeviceName)
-            .onClick(() => { tapHaptic(); void this.saveDeviceName(); })
+          Button() {
+            iconLabel({
+              icon: $r('sys.symbol.checkmark'),
+              label: this.savingDeviceName ? $r('app.string.common_saving') : $r('app.string.common_save'),
+              color: $r('sys.color.font_on_primary'),
+            })
+          }
+          .height(40)
+          .backgroundColor(this.accent())
+          .enabled(!this.savingDeviceName)
+          .onClick(() => { tapHaptic(); void this.saveDeviceName(); })
         }
         .width('100%')
         .padding(16)
-        .borderRadius(16)
+        .borderRadius(SETTINGS_CARD_RADIUS_VP)
         .backgroundColor(this.cardFill())
         .alignItems(HorizontalAlign.Start)
       }
       .width('100%')
-      .padding({ left: 16, right: 16, top: this.topInsetVp + this.TITLE_BAR_HEIGHT + 8, bottom: this.bottomInsetVp + this.TAB_PILL_CLEARANCE + this.ME_END_GAP })
+      .padding({ left: 16, right: 16, top: this.topInsetVp + this.TITLE_BAR_HEIGHT + 8, bottom: this.bottomInsetVp + this.tabPillClearance() + this.ME_END_GAP })
       .constraintSize({ maxWidth: SUB_SCREEN_MAX_WIDTH_VP })
       .alignItems(HorizontalAlign.Start)
     }
@@ -8458,182 +8930,103 @@ struct Index {
     .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
   }
 
-  // Back header moved to subScreenDestination's .title() - see
-  // pairingScreenContent's comment.
+  // The three root tabs. The floating tab bar shows below the sidebar width;
+  // beside the sidebar it is hidden and the sidebar's rows switch the tab.
   @Builder
-  diagnosticsScreenContent() {
-    Scroll(this.diagnosticsScroller) {
-      Column({ space: 16 }) {
-        Column() {
-          this.settingsRow({ title: $r('app.string.diag_run_self_test'), value: '', navigates: false, icon: $r('app.media.ic_settings_diagnostics'), onTap: () => { void this.runSelfTest(); } })
-          Divider().color($r('sys.color.comp_divider'))
-          this.settingsRow({ title: $r('app.string.diag_immersive_material'), value: this.immersiveSupported ? $r('app.string.diag_supported') : $r('app.string.diag_not_supported'), navigates: false, icon: $r('app.media.ic_settings_diagnostics'), onTap: () => {} })
-        }
-        .width('100%')
-        .borderRadius(16)
-        .backgroundColor(this.cardFill())
-      }
-      .width('100%')
-      // No topInsetVp compensation - see pairingScreenContent's comment.
-      .padding({ left: 16, right: 16, top: this.topInsetVp + this.TITLE_BAR_HEIGHT + 8, bottom: this.bottomInsetVp + this.TAB_PILL_CLEARANCE + this.ME_END_GAP })
-      .constraintSize({ maxWidth: SUB_SCREEN_MAX_WIDTH_VP })
-      .alignItems(HorizontalAlign.Start)
+  rootTabs() {
+    // The floating bar follows the official API 26.0.0 barFloatingStyle sample
+    // (ts-container-tabs, "示例24 TabBar悬浮样式"); Tabs already expands into
+    // the bottom safe area by default, so nothing here fights that.
+    Tabs({ index: this.currentTabIndex, barPosition: BarPosition.End }) {
+      TabContent() { this.syncedTab() }
+        .tabBar(rootTabBarStyle(SYNCED_TAB))
+      TabContent() { this.devicesTab() }
+        .tabBar(rootTabBarStyle(DEVICES_TAB))
+      TabContent() { this.meTab() }
+        .tabBar(rootTabBarStyle(ME_TAB))
     }
+    // Off: a left/right swipe on the Synced tab is claimed by the zoomed
+    // image's pan gesture (see zoomableImage) - if Tabs also treated that
+    // swipe as "switch tab", the two would fight over the same gesture.
+    // Tapping the tab bar itself still switches tabs fine; this only
+    // removes the swipe-to-switch shortcut.
+    .scrollable(false)
+    .barOverlap(true)
+    // Hidden beside the sidebar. All three, as AnyWallet found: a zero-height
+    // floating bar still drew its glass rim.
+    .barHeight(this.sidebarShown() ? 0 : undefined, this.sidebarShown())
+    .barWidth(this.sidebarShown() ? 0 : undefined)
+    .barFloatingStyle(this.sidebarShown() ? undefined : {
+      // Off: on a wide window it slid the pill toward the hand last used,
+      // so beside the Synced or Devices split it sat off centre.
+      adaptToHandedness: false,
+      // No mask: its default fade in the page colour behind the bar covered
+      // the bottom glow, so the glow seemed to start above the screen's edge.
+      maskColor: Color.Transparent,
+      maskHeight: 0,
+      // Ultra-thin glass, no shadow, white finger light (see tabBarMaterial);
+      // built only where the device renders it.
+      systemMaterial: this.immersiveSupported ? tabBarMaterial() : undefined,
+    })
+    // With the material on, the bar must not get its own background (it
+    // would hide the glass); without it the pill is a solid surface.
+    .barBackgroundColor(this.immersiveSupported ? undefined : $r('sys.color.comp_background_primary'))
     .width('100%')
     .height('100%')
-    .align(Alignment.Top)
-    .edgeEffect(EdgeEffect.Spring)    .transition(TransitionEffect.OPACITY.combine(TransitionEffect.move(TransitionEdge.END)))
-    .backgroundColor($r('sys.color.background_secondary'))
-    .linearGradient(this.bottomGlow())
-    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
-  }
-
-  // syncLog is where every connect/disconnect/trust/untrust/auto-trust
-  // event gets recorded (see e.g. untrustDevice, connectToBeacon,
-  // maybeAutoTrustViaPassphrase). Back header moved to
-  // subScreenDestination's .title() - see pairingScreenContent's comment.
-  @Builder
-  activityLogScreenContent() {
-    Scroll(this.logScroller) {
-      Column({ space: 16 }) {
-        if (this.syncLog.length === 0) {
-          Text($r('app.string.log_empty')).fontSize(12).fontColor($r('sys.color.font_secondary'))
-        } else {
-          Column({ space: 6 }) {
-            ForEach(this.syncLog, (line: string, index: number) => {
-              Text(line).fontSize(12).fontColor($r('sys.color.font_secondary'))
-            }, (line: string, index: number) => `${index}-${line}`)
-          }
-          .width('100%')
-          .padding(16)
-          .borderRadius(16)
-          .backgroundColor(this.cardFill())
-          .alignItems(HorizontalAlign.Start)
-        }
-      }
-      .width('100%')
-      // No topInsetVp compensation - see pairingScreenContent's comment.
-      .padding({ left: 16, right: 16, top: this.topInsetVp + this.TITLE_BAR_HEIGHT + 8, bottom: this.bottomInsetVp + this.TAB_PILL_CLEARANCE + this.ME_END_GAP })
-      .constraintSize({ maxWidth: SUB_SCREEN_MAX_WIDTH_VP })
-      .alignItems(HorizontalAlign.Start)
-    }
-    .width('100%')
-    .height('100%')
-    .align(Alignment.Top)
-    .edgeEffect(EdgeEffect.Spring)    .transition(TransitionEffect.OPACITY.combine(TransitionEffect.move(TransitionEdge.END)))
-    .backgroundColor($r('sys.color.background_secondary'))
-    .linearGradient(this.bottomGlow())
-    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
-  }
-
-  // Root cause of the persistently-unreadable tab labels, found in Huawei's
-  // own "设置沉浸式系统材质反色" (immersive material color-invert) sample:
-  // colorInvert only auto-adjusts text/icon color for BottomTabBarStyle's
-  // labelStyle/iconStyle (which use color-invert-aware resource tokens like
-  // $r('sys.color.font_primary')) - it does NOT apply to an arbitrary
-  // custom @Builder's Text with a hardcoded hex fontColor, which is what
-  // every earlier attempt here used. Hardcoded hex can't be "inverted" by
-  // the material at all. Switching to the framework's own tab-bar-style
-  // class, with colorInvert: true on the material, is what actually makes
-  // this work per the sample.
-  // Real per-tab icons now, filled when that tab is selected. Every tab
-  // previously passed the same sys.media.ohos_icon_mask_svg placeholder,
-  // which is why all three rendered as identical blank rounded squares.
-  tabBarStyle(text: ResourceStr, index: number): BottomTabBarStyle {
-    // Filled artwork for BOTH states, differentiated only by colour.
-    // The outline variants are stroke-only (fill="none"), but the tab bar
-    // rasterises icons as filled shapes - so the clipboard's outer rect
-    // came out as a solid black square rather than an outline, which is
-    // the "black blob" in the unselected tabs and the dark shape that
-    // flashes mid-transition. Filled art renders correctly under that
-    // treatment; state now reads from colour, which is the more common
-    // tab-bar convention anyway.
-    let icon: Resource;
-    if (index === 0) {
-      icon = $r('app.media.ic_tab_synced_filled');
-    } else if (index === 1) {
-      icon = $r('app.media.ic_tab_devices_filled');
-    } else {
-      icon = $r('app.media.ic_tab_me_filled');
-    }
-    return BottomTabBarStyle.of(icon, text)
-      .labelStyle({ selectedColor: this.accent(), unselectedColor: $r('sys.color.font_secondary') })
-      .iconStyle({ selectedColor: this.accent(), unselectedColor: $r('sys.color.font_secondary') });
+    .onChange((index: number) => {
+      const left: number = this.lastShownTab;
+      this.lastShownTab = index;
+      this.currentTabIndex = index;
+      if (left !== index) this.returnTabToMain(left);
+    })
+    // Tapping the tab that is already showing, while it is on a sub-screen,
+    // goes back to its main screen. (Tapping another tab only switches; the
+    // tab left is returned by onChange above.)
+    .onTabBarClick((index: number) => {
+      if (index === this.lastShownTab) this.returnTabToMain(index, true);
+    })
+    .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
   }
 
   build() {
     Stack({ alignContent: Alignment.Top }) {
-      // Matches the official API 26.0.0 barFloatingStyle sample (ts-container-tabs
-      // reference doc, "示例24 TabBar悬浮样式") as closely as possible. Two things
-      // an earlier guess-and-check pass got wrong:
-      // - barMode/barHeight/scrollable aren't part of the canonical sample at all
-      //   and aren't needed for a fixed 3-tab bar.
-      // - Tabs has defaulted expandSafeArea to
-      //   expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM]) since API 11.
-      //   An explicit .expandSafeArea([SafeAreaType.SYSTEM]) (no edge argument,
-      //   which expands ALL edges) plus a manually-computed barBottomMargin were
-      //   fighting that built-in behavior instead of relying on it.
-      Tabs({ index: this.currentTabIndex, barPosition: BarPosition.End }) {
-        TabContent() { this.syncedTab() }
-          .tabBar(this.tabBarStyle($r('app.string.tab_synced'), 0))
-        TabContent() { this.devicesTab() }
-          .tabBar(this.tabBarStyle($r('app.string.tab_devices'), 1))
-        TabContent() { this.meTab() }
-          .tabBar(this.tabBarStyle($r('app.string.tab_me'), 2))
+      // On a wide window (see ShellLayout) the sidebar holds the tabs and the
+      // devices, and the tab bar is hidden; below that the sidebar is hidden
+      // and the floating tab bar is the navigation. Embed: the pages lay out
+      // in the width left beside it (contentWidthVp).
+      SideBarContainer(SideBarContainerType.Embed) {
+        ShellSidebar({
+          tab: this.currentTabIndex,
+          topInset: this.topInsetVp,
+          bottomInset: this.bottomInsetVp,
+          choices: this.deviceFilter.choices,
+          onTab: (index: number) => { this.selectSidebarTab(index); }
+        })
+        this.rootTabs()
       }
-      // Off: a left/right swipe on the Synced tab is claimed by the zoomed
-      // image's pan gesture (see zoomableImage) - if Tabs also treated that
-      // swipe as "switch tab", the two would fight over the same gesture.
-      // Tapping the tab bar itself still switches tabs fine; this only
-      // removes the swipe-to-switch shortcut.
-      .scrollable(false)
-      .barOverlap(true)
-      .barFloatingStyle({
-        adaptToHandedness: true,
-        // ULTRA_THIN with applyShadow off, matching the official
-        // barFloatingStyle sample. THIN + applyShadow drew a hard white
-        // rim highlight right around the pill, which against a light page
-        // read as an outline drawn on the bar rather than as material.
-        // The thinner style keeps the frost and the colour inversion but
-        // drops that ring.
-        systemMaterial: new uiMaterial.ImmersiveMaterial({
-          style: uiMaterial.ImmersiveStyle.ULTRA_THIN,
-          applyShadow: false,
-          interactive: true,
-          lightEffect: { color: this.accent() },
-          colorInvert: true,
-        }),
-      })
+      .showSideBar(this.sidebarShown())
+      .showControlButton(false)
+      .sideBarWidth(sidebarWidthVp(this.windowWidthVp))
+      .minSideBarWidth(sidebarWidthVp(this.windowWidthVp))
+      .maxSideBarWidth(sidebarWidthVp(this.windowWidthVp))
+      .minContentWidth(0)
+      .autoHide(false)
+      .divider({ strokeWidth: 0.5, color: $r('app.color.divider') })
       .width('100%')
       .height('100%')
-      .onChange((index: number) => {
-        const left: number = this.lastShownTab;
-        this.lastShownTab = index;
-        this.currentTabIndex = index;
-        // The hand-off to Pairing (openPairingFromDevices) keeps the tab it
-        // came from as it was, so backing out of Pairing returns to where it
-        // started.
-        const toPairing: boolean = index === 2 && left === this.pairingReturnTab;
-        if (left !== index && !toPairing) this.returnTabToMain(left);
-      })
-      // Tapping the tab that is already showing, while it is on a sub-screen,
-      // goes back to its main screen. (Tapping another tab only switches; the
-      // tab left is returned by onChange above.)
-      .onTabBarClick((index: number) => {
-        if (index === this.lastShownTab) this.returnTabToMain(index, true);
-      })
-      .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
 
       // Mounted as a sibling of Tabs, not inside a tab's content: it has to
       // sit above the floating tab pill in z-order and be positioned
       // against the real screen bottom, and only the root Stack spans
-      // that. Synced-only, since pasting is meaningless on Devices/Me.
-      if (this.currentTabIndex === 1) {
+      // that. The Devices tab's add button, hidden over Pair a device.
+      if (this.currentTabIndex === DEVICES_TAB && !this.pairingOpen) {
         this.addDeviceFab()
       }
     }
     .width('100%')
     .height('100%')
+    .bindSheet(this.onboardingShown, this.onboardingContent(),
+      onboardingSheetOptions(this.immersiveSupported, this.windowWidthVp >= ONBOARDING_CENTER_MIN_VP, this.onOnboardingWillDismiss))
     // Status bar treatment: removed the old decorative strip entirely
     // instead of trying to fake a blur over it. Per Huawei's own "如何实现
     // 沉浸式页面" FAQ, the correct pattern for a fullscreen window

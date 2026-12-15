@@ -39,6 +39,14 @@ function rows(items: Item[]): string {
 
 export default function syncedRowsTest() {
   describe('SyncedRows', () => {
+    it('anAnnouncedSizeThatIsNotTrustedStacksOnlyFromMembersHere', 0, () => {
+      const front: Item[] = [new Item('t', 50, 'g', 5), new Item('p', 40)];
+      expect(rows(front)).assertEqual('t[+4] p');
+      const shown: string = buildRows<Item>(front, (groupId: string): boolean => groupId !== 'g')
+        .map((r: StackRow<Item>) => (r.groupId === '' ? r.front.id : `${r.front.id}[+${hiddenCount(r)}]`)).join(' ');
+      expect(shown).assertEqual('t p');
+    });
+
     it('aBatchOfTwoOrMoreMakesAGroupFewerDoNot', 0, () => {
       const groups: BatchGroupTracker = new BatchGroupTracker();
       expect(groups.next(0)).assertEqual('');
@@ -308,6 +316,50 @@ export default function syncedRowsTest() {
       items = settleGroup<Item>(items, third.settleId, retag);
       expect(rows(items)).assertEqual('c[+3]');
       expect(ids(items)).assertEqual('c,b,a,z');
+    });
+
+    it('everyAnswerOfOneHeadJoinsOneStackHoweverManyRequestsItTook', 0, () => {
+      // A full sync: the front alone, then five requests of at most 20 keys.
+      const groups: BatchGroupTracker = new BatchGroupTracker();
+      const front: BatchPlan = groups.frontArrived('link', 100, 'n99', 1, false);
+      let items: Item[] = [new Item('mine', 0)];
+      const frontItem: Item = new Item('n99', 0, front.groupId, 100);
+      frontItem.stamp = `2026-01-01T11:00:00.0000000Z`;
+      items = placeBatch<Item>(items, [frontItem], 100);
+      const sizes: number[] = [20, 20, 20, 20, 19];
+      let next: number = 98;
+      let settleId: string = '';
+      for (let r = 0; r < sizes.length; r++) {
+        const plan: BatchPlan = groups.answerArrived('link', sizes[r], r === sizes.length - 1);
+        expect(plan.groupId).assertEqual(front.groupId);
+        expect(plan.blockId).assertEqual(front.groupId);
+        const fresh: Item[] = [];
+        for (let k = 0; k < sizes[r]; k++, next--) {
+          const item: Item = new Item(`n${next}`, 0, plan.groupId);
+          const minute: number = Math.floor(next / 2); // 30 s apart, older as `next` goes down
+          item.stamp = `2026-01-01T10:${minute < 10 ? '0' : ''}${minute}:${next % 2 === 0 ? '00' : '30'}.0000000Z`;
+          fresh.push(item);
+        }
+        items = placeBatch<Item>(items, fresh, 100);
+        settleId = plan.settleId;
+        // Until the last answer the stack counts everything asked for.
+        if (r < sizes.length - 1) expect(rows(items)).assertEqual('n99[+99] mine');
+      }
+      expect(settleId).assertEqual(front.groupId);
+      items = settleGroup<Item>(items, settleId, retag);
+      // One stack of the 100 items, the card copied here pushed out by the cap.
+      expect(rows(items)).assertEqual('n99[+99]');
+      expect(items.length).assertEqual(100);
+      expect(groups.headSettled('link')).assertEqual(''); // nothing is left waiting
+    });
+
+    it('aSyncWhoseLastRequestBringsNothingStillSettlesItsOneStack', 0, () => {
+      const groups: BatchGroupTracker = new BatchGroupTracker();
+      const front: BatchPlan = groups.frontArrived('link', 41, 'c', 1, false);
+      const second: BatchPlan = groups.answerArrived('link', 20, false);
+      expect(second.groupId).assertEqual(front.groupId);
+      // The last request's answer added nothing: HistorySync settles the link.
+      expect(groups.headSettled('link')).assertEqual(front.groupId);
     });
 
     it('aSyncWhoseOnlyAnswerIsTheFrontSettlesAtOnceAndOneItemIsACard', 0, () => {

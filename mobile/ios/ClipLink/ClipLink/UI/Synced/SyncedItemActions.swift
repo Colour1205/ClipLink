@@ -206,3 +206,8 @@ struct SyncedItemMenuItems: View {
         Button(role: .destructive) { onDelete() } label: { Label("Delete", systemImage: "trash") }
     }
 }
+
+/// The delete confirmation's message, the same wherever an item is deleted.
+enum SyncedDeleteCopy {
+    static let message = "It's removed here and on your paired devices. This can't be undone."
+}

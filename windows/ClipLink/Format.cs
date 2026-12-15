@@ -22,6 +22,25 @@ internal static class Format
         return local.ToString("d", CultureInfo.CurrentCulture);
     }
 
+    // For a narrow card: "Just now", "5 min ago", "3 hr ago", "8:24 PM",
+    // "Yesterday", "Dec 6", "12/6/2025". The date or the time, never both.
+    public static string Brief(DateTime utc, DateTime nowUtc)
+    {
+        TimeSpan age = nowUtc - utc;
+        DateTime local = utc.ToLocalTime();
+        DateTime today = nowUtc.ToLocalTime().Date;
+        if (age < TimeSpan.FromMinutes(1)) return "Just now";
+        if (age < TimeSpan.FromHours(1)) return $"{(int)age.TotalMinutes} min ago";
+        if (local.Date == today) return age < TimeSpan.FromHours(6) ? $"{(int)age.TotalHours} hr ago" : local.ToString("t", CultureInfo.CurrentCulture);
+        if (local.Date == today.AddDays(-1)) return "Yesterday";
+        string monthDay = ShortMonthDay(CultureInfo.CurrentCulture.DateTimeFormat.MonthDayPattern);
+        if (local.Year == today.Year) return local.ToString(monthDay, CultureInfo.CurrentCulture);
+        return local.ToString("d", CultureInfo.CurrentCulture);
+    }
+
+    // "MMMM d" -> "MMM d": the month's short name.
+    private static string ShortMonthDay(string pattern) => pattern.Replace("MMMM", "MMM");
+
     // For a tooltip: the full date and time.
     public static string Exactly(DateTime utc) => utc.ToLocalTime().ToString("F", CultureInfo.CurrentCulture);
 

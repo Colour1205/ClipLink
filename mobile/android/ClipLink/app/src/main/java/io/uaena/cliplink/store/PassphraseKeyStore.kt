@@ -56,6 +56,11 @@ class PassphraseKeyStore internal constructor(
     /** Whether a usable passcode key is stored - not merely something that is there but can't be read back. */
     fun hasPassphrase(): Boolean = key() != null
 
+    /** Whether a passcode key is stored at all, readable or not - a Keystore that refuses once doesn't make it go away. */
+    fun hasStoredKey(): Boolean = synchronized(lock) {
+        !values.get(KEY_WRAPPED).isNullOrEmpty() || !values.get(KEY_PLAIN).isNullOrEmpty()
+    }
+
     /**
      * Runs 210,000 HMAC rounds - call this off the main thread. Derives only;
      * nothing is stored until [saveKey], so a caller can drop a key that a

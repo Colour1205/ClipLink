@@ -7,8 +7,6 @@ public enum FileSkipReason
     NotFound,
     // A folder: only files are synced.
     Folder,
-    // Over LocalFiles.MaxFileBytes.
-    TooLarge,
     // There, but it couldn't be read (locked by another app, no permission).
     Unreadable,
     // Read, but it changed before it was stored here to send - a file still
@@ -25,10 +23,6 @@ public enum FileSkipReason
 // the clipboard - the iOS interop harness swaps ClipboardSync for a fake.)
 public static class LocalFiles
 {
-    // A ceiling against something absurd, not a memory constraint anymore
-    // now that files stream.
-    public const long MaxFileBytes = 1024L * 1024 * 1024; // 1GB
-
     // What goes out for the file at path - its name, size and SHA-256 - or
     // null, with why not (and for Unreadable, the error). The hash streams:
     // the file is never loaded whole.
@@ -44,29 +38,11 @@ public static class LocalFiles
                 if (Directory.Exists(path)) skip = FileSkipReason.Folder;
                 return null;
             }
-            if (fileInfo.Length > MaxFileBytes)
-            {
-                skip = FileSkipReason.TooLarge;
-                return null;
-            }
-
             using var stream = OpenRead(path);
-            // What's actually read: for a symbolic link, FileInfo.Length is
-            // the link's own size (0), not its target's.
-            if (stream.Length > MaxFileBytes)
-            {
-                skip = FileSkipReason.TooLarge;
-                return null;
-            }
             string hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream)); // streams internally — never loads the whole file for hashing
             // Exactly what was hashed: a file being written can grow (or
             // shrink) while it's read.
             long size = stream.Position;
-            if (size > MaxFileBytes)
-            {
-                skip = FileSkipReason.TooLarge;
-                return null;
-            }
             return new FilePayload(fileInfo.Name, hash, size);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
@@ -137,11 +113,6 @@ public static class LocalFiles
                 if (Directory.Exists(path)) skip = FileSkipReason.Folder;
                 return null;
             }
-            if (fileInfo.Length > MaxFileBytes)
-            {
-                skip = FileSkipReason.TooLarge;
-                return null;
-            }
             source = OpenRead(path);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
@@ -155,19 +126,7 @@ public static class LocalFiles
         {
             try
             {
-                // What's actually read: for a symbolic link, FileInfo.Length
-                // is the link's own size (0), not its target's.
-                if (source.Length > MaxFileBytes)
-                {
-                    skip = FileSkipReason.TooLarge;
-                    return null;
-                }
-                if (store.CopyInNew(source, MaxFileBytes) is not { } stored)
-                {
-                    // It grew past the limit while it was read.
-                    skip = FileSkipReason.TooLarge;
-                    return null;
-                }
+                var stored = store.CopyInNew(source);
                 return new FilePayload(fileInfo.Name, stored.Hash, stored.Size);
             }
             catch (FileStore.SourceReadException ex)

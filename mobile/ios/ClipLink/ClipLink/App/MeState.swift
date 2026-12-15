@@ -13,6 +13,7 @@ struct MeSnapshot: Equatable {
     var network = NetworkStatus()
     var sweeping = false
     var hasPassphrase = false
+    var autoConnect = false
     var hasItems = false
     var hardwareBacked = false
     /// Me › Device Name: the user's setting and the OS default.
@@ -34,6 +35,7 @@ final class MeStore: ObservableObject {
         next.network = snapshot.network
         next.sweeping = snapshot.sweeping
         next.hasPassphrase = snapshot.hasPassphrase
+        next.autoConnect = snapshot.autoConnect
         next.hasItems = !snapshot.items.isEmpty
         next.deviceNameOverride = snapshot.deviceNameOverride
         next.systemDeviceName = snapshot.systemDeviceName
@@ -47,49 +49,6 @@ final class MeStore: ObservableObject {
     }
 
     private func apply(_ next: MeSnapshot) {
-        if next != value { value = next }
-    }
-}
-
-/// The activity log's length, on its own: it grows with every engine event and
-/// only a small badge in the Me list shows it, so only that badge redraws.
-@MainActor
-final class LogCountStore: ObservableObject {
-    @Published private(set) var count = 0
-
-    func update(_ count: Int) {
-        if count != self.count { self.count = count }
-    }
-}
-
-/// The activity log itself, for Me › Activity Log: republished only when a
-/// line is added, not with every other change of the snapshot.
-@MainActor
-final class LogStore: ObservableObject {
-    @Published private(set) var lines: [LogLine] = []
-
-    func update(_ lines: [LogLine]) {
-        if lines != self.lines { self.lines = lines }
-    }
-}
-
-/// What Me › Diagnostics shows of the engine.
-struct DiagnosticsState: Equatable {
-    var network = NetworkStatus()
-    var connectedCount = 0
-    var trustedCount = 0
-    var itemCount = 0
-    var hasPassphrase = false
-}
-
-@MainActor
-final class DiagnosticsStore: ObservableObject {
-    @Published private(set) var value = DiagnosticsState()
-
-    func update(from snapshot: EngineSnapshot) {
-        let next = DiagnosticsState(network: snapshot.network, connectedCount: snapshot.connectedCount,
-                                    trustedCount: snapshot.devices.filter(\.trusted).count,
-                                    itemCount: snapshot.items.count, hasPassphrase: snapshot.hasPassphrase)
         if next != value { value = next }
     }
 }
@@ -163,6 +122,8 @@ struct SyncedState: Equatable {
     var blocks: [BatchGroup] = []
     var connectedCount = 0
     var network = NetworkStatus()
+    /// The device chips (see DeviceSources); empty when there is nothing to choose.
+    var deviceChoices: [DeviceChoice] = []
 }
 
 @MainActor
@@ -170,7 +131,8 @@ final class SyncedStore: ObservableObject {
     @Published private(set) var value = SyncedState()
 
     func update(from snapshot: EngineSnapshot) {
-        let next = SyncedState(items: snapshot.items, blocks: snapshot.blocks, connectedCount: snapshot.connectedCount, network: snapshot.network)
+        let next = SyncedState(items: snapshot.items, blocks: snapshot.blocks, connectedCount: snapshot.connectedCount,
+                               network: snapshot.network, deviceChoices: DeviceSources.choices(for: snapshot))
         if next != value { value = next }
     }
 }

@@ -1,7 +1,8 @@
 import { describe, it, expect } from '@ohos/hypium';
 import {
   CONVENIENCE_WINDOW_MS, ConvenienceMemory, MAX_HEAD_DELETED, MAX_HEAD_KEYS_V2, MAX_REQUEST_KEYS, PROTOCOL_VERSION, PendingKeys, answerFor, buildHeadV2Payload, buildKeysPayload,
-  negotiatedProtocol, parseHeadV2, parseKeysPayload, peerProtocolOf, splitKeys, unixMillis, wantedKeys, HeadV2
+  MAX_FOLLOW_UP_KEYS, negotiatedProtocol, parseHeadV2, parseKeysPayload, peerProtocolOf, requestPieces, splitKeys, unixMillis,
+  wantedKeys, HeadV2
 } from '../main/ets/networking/SyncProtocol';
 import { HandshakeMessage, handshakeLine } from '../main/ets/networking/PeerConnection';
 import { HistoryHead, buildHeadPayload, parseHead } from '../main/ets/storage/HistoryBatch';
@@ -11,6 +12,14 @@ import { ClipboardEntry } from '../main/ets/crypto/Signing';
 function e(signature: string, minute: number): ClipboardEntry {
   const mm: string = minute < 10 ? `0${minute}` : `${minute}`;
   return { Content: `text ${signature}`, Type: 'text', DeviceId: 'peer', Timestamp: `2026-01-01T10:${mm}:00.0000000Z`, Signature: signature };
+}
+
+// An entry `seconds` after 10:00 (up to an hour of them), for lists longer than 60.
+function secondsEntry(signature: string, seconds: number): ClipboardEntry {
+  const mm: number = Math.floor(seconds / 60);
+  const ss: number = seconds % 60;
+  const two = (n: number): string => (n < 10 ? `0${n}` : `${n}`);
+  return { Content: `text ${signature}`, Type: 'text', DeviceId: 'peer', Timestamp: `2026-01-01T10:${two(mm)}:${two(ss)}.0000000Z`, Signature: signature };
 }
 
 function keyOf(entry: ClipboardEntry): string {
@@ -87,17 +96,36 @@ export default function syncProtocolTest() {
       expect((one as HeadV2).keys.join(',')).assertEqual('a');
     });
 
-    it('aV2HeadListsAtMost25KeysAnd500Tombstones', 0, () => {
+    it('aV2HeadListsAtMost100KeysAnd500Tombstones', 0, () => {
+      expect(MAX_HEAD_KEYS_V2).assertEqual(100);
       const history: ClipboardEntry[] = [];
-      for (let i = 0; i < 30; i++) history.push(e(`k${i}`, i));
+      for (let i = 0; i < 130; i++) history.push(secondsEntry(`k${i}`, i));
       const deleted: string[] = [];
       for (let i = 0; i < 700; i++) deleted.push(`d${i}`);
       const head: HeadV2 = parseHeadV2(buildHeadV2Payload(history, keyOf, deleted)) as HeadV2;
       expect(head.keys.length).assertEqual(MAX_HEAD_KEYS_V2);
-      expect(head.keys[0]).assertEqual('k29');
+      expect(head.keys[0]).assertEqual('k129');
+      expect(head.keys[99]).assertEqual('k30'); // the newest 100
       expect((head.times as number[]).length).assertEqual(MAX_HEAD_KEYS_V2);
       expect(head.deleted.length).assertEqual(MAX_HEAD_DELETED);
       expect(head.deleted[0]).assertEqual('d0'); // the most recently deleted first
+    });
+
+    it('requestsGoNewestAloneFirstThenInPiecesOf20', 0, () => {
+      expect(MAX_FOLLOW_UP_KEYS).assertEqual(20);
+      const keys: string[] = [];
+      for (let i = 0; i < 50; i++) keys.push(`k${i}`);
+      const pieces: string[][] = requestPieces(keys, true);
+      expect(pieces.map((p: string[]) => p.length).join(',')).assertEqual('1,20,20,9');
+      expect(pieces[0][0]).assertEqual('k0');
+      expect(pieces[1][0]).assertEqual('k1');
+      expect(pieces[3][8]).assertEqual('k49');
+      // Without a convenience request (asked again after another connection
+      // closed) there is no single first one.
+      expect(requestPieces(keys.slice(0, 41), false).map((p: string[]) => p.length).join(',')).assertEqual('20,20,1');
+      expect(requestPieces(['a'], true).map((p: string[]) => p.join('')).join(',')).assertEqual('a');
+      expect(requestPieces(['a', 'b'], true).map((p: string[]) => p.join('')).join(',')).assertEqual('a,b');
+      expect(requestPieces([], true).length).assertEqual(0);
     });
 
     it('parseHeadV2AcceptsMissingListsAndUnknownKeys', 0, () => {
@@ -126,17 +154,17 @@ export default function syncProtocolTest() {
       expect(((parseHeadV2('{"Keys":["a","b"],"Times":[5,6]}') as HeadV2).times as number[]).join(',')).assertEqual('5,6');
     });
 
-    it('aV2HeadWithTooManyKeysUsesTheFirst25AndSkipsBadKeys', 0, () => {
+    it('aV2HeadWithTooManyKeysUsesTheFirst100AndSkipsBadKeys', 0, () => {
       const keys: string[] = [];
       const times: number[] = [];
-      for (let i = 0; i < 40; i++) {
+      for (let i = 0; i < 140; i++) {
         keys.push(`k${i}`);
         times.push(1000 - i);
       }
       const head: HeadV2 = parseHeadV2(JSON.stringify({ Keys: keys, Times: times })) as HeadV2;
-      expect(head.keys.length).assertEqual(25);
-      expect(head.keys[24]).assertEqual('k24');
-      expect((head.times as number[])[24]).assertEqual(976);
+      expect(head.keys.length).assertEqual(100);
+      expect(head.keys[99]).assertEqual('k99');
+      expect((head.times as number[])[99]).assertEqual(901);
       // Something that is not a string, and a key that is too long, are skipped
       // with their times.
       const odd: HeadV2 = parseHeadV2(`{"Keys":["a",7,"${'x'.repeat(2049)}","b"],"Times":[1,2,3,4]}`) as HeadV2;

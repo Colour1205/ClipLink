@@ -146,6 +146,8 @@ fun SyncedScreen(
     layout: SyncedLayout,
     onLayoutChange: (SyncedLayout) -> Unit,
     modifier: Modifier = Modifier,
+    /** The device filter under the header (see DeviceFilterChips); nothing when there is no choice to make. */
+    deviceFilter: @Composable () -> Unit = {},
 ) {
     val context = LocalContext.current
     // Read from the system, not the engine: a denied local-network permission
@@ -162,13 +164,12 @@ fun SyncedScreen(
                 onLayoutChange = onLayoutChange,
                 topPadding = contentPadding.calculateTopPadding(),
             )
+            deviceFilter()
 
             if (items.isEmpty()) {
                 EmptyState(
                     icon = Icons.Outlined.Inbox,
                     title = "Nothing synced yet",
-                    body = "Copy something on a paired device, or tap the paste button below to " +
-                        "send what's on this phone's clipboard.",
                 )
                 return@Column
             }
@@ -771,7 +772,7 @@ private fun ImagePreview(key: String, item: SyncedItem, compact: Boolean, zoomSo
         )
 
         ImageState.Failed -> Text(
-            "Image (couldn't be decoded)",
+            "Can't open image",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

@@ -14,11 +14,12 @@
 
         <TitleBar x:Name="AppTitleBar" Grid.Row="0" Title="ClipLink" />
 
-        <!-- Three destinations, Settings in the footer - the mobile apps'
-             tabs. The pane is open (icons and labels) or collapsed to icons
-             only, by the button at its top; the choice is remembered. Each
-             page is made once and kept (they subscribe to EngineHost in
-             their constructors). -->
+        <!-- Synced and Devices, then one row per device (Synced narrowed to
+             it, see NavDeviceItems), Settings in the footer - the HarmonyOS
+             tablet's sidebar. The pane is open (icons and labels) or
+             collapsed to icons only, by the button at its top; the choice is
+             remembered. Each page is made once and kept (they subscribe to
+             EngineHost in their constructors). -->
         <NavigationView x:Name="RootNavigation"
                         Grid.Row="1"
                         PaneDisplayMode="Left"
@@ -28,7 +29,8 @@
                         IsPaneToggleButtonVisible="True"
                         PaneOpened="RootNavigation_PaneChanged"
                         PaneClosed="RootNavigation_PaneChanged"
-                        SelectionChanged="RootNavigation_SelectionChanged">
+                        SelectionChanged="RootNavigation_SelectionChanged"
+                        ItemInvoked="RootNavigation_ItemInvoked">
             <NavigationView.MenuItems>
                 <NavigationViewItem Content="Synced" Tag="synced">
                     <NavigationViewItem.Icon>
@@ -40,6 +42,7 @@
                         <FontIcon Glyph="&#xE975;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
+                <NavigationViewItemSeparator x:Name="DevicesSeparator" Visibility="Collapsed" />
             </NavigationView.MenuItems>
             <NavigationView.FooterMenuItems>
                 <NavigationViewItem x:Name="SettingsItem" Content="Settings" Tag="settings">

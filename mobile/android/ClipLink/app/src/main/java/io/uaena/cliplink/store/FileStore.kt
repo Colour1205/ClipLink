@@ -143,16 +143,19 @@ class FileStore internal constructor(
         }
     }
 
+    /** The bytes free on the disk the store is on, for an app that may write there - see IncomingFiles. */
+    fun freeBytes(): Long = baseDir.usableSpace
+
     /** A blob [importStream] put in the store. */
     data class Stored(val hash: String, val size: Long)
 
     /**
      * Streams [input] into the store - copied and hashed in one pass, never
      * held in memory, then renamed to its hash. Null, and nothing kept, when
-     * it is bigger than [maxBytes]. Throws IOException when it can't be read
-     * or written.
+     * it is bigger than [maxBytes] (no limit unless one is given). Throws
+     * IOException when it can't be read or written.
      */
-    fun importStream(input: InputStream, maxBytes: Long): Stored? {
+    fun importStream(input: InputStream, maxBytes: Long = Long.MAX_VALUE): Stored? {
         val temp = File.createTempFile(IMPORT_PREFIX, ".part", baseDir)
         try {
             val stored = temp.outputStream().use { copyHashed(input, it, maxBytes) } ?: return null

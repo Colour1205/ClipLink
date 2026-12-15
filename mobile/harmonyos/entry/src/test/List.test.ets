@@ -20,6 +20,15 @@ import pictureNamesTest from './PictureNames.test';
 import chunkSplitTest from './ChunkSplit.test';
 import spentBuffersTest from './SpentBuffers.test';
 import lineOpenerTest from './LineOpener.test';
+import deviceSourcesTest from './DeviceSources.test';
+import shellLayoutTest from './ShellLayout.test';
+import filesMediaTest from './FilesMedia.test';
+import pairingModelTest from './PairingModel.test';
+import autoConnectTest from './AutoConnect.test';
+import rootTabsTest from './RootTabs.test';
+import beaconRepliesTest from './BeaconReplies.test';
+import entryBatchTest from './EntryBatch.test';
+import peerCapsTest from './PeerCaps.test';
 
 export default function testsuite() {
   localUnitTest();
@@ -44,4 +53,13 @@ export default function testsuite() {
   chunkSplitTest();
   spentBuffersTest();
   lineOpenerTest();
+  deviceSourcesTest();
+  shellLayoutTest();
+  filesMediaTest();
+  pairingModelTest();
+  autoConnectTest();
+  rootTabsTest();
+  beaconRepliesTest();
+  entryBatchTest();
+  peerCapsTest();
 }

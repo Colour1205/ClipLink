@@ -32,8 +32,10 @@ internal static class WheelScroll
     // thirds of the way there; after three times this, 95%.
     private const double TimeConstantMs = 30;
 
-    // A ScrollViewer hands the wheel to XAML, so listening on its content is enough.
-    public static void Attach(ScrollViewer scroller)
+    // A ScrollViewer hands the wheel to XAML, so listening on its content is
+    // enough. alsoOver: the content of sideways scrollers inside it, which
+    // would otherwise take an up-and-down notch for themselves.
+    public static void Attach(ScrollViewer scroller, params UIElement[] alsoOver)
     {
         if (scroller.Content is not UIElement content) return;
         var motion = new Motion(
@@ -43,6 +45,7 @@ internal static class WheelScroll
         // On the content, not the scroller: the scroller handles the wheel
         // itself and marks it handled, so it would never get here.
         content.PointerWheelChanged += (_, e) => motion.OnWheel(e);
+        foreach (var inner in alsoOver) inner.PointerWheelChanged += (_, e) => motion.OnWheel(e);
     }
 
     // A ScrollView (what ItemsView scrolls with) takes the wheel before XAML

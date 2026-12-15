@@ -32,6 +32,12 @@ data class ClipboardEntry(
     val deviceId: String,
     val timestamp: String,
     val signature: String? = null,
+    /**
+     * Which group of entries copied together this one belongs to, if any - see [EntryBatch]. Not signed and
+     * not part of [key] or [deletionKey]: kept in the store and relayed as it came, never trusted for more
+     * than which entries go on the clipboard together.
+     */
+    val batch: EntryBatch? = null,
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("Content", content)
@@ -39,6 +45,7 @@ data class ClipboardEntry(
         put("DeviceId", deviceId)
         put("Timestamp", timestamp)
         put("Signature", signature ?: JSONObject.NULL)
+        batch?.let { put("Batch", it.toJson()) }
     }
 
     /** Stable identity for dedup/UI keys - matches what the history store compares. */
@@ -67,7 +74,7 @@ data class ClipboardEntry(
             val timestamp = json.optString("Timestamp", "")
             if (type.isEmpty() || deviceId.isEmpty() || timestamp.isEmpty()) return null
             val signature = json.optStringOrNull("Signature")
-            return ClipboardEntry(content, type, deviceId, timestamp, signature)
+            return ClipboardEntry(content, type, deviceId, timestamp, signature, EntryBatch.parse(json.opt("Batch")))
         }
 
         fun listFromJson(array: JSONArray): List<ClipboardEntry> {

@@ -1,6 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#E5E5E5" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-  <!-- Smartphone outline -->
-  <rect x="6" y="2" width="12" height="20" rx="3"/>
-  <line x1="10" y1="5" x2="14" y2="5"/>
-  <circle cx="12" cy="18" r="1" fill="#E5E5E5"/>
+  <!-- Smartphone: body and a short earpiece line, as in the first-launch art -->
+  <rect x="7" y="3" width="10" height="18" rx="2.5"/>
+  <line x1="11" y1="6" x2="13" y2="6"/>
 </svg>

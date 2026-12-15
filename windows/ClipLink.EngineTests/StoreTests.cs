@@ -208,13 +208,14 @@ public class StoreTests
             var identity = new DeviceIdentity(label);
             var fileStore = new FileStore(label);
             var history = new HistoryAccess(label, fileStore, new DeletedEntries(label));
-            for (int i = 1; i <= 40; i++) history.addToHistory(TestData.Entry(identity, $"item {i}", i));
+            int count = HistoryAccess.MaxHistoryItems + 15;
+            for (int i = 1; i <= count; i++) history.addToHistory(TestData.Entry(identity, $"item {i}", i));
 
             history.Flush();
 
             var reloaded = new HistoryAccess(label, fileStore, new DeletedEntries(label)).GetHistory();
             Assert.Equal(HistoryAccess.MaxHistoryItems, reloaded.Count);
-            Assert.Contains(reloaded, e => e.Content == "item 40");
+            Assert.Contains(reloaded, e => e.Content == $"item {count}");
         }
         finally
         {

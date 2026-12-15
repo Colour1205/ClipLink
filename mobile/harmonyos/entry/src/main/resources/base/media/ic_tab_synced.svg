@@ -1,8 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-  <!-- Outline "sync" glyph, kept consistent with ic_tab_synced_filled.svg
-       even though tabBarStyle currently renders both states from the
-       filled variant - see that comment for why. -->
-  <path d="M4 12a8 8 0 0 1 13.66-5.66M20 12a8 8 0 0 1-13.66 5.66"/>
-  <path d="M17 3v4h-4"/>
-  <path d="M7 21v-4h4"/>
-</svg>

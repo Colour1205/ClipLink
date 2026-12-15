@@ -125,7 +125,7 @@ struct SyncedThumbnailView: View {
                     .accessibilityAddTraits(.isImage)
             } else if failed {
                 if showsFailure {
-                    Label("Image (couldn't be decoded)", systemImage: "photo")
+                    Label("Can't open image", systemImage: "photo")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -135,7 +135,7 @@ struct SyncedThumbnailView: View {
                     .fill(Color(UIColor.tertiarySystemFill))
                     .frame(maxWidth: .infinity)
                     .frame(height: placeholderHeight)
-                    .overlay(ProgressView())
+                    .overlay(DelayedReveal())
                     .accessibilityLabel("Loading image")
             }
         }

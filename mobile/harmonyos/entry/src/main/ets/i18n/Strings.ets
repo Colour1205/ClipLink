@@ -13,6 +13,8 @@
 // folder from the device language.
 
 import { common } from '@kit.AbilityKit';
+import { BusinessError } from '@kit.BasicServicesKit';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 
 /**
  * A string resource with its placeholders filled in. Placeholders are
@@ -29,5 +31,13 @@ export function resText(context: common.Context, res: Resource, ...args: Array<s
  * manager takes it.
  */
 export function resCount(context: common.Context, res: Resource, count: number): string {
-  return context.resourceManager.getIntPluralStringValueSync(res.id, count, count);
+  try {
+    return context.resourceManager.getIntPluralStringValueSync(res.id, count, count);
+  } catch (e) {
+    // A form the language has no text for (error 9001002) must not take the
+    // app down: these strings are labels and toasts. The bare count stands in.
+    hilog.error(0x0000, 'ClipLink', 'plural %{public}d for count %{public}d: %{public}s',
+      res.id, count, (e as BusinessError).message);
+    return `${count}`;
+  }
 }

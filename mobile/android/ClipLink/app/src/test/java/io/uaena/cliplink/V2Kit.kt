@@ -13,7 +13,9 @@ import io.uaena.cliplink.net.Protocol
 import io.uaena.cliplink.net.SyncHead
 import io.uaena.cliplink.net.SyncManager
 import io.uaena.cliplink.store.FileStore
+import io.uaena.cliplink.store.HistoryFloors
 import io.uaena.cliplink.store.HistoryStore
+import io.uaena.cliplink.store.MemoryHistoryFloors
 import io.uaena.cliplink.store.TrustCheck
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -45,6 +47,14 @@ internal fun eventually(what: String, timeoutMs: Long = 5_000, condition: () -> 
         if (System.currentTimeMillis() > until) throw AssertionError("timed out waiting for: $what")
         Thread.sleep(10)
     }
+}
+
+/** android.util.Base64 is not there on a plain JVM: this stands in for it where bytes travel. */
+internal object JvmBase64 : io.uaena.cliplink.core.Base64Codec {
+    override fun encode(bytes: ByteArray): String = java.util.Base64.getEncoder().encodeToString(bytes)
+
+    override fun decodeOrNull(text: String?): ByteArray? =
+        if (text.isNullOrEmpty()) null else runCatching { java.util.Base64.getDecoder().decode(text) }.getOrNull()
 }
 
 /** Messages as they are on the wire. */
@@ -100,8 +110,15 @@ internal class Tombstones {
     fun all(): List<String> = keys.toList()
 }
 
+/** The caps of a current peer, without file-ack pacing (a test names that when it wants it). */
+internal val CURRENT_CAPS = setOf(Protocol.CAP_HISTORY_100, Protocol.CAP_BIG_FILES)
+
 /** A connection that records what it is sent and lets the test play the read loop. */
-internal class V2Link(override val peerDeviceId: String, override val peerProtocol: Int = 2) : PeerLink {
+internal class V2Link(
+    override val peerDeviceId: String,
+    override val peerProtocol: Int = 2,
+    override val peerCaps: Set<String> = CURRENT_CAPS,
+) : PeerLink {
     val sent = CopyOnWriteArrayList<String>()
 
     @Volatile
@@ -123,7 +140,12 @@ internal class V2Link(override val peerDeviceId: String, override val peerProtoc
         while (holdSends && !isClosed) delay(5)
         if (isClosed) throw IOException("closed")
         sent.add(message)
+        afterSend?.invoke(message)
     }
+
+    /** Runs inside [send], once the message is out and before send returns. */
+    @Volatile
+    var afterSend: (suspend (String) -> Unit)? = null
 
     override fun listen() = Unit
 
@@ -142,7 +164,11 @@ internal class V2Link(override val peerDeviceId: String, override val peerProtoc
 }
 
 /** One end of a pair of connections that hand each other what they send. */
-internal class WireLink(override val peerDeviceId: String, override val peerProtocol: Int = 2) : PeerLink {
+internal class WireLink(
+    override val peerDeviceId: String,
+    override val peerProtocol: Int = 2,
+    override val peerCaps: Set<String> = CURRENT_CAPS,
+) : PeerLink {
     val sent = CopyOnWriteArrayList<String>()
     var other: WireLink? = null
 
@@ -191,6 +217,7 @@ internal class V2Peer(
     maxStoredChars: Long = Limits.MAX_STORED_CHARS,
     /** The clipboard's generation, as ClipboardBridge counts it - see SyncManager's pending files. */
     generation: () -> Long = { 0L },
+    val floors: HistoryFloors = MemoryHistoryFloors(),
 ) {
     val tomb = Tombstones()
     val trusted: MutableSet<String> = ConcurrentHashMap.newKeySet()
@@ -213,6 +240,7 @@ internal class V2Peer(
 
     val sync: SyncManager = SyncManager(
         scope, history, TrustCheck { it in trusted }, files, { it }, Limits.MAX_ENTRY_CONTENT_CHARS, clock, generation,
+        floors = floors,
     ).also { sync ->
         sync.onLog = { log.add(it) }
         sync.onEntryApplied = { applied.add(it) }

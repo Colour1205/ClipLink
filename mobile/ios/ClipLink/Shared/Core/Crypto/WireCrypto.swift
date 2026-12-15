@@ -277,7 +277,7 @@ public enum ContentHash {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// Streams the file - these can be up to 1 GB. Each chunk is read in its
+    /// Streams the file - these can be any size. Each chunk is read in its
     /// own autorelease pool: FileHandle hands back autoreleased buffers, and
     /// off the main thread nothing drains them until the loop ends, so a big
     /// file would otherwise sit in memory whole until it is hashed.

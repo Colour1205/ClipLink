@@ -6,6 +6,7 @@ import {
 } from '../main/ets/networking/FileFlow';
 import { HandshakeMessage, handshakeLine } from '../main/ets/networking/PeerConnection';
 import { FileChunkMessage } from '../main/ets/networking/FileChunkMessage';
+import { DeclaredSizes, MIN_FREE_BYTES, NoRoom, pastDeclared, roomFor, StreamBound } from '../main/ets/networking/IncomingRoom';
 
 const HASH: string = 'AB12cd34ab12cd34ab12cd34ab12cd34ab12cd34ab12cd34ab12cd34ab12cd34';
 
@@ -96,14 +97,14 @@ function handshakeWith(caps: string): HandshakeMessage {
 
 export default function fileFlowTest() {
   describe('FileFlow', () => {
-    it('theHandshakeListsFileAck', 0, () => {
-      expect(OWN_CAPS.length).assertEqual(1);
+    it('theHandshakeListsFileAckHistory100AndBigFiles', 0, () => {
+      expect(OWN_CAPS.length).assertEqual(3);
       expect(OWN_CAPS[0]).assertEqual('file-ack');
       const handshake: HandshakeMessage = {
         EphemeralPublicKey: 'E', IdentityPublicKey: 'I', Signature: 'S', Protocol: 2, Caps: OWN_CAPS,
       };
       expect(handshakeLine(handshake))
-        .assertEqual('{"EphemeralPublicKey":"E","IdentityPublicKey":"I","Signature":"S","Protocol":2,"Caps":["file-ack"]}');
+        .assertEqual('{"EphemeralPublicKey":"E","IdentityPublicKey":"I","Signature":"S","Protocol":2,"Caps":["file-ack","history-100","big-files"]}');
     });
 
     it('readsAPeersCapabilities', 0, () => {
@@ -332,6 +333,94 @@ export default function fileFlowTest() {
       expect(stallVerdict(0, false, t - STALLED_STREAM_MS + 1, t)).assertEqual('wait');
       // Quiet for STALLED_STREAM_MS: given up.
       expect(stallVerdict(0, false, t - STALLED_STREAM_MS, t)).assertEqual('drop');
+    });
+  });
+
+  describe('IncomingRoom', () => {
+    const GB: number = 1024 * 1024 * 1024;
+
+    it('aFileIsTakenOnlyIfItLeaves256MBFree', 0, () => {
+      expect(MIN_FREE_BYTES).assertEqual(256 * 1024 * 1024);
+      // No size cap: a 4 GB file fits on a disk with room for it.
+      expect(roomFor(4 * GB, 5 * GB)).assertTrue();
+      expect(roomFor(4 * GB, 4 * GB + MIN_FREE_BYTES)).assertTrue();
+      expect(roomFor(4 * GB, 4 * GB + MIN_FREE_BYTES - 1)).assertFalse();
+      // Size not known: the disk must still keep its 256 MB.
+      expect(roomFor(-1, MIN_FREE_BYTES)).assertTrue();
+      expect(roomFor(-1, MIN_FREE_BYTES - 1)).assertFalse();
+      // Free space not readable: never refused for it.
+      expect(roomFor(4 * GB, -1)).assertTrue();
+    });
+
+    it('aStreamNeverBringsMoreThanItsEntryDeclares', 0, () => {
+      expect(pastDeclared(0, 100, 100)).assertFalse();
+      expect(pastDeclared(100, 1, 100)).assertTrue();
+      expect(pastDeclared(5 * GB, 262144, 5 * GB + 262144)).assertFalse();
+      // Not declared: nothing to hold it to.
+      expect(pastDeclared(10 * GB, 262144, -1)).assertFalse();
+    });
+
+    it('declaredSizesAreKeptByHashWhateverItsCase', 0, () => {
+      const sizes: DeclaredSizes = new DeclaredSizes();
+      expect(sizes.of(HASH)).assertEqual(-1);
+      sizes.note(HASH, 6 * GB);
+      expect(sizes.of(HASH.toLowerCase())).assertEqual(6 * GB);
+      sizes.note(HASH.toUpperCase(), 10); // two entries can't both be right: the larger stays
+      expect(sizes.of(HASH)).assertEqual(6 * GB);
+      sizes.note('ff', -5);
+      sizes.note('ee', Number.NaN);
+      expect(sizes.of('ff')).assertEqual(-1);
+      expect(sizes.of('ee')).assertEqual(-1);
+    });
+
+    it('chunk0BeforeTheEntryIsCheckedAgainOnceTheSizeIsKnown', 0, () => {
+      // The sender streams a new file straight after its entry: chunk 0 is
+      // taken before the entry's size is noted, with only 1 GB free.
+      const CHUNK: number = 262144;
+      let free: number = GB;
+      const freeNow = (): number => free;
+      const sizes: DeclaredSizes = new DeclaredSizes();
+      expect(roomFor(sizes.of(HASH), free)).assertTrue(); // the chunk 0 check can't count it yet
+      const bound: StreamBound = new StreamBound();
+      expect(bound.next(0, CHUNK, sizes.of(HASH), freeNow)).assertEqual('write');
+      free -= CHUNK;
+      // Now the entry lands: a 10 GB file never fits.
+      sizes.note(HASH, 10 * GB);
+      expect(bound.next(CHUNK, CHUNK, sizes.of(HASH), freeNow)).assertEqual('no-room');
+    });
+
+    it('aFileThatFitsIsCheckedForRoomOnceItsSizeIsKnown', 0, () => {
+      const CHUNK: number = 262144;
+      let reads: number = 0;
+      const freeNow = (): number => { reads++; return 5 * GB; };
+      const bound: StreamBound = new StreamBound();
+      expect(bound.next(0, CHUNK, 4 * GB, freeNow)).assertEqual('write');
+      expect(bound.next(CHUNK, CHUNK, 4 * GB, freeNow)).assertEqual('write');
+      expect(reads).assertEqual(1);
+      expect(bound.next(4 * GB, 1, 4 * GB, freeNow)).assertEqual('past-declared');
+    });
+
+    it('aStreamWhoseEntryNeverComesStopsAtTheDiskFloor', 0, () => {
+      const CHUNK: number = 262144;
+      let free: number = MIN_FREE_BYTES + 2 * CHUNK;
+      const bound: StreamBound = new StreamBound();
+      let received: number = 0;
+      while (bound.next(received, CHUNK, -1, () => free) === 'write') {
+        received += CHUNK;
+        free -= CHUNK;
+      }
+      expect(received).assertEqual(2 * CHUNK);
+      expect(free).assertEqual(MIN_FREE_BYTES);
+      // Free space not readable: not refused for it.
+      expect(new StreamBound().next(0, CHUNK, -1, () => -1)).assertEqual('write');
+    });
+
+    it('aFileRefusedForRoomIsForgottenWhenAskedForOnPurpose', 0, () => {
+      const refused: NoRoom = new NoRoom();
+      refused.refuse(HASH);
+      expect(refused.has(HASH.toUpperCase())).assertTrue();
+      refused.forget(HASH.toLowerCase());
+      expect(refused.has(HASH)).assertFalse();
     });
   });
 }

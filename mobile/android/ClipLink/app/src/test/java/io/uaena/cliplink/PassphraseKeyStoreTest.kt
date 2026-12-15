@@ -144,6 +144,21 @@ class PassphraseKeyStoreTest {
     }
 
     @Test
+    fun `a stored key counts as stored even while the Keystore can't open it`() {
+        val values = MemoryValues()
+        assertFalse(store(values, XorWrapper()).hasStoredKey())
+        store(values, XorWrapper()).saveKey(key)
+
+        val broken = store(values, XorWrapper(failUnwrap = true))
+        assertFalse(broken.hasPassphrase())
+        assertTrue(broken.hasStoredKey())
+
+        broken.clearPassphrase()
+        assertFalse(broken.hasStoredKey())
+        assertTrue(store(MemoryValues().apply { put("derived_key_base64", keyBase64) }, null).hasStoredKey())
+    }
+
+    @Test
     fun `garbage in the wrapped value reads as no passcode`() {
         val values = MemoryValues().apply { put("derived_key_wrapped", "gcm1:!!!not base64!!!") }
         assertNull(store(values, XorWrapper()).key())

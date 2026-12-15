@@ -12,7 +12,13 @@ public sealed class SyncRequests
     // A request is dropped if it has no answer after this long (ms).
     public const long TimeoutMs = 90_000;
 
-    // One history_request that was sent. Convenience: it is for the
+    // The most keys one request after the convenience one asks for. Pictures
+    // travel inline as Base64, so this keeps every answer about as small as
+    // one of the old 25-item histories.
+    public const int MaxKeysPerRequest = 20;
+
+    // One history_request that was sent. SentAt: when its clock started - when
+    // it was queued, or the latest answer on its connection since. Convenience: it is for the
     // convenience item (the single newest entry this PC did not have), which
     // is the only one answered onto the clipboard. Expired: nobody answered in
     // time; it stays in the queue as a marker, so its late answer is still
@@ -74,10 +80,11 @@ public sealed class SyncRequests
     // Works out what to ask conn for from its head, and reserves it: the
     // requests are queued and their keys are pending. The convenience item
     // is asked for alone, first, so it arrives (and goes on the clipboard, if
-    // it is fresh) before the rest; then the rest in one request. allowConvenience false: no
-    // request is for the convenience item, so nothing is put on the clipboard (when
-    // asking again for what another connection lost, after the convenience
-    // item was handled).
+    // it is fresh) before the rest; then the rest, newest first, in requests of
+    // at most MaxKeysPerRequest keys. allowConvenience false: no request is for
+    // the convenience item, so nothing is put on the clipboard (when asking
+    // again for what another connection lost, after the convenience item was
+    // handled).
     public Plan Reserve(object conn, HistoryHead.SyncHead head, Func<string, bool> has, Func<string, bool> gone,
         IReadOnlyList<long> localTimes, long nowMs, bool allowConvenience = true)
     {
@@ -87,14 +94,10 @@ public sealed class SyncRequests
             var wanted = Wanted(head.Keys, head.Times, has, gone, pending.ContainsKey, localTimes);
             if (wanted.Count == 0) return new Plan(Array.Empty<Request>(), 0);
             var requests = new List<Request>();
-            if (allowConvenience)
+            if (allowConvenience) requests.Add(new Request(new[] { wanted[0] }, true, nowMs));
+            foreach (var chunk in wanted.Skip(allowConvenience ? 1 : 0).Chunk(MaxKeysPerRequest))
             {
-                requests.Add(new Request(new[] { wanted[0] }, true, nowMs));
-                if (wanted.Count > 1) requests.Add(new Request(wanted.Skip(1).ToList(), false, nowMs));
-            }
-            else
-            {
-                requests.Add(new Request(wanted, false, nowMs));
+                requests.Add(new Request(chunk, false, nowMs));
             }
             if (!queues.TryGetValue(conn, out var queue)) queues[conn] = queue = new List<Request>();
             queue.AddRange(requests);
@@ -126,7 +129,12 @@ public sealed class SyncRequests
     // still open after this one (expired ones do not count). The request's keys
     // stay pending until Done, so there is no moment when they are neither
     // pending nor in history.
-    public Request? Answered(object conn, out int open)
+    //
+    // The answer also restarts the clock of every request still open on conn
+    // (nowMs): answers come in order, so the timeout counts from the last
+    // answer, not from when they were all queued - a long sync that keeps
+    // answering never expires halfway (and breaks its stack up).
+    public Request? Answered(object conn, long nowMs, out int open)
     {
         lock (gate)
         {
@@ -134,6 +142,10 @@ public sealed class SyncRequests
             if (!queues.TryGetValue(conn, out var queue) || queue.Count == 0) return null;
             var request = queue[0];
             queue.RemoveAt(0);
+            for (int i = 0; i < queue.Count; i++)
+            {
+                if (!queue[i].Expired && queue[i].SentAt < nowMs) queue[i] = queue[i] with { SentAt = nowMs };
+            }
             open = queue.Count(other => !other.Expired);
             if (queue.Count == 0) queues.Remove(conn);
             return request;

@@ -189,9 +189,10 @@ export class ClipboardWatcher {
     }
   }
 
-  // Fires on every pasteboard 'update' — free, no permission needed. Use
-  // this only to prompt the user to tap the PasteButton; do not call
-  // read() from in here, it will fail (no temporary grant active).
+  // Fires on every pasteboard 'update' that is not ClipLink's own write - free,
+  // no permission needed. Without READ_PASTEBOARD a read from here fails (no
+  // PasteButton grant), so it only lights the Paste hint; with it, and the app
+  // in front, Index sends the copy (captureOnOpen).
   onPasteboardChanged(callback: () => void): void {
     this.changedCallback = callback;
   }
@@ -253,7 +254,7 @@ export class ClipboardWatcher {
         // first via fs.copy - the way a file shared to ClipLink is copied,
         // and by the same rules (see ShareIntake's copyFileIn): nothing of
         // ClipLink's own (a received file it put on the clipboard itself, or
-        // a private file another app named), no folder, nothing over 1 GB.
+        // a private file another app named), no folder, any size.
         // The copy is hashed in chunks and handed over as a path for
         // FileStore to move in - never read into memory whole.
         const uri = data.getPrimaryUri();
