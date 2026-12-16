@@ -8,6 +8,7 @@ struct SyncedView: View {
     @ObservedObject private var store = AppModel.shared.synced
     @EnvironmentObject private var settings: AppSettings
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.tabReturn) private var tabReturn
 
     /// One programmatic link for every card: a NavigationLink inside a card
     /// would pop the detail screen whenever the masonry grid moves that card
@@ -121,6 +122,12 @@ struct SyncedView: View {
                 }
             )
             .onChange(of: deviceFilter) { _ in dropReveal() }
+            // Left for another tab, or its tab tapped again: back to the list.
+            .onChange(of: tabReturn) { tabReturn in
+                queuedID = nil
+                guard detailActive else { return }
+                tabReturn.perform { detailActive = false }
+            }
             .onChange(of: detailActive) { active in
                 guard !active, let next = queuedID else { return }
                 queuedID = nil

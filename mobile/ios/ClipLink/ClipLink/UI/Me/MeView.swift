@@ -19,6 +19,12 @@ struct MeView: View {
     /// snaps the switch back off) can still point the way to Settings.
     @State private var notifyRequested = false
     @State private var confirmingClear = false
+    /// The page pushed from here, if any: set to nil to come back (a return
+    /// to this tab's first screen, see TabReturn).
+    @State private var page: MePage?
+    @Environment(\.tabReturn) private var tabReturn
+
+    enum MePage: Hashable { case deviceName, autoConnect, remoteIP }
 
     var body: some View {
         NavigationView {
@@ -37,6 +43,11 @@ struct MeView: View {
             .navigationBarTitleDisplayMode(.large)
         }
         .navigationViewStyle(.stack)
+        // Left for another tab, or its tab tapped again: back to Me.
+        .onChange(of: tabReturn) { tabReturn in
+            guard page != nil else { return }
+            tabReturn.perform { page = nil }
+        }
         .onAppear(perform: refreshSystemStatus)
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             refreshSystemStatus()
@@ -85,7 +96,7 @@ struct MeView: View {
                 .padding(.vertical, 6)
                 .accessibilityElement(children: .combine)
 
-                NavigationLink(destination: MeDeviceNameView()) {
+                NavigationLink(tag: MePage.deviceName, selection: $page, destination: { MeDeviceNameView() }) {
                     HStack(spacing: 12) {
                         MeRowLabel(title: "Device name", systemImage: "textformat", tint: .orange)
                         Spacer(minLength: 8)
@@ -301,7 +312,7 @@ struct MeView: View {
     private var networkSection: some View {
         Section {
             Group {
-                NavigationLink(destination: MeAutoConnectView()) {
+                NavigationLink(tag: MePage.autoConnect, selection: $page, destination: { MeAutoConnectView() }) {
                     HStack(spacing: 12) {
                         MeRowLabel(title: "Auto connect", systemImage: "bolt.horizontal.circle.fill", tint: .green)
                         Spacer(minLength: 8)
@@ -310,7 +321,7 @@ struct MeView: View {
                     }
                     .accessibilityElement(children: .combine)
                 }
-                NavigationLink(destination: MeTailscaleView()) {
+                NavigationLink(tag: MePage.remoteIP, selection: $page, destination: { MeTailscaleView() }) {
                     HStack(spacing: 12) {
                         MeRowLabel(title: "Remote IP", systemImage: "globe", tint: .indigo)
                         Spacer(minLength: 8)
