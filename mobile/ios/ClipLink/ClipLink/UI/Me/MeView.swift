@@ -64,9 +64,10 @@ struct MeView: View {
         Section {
             Group {
                 HStack(spacing: 14) {
-                    MeIconTile(systemImage: "iphone", color: accentFill, baseSize: 50)
+                    MeIconTile(systemImage: UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone",
+                               color: accentFill, baseSize: 50)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("This iPhone")
+                        Text("This \(ThisDeviceNoun.current)")
                             .font(.title3.weight(.semibold))
                         if !me.value.localAddresses.isEmpty {
                             Text(me.value.localAddresses.joined(separator: "  •  "))

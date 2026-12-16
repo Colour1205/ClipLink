@@ -1,5 +1,6 @@
 #if DEBUG
 import Foundation
+import UIKit
 
 /// A made-up engine snapshot, for looking at UI states that need other
 /// devices (the Simulator has none): launch a Debug build with
@@ -104,7 +105,7 @@ enum DebugFixtures {
         // A key that looks like a real one, and a name that isn't anybody's.
         let bytes = (0..<64).map { UInt8(truncatingIfNeeded: ($0 &* 73 &+ 41) ^ ($0 << 3)) }
         s.ownDeviceId = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE" + Data(bytes).base64EncodedString()
-        s.deviceName = "My iPhone"
+        s.deviceName = UIDevice.current.userInterfaceIdiom == .pad ? "My iPad" : "My iPhone"
         let names = [office: "Studio PC", phone: "Pixel 9"]
         s.devices = s.devices.filter { !$0.blocked }.map { row in
             var title = names[row.deviceId] ?? row.name

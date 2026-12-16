@@ -6,7 +6,7 @@ import Foundation
 /// and otherwise waits for `isSettled`.
 enum FreshInstall {
     struct NotYet: Error, CustomStringConvertible {
-        var description: String { "Unlock your device to start ClipLink." }
+        var description: String { String(localized: "Unlock your device to start ClipLink.") }
     }
 
     static var isSettled: Bool {
