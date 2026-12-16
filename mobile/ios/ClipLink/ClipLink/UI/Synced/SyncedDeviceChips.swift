@@ -4,7 +4,7 @@ import UIKit
 /// The device chips under the Synced title: All, this device, then each other
 /// device (see DeviceSources), capsules in a sideways scrolling row. The one
 /// picked is filled with the accent colour. The tab owns the choice; the row
-/// is pinned above the list (see SyncedChipsBar).
+/// is the list's pinned header (see SyncedView).
 struct SyncedDeviceChips: View {
     let choices: [DeviceChoice]
     @Binding var selection: String
@@ -19,6 +19,7 @@ struct SyncedDeviceChips: View {
                 row
             }
         }
+        .modifier(SyncedChipsRowBacking())
         .padding(.bottom, 2)
     }
 
@@ -47,35 +48,6 @@ private struct SyncedChipFill: ViewModifier {
             content.glassEffect(selected ? .regular.tint(accent).interactive() : .regular.interactive(), in: Capsule())
         } else {
             content.background(Capsule().fill(selected ? accent : Color(UIColor.tertiarySystemFill)))
-        }
-    }
-}
-
-/// Pins the chips under the navigation bar, above the scrolling list, so they
-/// stay in reach however far down it is. On iOS 26 the glass chips float over
-/// the list on their own: the large title is part of the list there, so a
-/// backing (or a safe-area bar's blur) would cover it. Before that the row
-/// has the page's own colour behind it, reaching up behind the navigation
-/// bar, so the list never shows above it. Nothing when there is nothing to
-/// choose: the inset is then empty, so the list never changes identity.
-struct SyncedChipsBar: ViewModifier {
-    let choices: [DeviceChoice]
-    @Binding var selection: String
-
-    func body(content: Content) -> some View {
-        if #available(iOS 26, *) {
-            content.safeAreaInset(edge: .top, spacing: 0) { chips }
-        } else {
-            content.safeAreaInset(edge: .top, spacing: 0) {
-                chips.background(Theme.page.ignoresSafeArea(edges: .top))
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var chips: some View {
-        if !choices.isEmpty {
-            SyncedDeviceChips(choices: choices, selection: $selection)
         }
     }
 }
@@ -113,6 +85,8 @@ private struct SyncedDeviceChip: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        // A second finger can pick a chip while the first scrolls the list.
+        .overlay(SimultaneousTap(action: action))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityTitle)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
@@ -136,6 +110,20 @@ private struct SyncedDeviceChip: View {
         case .all: return "square.grid.2x2"
         case .own: return UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
         case .peer: return "desktopcomputer"
+        }
+    }
+}
+
+/// What is behind the row. On iOS 26 nothing: the glass chips float over the
+/// list as it scrolls under them, and their shadows are not cut off at the
+/// row's edge. Before that the page's own colour, so the cards scrolling
+/// under the pinned row don't show between the chips.
+private struct SyncedChipsRowBacking: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26, *) {
+            content.scrollClipDisabled()
+        } else {
+            content.background(Theme.page)
         }
     }
 }

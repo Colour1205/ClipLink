@@ -74,20 +74,29 @@ struct SyncedView: View {
     var body: some View {
         NavigationView {
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    ConnectionPill(connectedCount: store.value.connectedCount, network: store.value.network)
-                        .animation(.easeInOut(duration: 0.2), value: store.value.connectedCount)
-                    content
+                // The device chips are the list's pinned header: they stick
+                // under the title while it scrolls up, and move with it when
+                // it is pulled down past the top.
+                LazyVStack(alignment: .leading, spacing: 14, pinnedViews: [.sectionHeaders]) {
+                    Section {
+                        VStack(alignment: .leading, spacing: 14) {
+                            ConnectionPill(connectedCount: store.value.connectedCount, network: store.value.network)
+                                .animation(.easeInOut(duration: 0.2), value: store.value.connectedCount)
+                            content
+                        }
+                        .padding(.horizontal, Theme.pagePadding)
+                        .padding(.bottom, 20)
+                        .animation(SyncedStackStyle.arrival(reduceMotion: reduceMotion), value: arrivalKey)
+                        .coordinateSpace(name: SyncedCardFrames.space)
+                        .onPreferenceChange(SyncedCardFrames.self) { revealLaidOut($0) }
+                    } header: {
+                        if !store.value.deviceChoices.isEmpty {
+                            SyncedDeviceChips(choices: store.value.deviceChoices, selection: $deviceFilter)
+                        }
+                    }
                 }
-                .padding(.horizontal, Theme.pagePadding)
                 .padding(.top, 4)
-                .padding(.bottom, 20)
-                .animation(SyncedStackStyle.arrival(reduceMotion: reduceMotion), value: arrivalKey)
-                .coordinateSpace(name: SyncedCardFrames.space)
-                .onPreferenceChange(SyncedCardFrames.self) { revealLaidOut($0) }
             }
-            // The device chips stay under the title while the list scrolls.
-            .modifier(SyncedChipsBar(choices: store.value.deviceChoices, selection: $deviceFilter))
             .safeAreaInset(edge: .bottom, spacing: 0) { SyncedDock() }
             // Behind a card zooming into its screen the list stays, blurred
             // and a little darker, the dock with it (see SyncedZoom).
