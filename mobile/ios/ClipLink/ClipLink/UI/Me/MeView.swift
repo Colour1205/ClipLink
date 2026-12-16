@@ -67,8 +67,12 @@ struct MeView: View {
                     MeIconTile(systemImage: UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone",
                                color: accentFill, baseSize: 50)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("This \(ThisDeviceNoun.current)")
+                        // The name other devices see, the same as Device name below.
+                        Text(me.value.deviceName.isEmpty
+                             ? String(localized: "This \(ThisDeviceNoun.current)")
+                             : me.value.deviceName)
                             .font(.title3.weight(.semibold))
+                            .lineLimit(2)
                         if !me.value.localAddresses.isEmpty {
                             Text(me.value.localAddresses.joined(separator: "  •  "))
                                 .font(.footnote.monospacedDigit())
@@ -306,27 +310,9 @@ struct MeView: View {
                     }
                     .accessibilityElement(children: .combine)
                 }
-                MeValueRow(
-                    title: "Local network",
-                    systemImage: "network",
-                    tint: .blue,
-                    value: localNetworkValue,
-                    valueColor: network.localNetwork == .denied ? .orange : .secondary
-                )
-                if network.localNetwork == .denied {
-                    MeSettingsNoticeRow(message: "Allow Local Network in Settings.")
-                }
-                MeValueRow(title: "Discovery", systemImage: "dot.radiowaves.left.and.right", tint: .green, value: discoveryValue)
-                MeValueRow(
-                    title: "Listening",
-                    systemImage: "antenna.radiowaves.left.and.right",
-                    tint: .orange,
-                    value: network.listening ? "Port \(Wire.port)" : "Not listening"
-                )
-                MeValueRow(title: "Wi-Fi address", systemImage: "wifi", tint: .blue, value: network.lanAddress ?? "Not on Wi-Fi")
                 NavigationLink(destination: MeTailscaleView()) {
                     HStack(spacing: 12) {
-                        MeRowLabel(title: "Tailscale IP", systemImage: "globe", tint: .indigo)
+                        MeRowLabel(title: "Remote IP", systemImage: "globe", tint: .indigo)
                         Spacer(minLength: 8)
                         Text(me.value.tailscaleIP.isEmpty ? String(localized: "Not set") : me.value.tailscaleIP)
                             .font(.body.monospacedDigit())
@@ -335,24 +321,6 @@ struct MeView: View {
                     }
                     .accessibilityElement(children: .combine)
                 }
-                // Progress shows in the row itself - no toast - and only once
-                // the sweep has run for a moment.
-                Button {
-                    model.refreshNetwork()
-                    Haptics.tap(settings.haptics)
-                } label: {
-                    HStack {
-                        MeRowLabel(
-                            title: "Find devices",
-                            systemImage: "magnifyingglass",
-                            tint: accentFill,
-                            titleColor: .accentColor
-                        )
-                        Spacer(minLength: 8)
-                        if me.value.sweeping { DelayedReveal() }
-                    }
-                }
-                .disabled(me.value.sweeping)
             }
             .meRow(transparency: transparency)
         } header: {
@@ -367,22 +335,6 @@ struct MeView: View {
         if let error = network.lastError {
             Text(error)
                 .foregroundColor(.orange)
-        }
-    }
-
-    private var localNetworkValue: String {
-        switch network.localNetwork {
-        case .allowed: return "Allowed"
-        case .denied: return "Off"
-        case .unknown: return "Checking…"
-        }
-    }
-
-    private var discoveryValue: String {
-        switch network.broadcast {
-        case .available: return "Broadcast"
-        case .unavailable: return "Direct"
-        case .unknown: return "Starting…"
         }
     }
 

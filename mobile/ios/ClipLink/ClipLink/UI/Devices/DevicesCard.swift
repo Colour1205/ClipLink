@@ -24,7 +24,7 @@ struct DevicesCard: View {
 
     /// The main button is pressed: the whole card (not just its label) dips.
     @State private var pressed = false
-    /// This card's Remove or Block, waiting for the user's answer. The dialog
+    /// This card's Block, waiting for the user's answer. The dialog
     /// lives on the card (one per card, not one for the list): on iPad - and
     /// from iOS 26 on iPhone too - it points at the card it is about.
     @State private var pending: DevicePending?
@@ -161,8 +161,8 @@ struct DevicesCard: View {
         }
     }
 
-    private func askRemove() { pending = DevicePending(kind: .remove, row: row) }
-    private func askBlock() { pending = DevicePending(kind: .block, row: row) }
+    private func remove() { actions.remove(row) }
+    private func askBlock() { pending = DevicePending(row: row) }
 
     // MARK: - Controls
 
@@ -188,7 +188,7 @@ struct DevicesCard: View {
     }
 
     private var items: some View {
-        DeviceMenuItems(row: row, actions: actions, onRename: onRename, onRemove: askRemove, onBlock: askBlock)
+        DeviceMenuItems(row: row, actions: actions, onRename: onRename, onRemove: remove, onBlock: askBlock)
     }
 
     @ViewBuilder
@@ -203,9 +203,9 @@ struct DevicesCard: View {
         } else {
             if row.trusted {
                 // Not role: .destructive - on iOS 15 that animates the row
-                // away before the confirmation dialog has been answered.
+                // away, and a removed device can stay listed (as Nearby).
                 Button {
-                    askRemove()
+                    remove()
                 } label: {
                     Label("Remove", systemImage: "trash")
                 }

@@ -66,7 +66,7 @@ struct PairingCodePage: View {
     private var ownAddresses: some View {
         let rows: [(title: String, value: String)] = [
             ("Wi-Fi", pairing.value.lanAddress ?? ""),
-            ("Tailscale", pairing.value.tailscaleIP),
+            (String(localized: "Remote"), pairing.value.tailscaleIP),
         ].filter { !$0.value.isEmpty }
         if !rows.isEmpty {
             VStack(spacing: 6) {

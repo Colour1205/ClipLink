@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Me › Tailscale IP. Edits a local draft and publishes it only on Save, so
+/// Me › Remote IP (an address paired devices reach this one at off the
+/// LAN, such as a Tailscale IP). Edits a local draft and publishes it only on Save, so
 /// half-typed text never reaches the pairing code or beacons (the HarmonyOS
 /// quirk this avoids).
 struct MeTailscaleView: View {
@@ -28,11 +29,9 @@ struct MeTailscaleView: View {
                         .submitLabel(.done)
                         .focused($fieldFocused)
                         .onSubmit(save)
-                        .accessibilityLabel("Tailscale IP")
+                        .accessibilityLabel("Remote IP")
 
-                    Button(action: save) {
-                        Label("Save", systemImage: "checkmark")
-                    }
+                    Button("Save", action: save)
                     .disabled(trimmedDraft.isEmpty || trimmedDraft == saved)
 
                     if !saved.isEmpty {
@@ -50,7 +49,7 @@ struct MeTailscaleView: View {
         }
         .mePage(glow: settings.bottomGlow, accent: settings.accentTheme.color)
         .tint(settings.accentTheme.color)
-        .navigationTitle("Tailscale IP")
+        .navigationTitle("Remote IP")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             guard !loaded else { return }

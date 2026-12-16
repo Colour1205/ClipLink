@@ -60,11 +60,11 @@ struct SyncedView: View {
         let blocks = filterID == DeviceSources.all ? store.value.blocks : DeviceSources.blocks(store.value.blocks, keeping: items)
         return StackPlanner.rows(items: items, groups: blocks, expanded: expandedGroups)
     }
-    /// Changes when items come in or go, or another device is picked (not
-    /// when a stack opens, which animates itself): the cards then move to
-    /// their new places.
+    /// Changes when items come in or go (not when a stack opens, which
+    /// animates itself): the cards then move to their new places. Another
+    /// device picked is not in it: that builds the list anew (see content).
     private var arrivalKey: [String] {
-        [filterID] + store.value.items.map(\.id) + store.value.blocks.map(\.id)
+        store.value.items.map(\.id) + store.value.blocks.map(\.id)
     }
     private var actions: SyncedItemActions { SyncedItemActions(model: model, haptics: settings.haptics) }
     /// The list goes soft behind the detail screen while it is open, from the
@@ -148,10 +148,13 @@ struct SyncedView: View {
             .transition(.opacity)
         } else {
             let rows = self.rows
+            // A new list for each device picked, crossfading with the last.
+            // Moving the cards inside the same lazy stacks left the old ones
+            // on screen on iOS 16 until the list was scrolled.
             if settings.syncedLayout == .grid {
-                grid(rows).transition(.opacity)
+                grid(rows).id(filterID).transition(.opacity)
             } else {
-                list(rows).transition(.opacity)
+                list(rows).id(filterID).transition(.opacity)
             }
         }
     }

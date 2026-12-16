@@ -325,7 +325,7 @@ private struct DevicesNetworkSection: View {
             )
             .meRow(transparency: transparency)
             if !tailscaleIP.isEmpty {
-                DevicesValueRow(title: "Tailscale IP", systemImage: "network", value: tailscaleIP)
+                DevicesValueRow(title: "Remote IP", systemImage: "network", value: tailscaleIP)
                     .meRow(transparency: transparency)
             }
         }

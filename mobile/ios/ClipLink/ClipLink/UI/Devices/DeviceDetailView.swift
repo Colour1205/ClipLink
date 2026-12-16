@@ -16,9 +16,8 @@ struct DeviceDetailView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var renaming: DevicesRenameTarget?
-    // One confirmation per button (each on its own view): the dialog then
-    // points at the button it is about.
-    @State private var removing: DevicePending?
+    // The confirmation sits on the Block button (its own view): the dialog
+    // then points at it.
     @State private var blocking: DevicePending?
 
     private var row: DeviceRow? { store.value.devices.first { $0.deviceId == deviceId } }
@@ -134,12 +133,10 @@ struct DeviceDetailView: View {
             }
             if row.trusted {
                 Button(role: .destructive) {
-                    actions.tap()
-                    removing = DevicePending(kind: .remove, row: row)
+                    actions.remove(row)
                 } label: {
                     Label("Remove", systemImage: "trash")
                 }
-                .deviceConfirmation($removing, actions: actions)
             } else {
                 Button {
                     actions.trust(row)
@@ -149,7 +146,7 @@ struct DeviceDetailView: View {
             }
             Button(role: .destructive) {
                 actions.tap()
-                blocking = DevicePending(kind: .block, row: row)
+                blocking = DevicePending(row: row)
             } label: {
                 Label("Block", systemImage: "hand.raised")
             }
@@ -369,7 +366,7 @@ private struct DeviceAddressRow: View {
     private var kindTitle: String {
         switch address.kind {
         case .lan: return "Wi‑Fi"
-        case .tailscale: return "Tailscale"
+        case .tailscale: return String(localized: "Remote")
         case .other: return String(localized: "Other")
         }
     }

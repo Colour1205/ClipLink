@@ -141,7 +141,7 @@ struct MeAutoConnectView: View {
 
                 Button(action: submit) {
                     HStack(spacing: 8) {
-                        Label("Set passcode", systemImage: "checkmark")
+                        Text("Set passcode")
                         Spacer(minLength: 8)
                         // Deriving the key can take a moment.
                         if progress.value.passcodeBusy { DelayedReveal() }

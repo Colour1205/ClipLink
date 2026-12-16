@@ -193,10 +193,7 @@ struct DevicesRenameSheet: View {
                     .accessibilityLabel("Cancel")
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(action: save) {
-                        Image(systemName: "checkmark")
-                    }
-                    .accessibilityLabel("Save")
+                    Button("Save", action: save)
                 }
             }
             .onAppear {
@@ -268,8 +265,8 @@ struct DeviceActions {
 // MARK: - Menu items
 
 /// The one set of actions a device offers, for the ⋯ menu and the long-press
-/// menu alike. Remove and Block ask for confirmation through `onRemove` /
-/// `onBlock`; the owner of the confirmation dialog handles those.
+/// menu alike. Remove happens at once; Block asks for confirmation through
+/// `onBlock`, which the owner of the confirmation dialog handles.
 struct DeviceMenuItems: View {
     let row: DeviceRow
     let actions: DeviceActions
@@ -309,7 +306,6 @@ struct DeviceMenuItems: View {
         if row.trusted {
             Divider()
             Button(role: .destructive) {
-                actions.tap()
                 onRemove()
             } label: {
                 Label("Remove", systemImage: "trash")
@@ -329,14 +325,11 @@ struct DeviceMenuItems: View {
 
 // MARK: - Confirmations
 
-/// A Remove or Block waiting for the user's answer.
+/// A Block waiting for the user's answer.
 struct DevicePending: Identifiable, Equatable {
-    enum Kind: Equatable { case remove, block }
-
-    let kind: Kind
     let row: DeviceRow
 
-    var id: String { "\(kind)-\(row.deviceId)" }
+    var id: String { row.deviceId }
 }
 
 private struct DeviceConfirmation: ViewModifier {
@@ -353,34 +346,20 @@ private struct DeviceConfirmation: ViewModifier {
             presenting: pending
         ) { item in
             Button("Cancel", role: .cancel) {}
-            switch item.kind {
-            case .remove:
-                Button("Remove", role: .destructive) { actions.remove(item.row) }
-            case .block:
-                Button("Block", role: .destructive) { actions.block(item.row) }
-            }
-        } message: { item in
-            switch item.kind {
-            case .remove:
-                Text("It stops syncing with this \(ThisDeviceNoun.current).")
-            case .block:
-                Text("It can't connect or ask to pair.")
-            }
+            Button("Block", role: .destructive) { actions.block(item.row) }
+        } message: { _ in
+            Text("It can't connect or ask to pair.")
         }
     }
 
     private var title: String {
         guard let pending else { return String(localized: "Are you sure?") }
-        let name = actions.name(pending.row)
-        switch pending.kind {
-        case .remove: return String(localized: "Remove \(name)?")
-        case .block: return String(localized: "Block \(name)?")
-        }
+        return String(localized: "Block \(actions.name(pending.row))?")
     }
 }
 
 extension View {
-    /// The Remove / Block confirmations. One dialog per view; keep it off the
+    /// The Block confirmation. One dialog per view; keep it off the
     /// view that carries a `.sheet` (several presentations on one view is an
     /// iOS 15 bug).
     func deviceConfirmation(_ pending: Binding<DevicePending?>, actions: DeviceActions) -> some View {

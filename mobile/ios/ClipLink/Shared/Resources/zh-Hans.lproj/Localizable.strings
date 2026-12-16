@@ -528,3 +528,6 @@
 "Sent to %lld of %lld devices." = "已发送到 %2$lld 台设备中的 %1$lld 台。";
 "Sending to 1 device…" = "正在发送到 1 台设备…";
 "Sending to %lld devices…" = "正在发送到 %lld 台设备…";
+"All" = "全部";
+"Remote IP" = "远程 IP";
+"Remote" = "远程";

@@ -68,8 +68,8 @@ private struct SyncedDeviceChip: View {
 
     private var title: String {
         switch choice.kind {
-        case .all: return "All"
-        case .own: return "This \(ThisDeviceNoun.current)"
+        case .all: return String(localized: "All")
+        case .own: return String(localized: "This \(ThisDeviceNoun.current)")
         case .peer: return choice.label
         }
     }

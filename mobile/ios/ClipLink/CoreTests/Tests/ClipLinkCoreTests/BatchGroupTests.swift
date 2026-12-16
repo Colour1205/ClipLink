@@ -138,20 +138,20 @@ final class BatchGroupTests: XCTestCase {
     }
 
     func testCardsPopAtTheCommitPointAndGoBackAboveTheReleasePoint() {
-        XCTAssertFalse(StackMotion.reachedCommit(219))
-        XCTAssertTrue(StackMotion.reachedCommit(220))
-        XCTAssertTrue(StackMotion.shouldCollapse(149))
-        XCTAssertFalse(StackMotion.shouldCollapse(150))
-        XCTAssertFalse(StackMotion.shouldCollapse(200), "between the two points nothing changes, so it does not flicker")
+        XCTAssertFalse(StackMotion.reachedCommit(119))
+        XCTAssertTrue(StackMotion.reachedCommit(120))
+        XCTAssertTrue(StackMotion.shouldCollapse(79))
+        XCTAssertFalse(StackMotion.shouldCollapse(80))
+        XCTAssertFalse(StackMotion.shouldCollapse(100), "between the two points nothing changes, so it does not flicker")
     }
 
     func testWhenALetGoOpensTheStack() {
-        XCTAssertTrue(StackMotion.shouldExpand(translation: 220, velocity: 0))
-        XCTAssertFalse(StackMotion.shouldExpand(translation: 219, velocity: 0))
+        XCTAssertTrue(StackMotion.shouldExpand(translation: 120, velocity: 0))
+        XCTAssertFalse(StackMotion.shouldExpand(translation: 119, velocity: 0))
         // A fast swipe down opens it however short; one up as fast keeps it shut.
-        XCTAssertTrue(StackMotion.shouldExpand(translation: 20, velocity: 700))
-        XCTAssertFalse(StackMotion.shouldExpand(translation: 300, velocity: -700))
-        XCTAssertFalse(StackMotion.shouldExpand(translation: 100, velocity: 699))
+        XCTAssertTrue(StackMotion.shouldExpand(translation: 20, velocity: 450))
+        XCTAssertFalse(StackMotion.shouldExpand(translation: 300, velocity: -450))
+        XCTAssertFalse(StackMotion.shouldExpand(translation: 100, velocity: 449))
     }
 
     func testTheCountAndHandleFadeAndTheLayersSpread() {

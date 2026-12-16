@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Me › Device Name: what your other devices call this one (sent in beacons,
-/// handshakes and the pairing code). Like the Tailscale IP, it edits a local
+/// handshakes and the pairing code). Like the Remote IP, it edits a local
 /// draft and publishes it only on Save.
 struct MeDeviceNameView: View {
     /// Not watched: only the Me fields are (see MeStore).
@@ -33,9 +33,7 @@ struct MeDeviceNameView: View {
                         .onSubmit(save)
                         .accessibilityLabel("Device name")
 
-                    Button(action: save) {
-                        Label("Save", systemImage: "checkmark")
-                    }
+                    Button("Save", action: save)
                     .disabled(cleanedDraft.isEmpty || cleanedDraft == saved)
 
                     if !saved.isEmpty {
