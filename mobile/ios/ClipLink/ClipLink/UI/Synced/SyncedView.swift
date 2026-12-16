@@ -718,8 +718,11 @@ private struct SyncedDropDelegate: DropDelegate {
         guard validateDrop(info: info), !providers.isEmpty,
               !providers.contains(where: { $0.hasItemConformingToTypeIdentifier(SyncedItemActions.ownDragType) })
         else { return false }
+        // Read now, inside the drop: a read started in the Task below would
+        // find the drop over and come back empty (see DropPrefetch).
+        let loaded = DropPrefetch.providers(providers)
         Haptics.tap(haptics)
-        Task { await AppModel.shared.sendProviders(providers, fromPasteboard: false) }
+        Task { await AppModel.shared.sendProviders(loaded, fromPasteboard: false) }
         return true
     }
 }
