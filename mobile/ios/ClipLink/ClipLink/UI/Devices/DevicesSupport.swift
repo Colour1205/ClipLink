@@ -187,13 +187,10 @@ struct DevicesRenameSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button { dismiss() } label: {
-                        Image(systemName: "xmark")
-                    }
-                    .accessibilityLabel("Cancel")
+                    ToolbarCancelButton { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save", action: save)
+                    ToolbarDoneButton(action: save)
                 }
             }
             .onAppear {
@@ -227,7 +224,6 @@ struct DeviceActions {
     func trust(_ row: DeviceRow) {
         Haptics.success(haptics)
         model.trust(row)
-        model.showToast(String(localized: "Trusted \(name(row)). Trust this \(ThisDeviceNoun.current) there too."))
     }
 
     func remove(_ row: DeviceRow) {
@@ -235,8 +231,9 @@ struct DeviceActions {
         model.untrust(row)
     }
 
-    // No toasts for these two: the card itself moves into (or out of) the
-    // dark-gray Blocked section.
+    // No toasts for any of these, as on HarmonyOS: the card itself moves (to
+    // Paired, out of the list, into or out of the dark-gray Blocked section).
+    // Toasts are kept for what went wrong.
     func block(_ row: DeviceRow) {
         Haptics.tap(haptics)
         model.block(row)
@@ -250,7 +247,6 @@ struct DeviceActions {
     func copyAddress(_ address: String) {
         Haptics.tap(haptics)
         model.clipboard.copyText(address)
-        model.showToast(String(localized: "Address copied."))
     }
 
     func renameTarget(_ row: DeviceRow) -> DevicesRenameTarget {

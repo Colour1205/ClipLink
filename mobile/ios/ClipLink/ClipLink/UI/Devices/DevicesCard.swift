@@ -168,7 +168,7 @@ struct DevicesCard: View {
 
     private var trustButton: some View {
         Button { actions.trust(row) } label: {
-            Label("Trust", systemImage: "checkmark.shield")
+            Text("Trust")
         }
         .buttonStyle(.bordered)
         .accessibilityLabel("Trust \(name)")

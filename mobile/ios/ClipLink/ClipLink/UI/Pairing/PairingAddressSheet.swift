@@ -95,10 +95,9 @@ struct PairingAddressSheet: View {
             .buttonBorderShape(.roundedRectangle)
         } else {
             Button {
+                // Nothing on the clipboard: nothing happens (no toast).
                 if let text = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
                     address = text
-                } else {
-                    model.showToast("Nothing to paste.")
                 }
             } label: {
                 Label("Paste", systemImage: "doc.on.clipboard")

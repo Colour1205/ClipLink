@@ -374,8 +374,9 @@ final class AppModel: ObservableObject {
             return
         }
         Notifier.requestAuthorization { [weak self] granted in
+            // Refused: no toast. The switch goes back off and Me points the
+            // way to Settings.
             self?.settings.notifyBackgroundItems = granted
-            if !granted { self?.showToast(String(localized: "Allow notifications in Settings.")) }
             then?(granted)
         }
     }
@@ -468,15 +469,15 @@ final class AppModel: ObservableObject {
         if await holdsOwnSyncedWrite(mode) {
             clipboard.markSeen()
             refreshClipboardHint()
-            return alreadySynced(quiet: quiet)
+            // Already synced: it's at the top of Synced, so nothing to do or say.
+            return
         }
         let serial = clipboard.writeSerial
         let capture = await clipboard.capture()
         refreshClipboardHint()
-        guard let capture else {
-            if !quiet { showToast(clipboard.lastCaptureDeclined ? String(localized: "Paste wasn't allowed.") : String(localized: "Nothing on the clipboard to sync.")) }
-            return
-        }
+        // An empty clipboard, or a paste not allowed: nothing happens, no
+        // toast (HarmonyOS keeps toasts for what went wrong).
+        guard let capture else { return }
         let source = clipboard.lastCaptureSourceHash.map { Set(["f:" + $0]) } ?? []
         await classifyAndSend(capture, mode: mode, writeSerial: serial, alternates: source)
     }
@@ -497,7 +498,8 @@ final class AppModel: ObservableObject {
         if await holdsOwnSyncedWrite(.manual) {
             clipboard.markSeen()
             refreshClipboardHint()
-            return alreadySynced(quiet: false)
+            // Already synced: it's at the top of Synced, so nothing to do or say.
+            return
         }
         let serial = clipboard.writeSerial
         guard let capture = await clipboard.capture(from: providers) else { return showToast(String(localized: "Nothing ClipLink can sync there.")) }
@@ -535,7 +537,6 @@ final class AppModel: ObservableObject {
     /// just arrived from a peer. Re-copying an older item goes out: that is how
     /// it gets back onto the other devices.
     private func classifyAndSend(_ capture: Capture, mode: CaptureMode, writeSerial: Int, alternates: Set<String> = []) async {
-        let quiet = mode == .auto
         // Hashing (and fingerprinting) reads the whole thing: off the main actor.
         let (read, fingerprint) = await Self.prints(of: capture)
         let known = await historyPrints()
@@ -554,7 +555,8 @@ final class AppModel: ObservableObject {
         clipboard.noteLastWrite(print.all)
         guard verdict == .new else {
             ItemLoader.discard(capture)
-            return alreadySynced(quiet: quiet)
+            // Already synced: it's at the top of Synced, so nothing to do or say.
+            return
         }
         transmit(capture, filter: nil, fingerprint: fingerprint)
     }
@@ -612,12 +614,6 @@ final class AppModel: ObservableObject {
         case .file(let url, let name):
             engine.sendFile(at: url, name: name, moveIntoStore: true, filter: filter) { [weak self] in self?.report($0) }
         }
-    }
-
-    /// A manual paste of what is already synced says why nothing happened;
-    /// the automatic capture stays silent.
-    private func alreadySynced(quiet: Bool) {
-        if !quiet { showToast(String(localized: "Already synced.")) }
     }
 
     /// A file from the document picker. Copied right here: the picker's own
@@ -879,15 +875,14 @@ final class AppModel: ObservableObject {
                 guard copied else { return self.showToast(String(localized: "Couldn't copy that item.")) }
                 self.noteUserClipboardChange()
                 self.refreshClipboardHint()
-                self.showToast(String(localized: "Copied."))
             }
             return
         }
         clipboardRequests += 1
         if clipboard.apply(item.entry, fileURL: url) {
+            // Copied: no toast (only a failure says anything).
             noteUserClipboardChange()
             refreshClipboardHint()
-            showToast(String(localized: "Copied."))
         } else {
             showToast(String(localized: "Couldn't copy that item."))
         }
@@ -1040,7 +1035,6 @@ final class AppModel: ObservableObject {
     /// still saves the device; it connects as soon as it can be reached.
     func acceptRequest(_ request: PairingRequest) {
         Haptics.success(settings.haptics)
-        let live = snapshot.pairingRequests.contains { $0.id == request.id }
         offlineRequest = nil
         answered.insert(request.id)
         Notifier.removePairingNotification(deviceId: request.deviceId)
@@ -1048,9 +1042,6 @@ final class AppModel: ObservableObject {
         if fixture({ DebugFixtures.trust(request.deviceId, in: &$0); DebugFixtures.answer(request.deviceId, in: &$0) }) { return refreshPrompt() }
         #endif
         engine?.trustDevice(request.deviceId, address: request.address)
-        if !live {
-            showToast(String(localized: "Trusted \(request.name ?? name(for: request.deviceId))."))
-        }
         refreshPrompt()
     }
 
@@ -1134,7 +1125,6 @@ final class AppModel: ObservableObject {
     func copyPairingInfo() {
         clipboard.copyText(snapshot.pairingPayload)
         noteUserClipboardChange()
-        showToast(String(localized: "Pairing info copied."))
     }
 
     // MARK: - Passcode & network
@@ -1172,13 +1162,17 @@ final class AppModel: ObservableObject {
         engine?.setDeviceName(trimmed)
     }
 
-    func saveTailscaleIP(_ ip: String) {
+    /// Me › Remote IP. False (with a toast) when it isn't an IPv4 address,
+    /// so the page stays open with what was typed.
+    @discardableResult
+    func saveTailscaleIP(_ ip: String) -> Bool {
         let trimmed = ip.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty, NetworkInterfaces.parse(trimmed) == nil {
             showToast(String(localized: "Enter an IPv4 address like 100.101.102.103."))
-            return
+            return false
         }
         engine?.setTailscaleIP(trimmed)
+        return true
     }
 
     // MARK: - Toasts

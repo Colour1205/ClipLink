@@ -75,9 +75,6 @@ struct SyncedView: View {
         NavigationView {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    if !store.value.deviceChoices.isEmpty {
-                        SyncedDeviceChips(choices: store.value.deviceChoices, selection: $deviceFilter)
-                    }
                     ConnectionPill(connectedCount: store.value.connectedCount, network: store.value.network)
                         .animation(.easeInOut(duration: 0.2), value: store.value.connectedCount)
                     content
@@ -89,6 +86,8 @@ struct SyncedView: View {
                 .coordinateSpace(name: SyncedCardFrames.space)
                 .onPreferenceChange(SyncedCardFrames.self) { revealLaidOut($0) }
             }
+            // The device chips stay under the title while the list scrolls.
+            .modifier(SyncedChipsBar(choices: store.value.deviceChoices, selection: $deviceFilter))
             .safeAreaInset(edge: .bottom, spacing: 0) { SyncedDock() }
             // Behind a card zooming into its screen the list stays, blurred
             // and a little darker, the dock with it (see SyncedZoom).

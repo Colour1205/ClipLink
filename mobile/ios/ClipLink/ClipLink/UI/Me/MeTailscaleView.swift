@@ -1,14 +1,16 @@
 import SwiftUI
 
 /// Me › Remote IP (an address paired devices reach this one at off the
-/// LAN, such as a Tailscale IP). Edits a local draft and publishes it only on Save, so
-/// half-typed text never reaches the pairing code or beacons (the HarmonyOS
-/// quirk this avoids).
+/// LAN, such as a Tailscale IP). Edits a local draft and publishes it only
+/// on the ✓ in the top right, which also goes back, so half-typed text never
+/// reaches the pairing code or beacons (the HarmonyOS quirk this avoids).
+/// The back button leaves it as it was.
 struct MeTailscaleView: View {
     /// Not watched: only the Me fields are (see MeStore).
     private var model: AppModel { AppModel.shared }
     @ObservedObject private var me = AppModel.shared.me
     @EnvironmentObject private var settings: AppSettings
+    @Environment(\.dismiss) private var dismiss
 
     @State private var draft = ""
     @State private var loaded = false
@@ -16,6 +18,7 @@ struct MeTailscaleView: View {
 
     private var saved: String { me.value.tailscaleIP }
     private var trimmedDraft: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var canSave: Bool { !trimmedDraft.isEmpty && trimmedDraft != saved }
 
     var body: some View {
         List {
@@ -30,9 +33,6 @@ struct MeTailscaleView: View {
                         .focused($fieldFocused)
                         .onSubmit(save)
                         .accessibilityLabel("Remote IP")
-
-                    Button("Save", action: save)
-                    .disabled(trimmedDraft.isEmpty || trimmedDraft == saved)
 
                     if !saved.isEmpty {
                         Button(role: .destructive) {
@@ -51,6 +51,11 @@ struct MeTailscaleView: View {
         .tint(settings.accentTheme.color)
         .navigationTitle("Remote IP")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                ToolbarDoneButton(enabled: canSave, action: save)
+            }
+        }
         .onAppear {
             guard !loaded else { return }
             loaded = true
@@ -59,8 +64,9 @@ struct MeTailscaleView: View {
     }
 
     private func save() {
-        guard !trimmedDraft.isEmpty, trimmedDraft != saved else { return }
+        guard canSave else { return }
+        guard model.saveTailscaleIP(trimmedDraft) else { return }
         fieldFocused = false
-        model.saveTailscaleIP(trimmedDraft)
+        dismiss()
     }
 }

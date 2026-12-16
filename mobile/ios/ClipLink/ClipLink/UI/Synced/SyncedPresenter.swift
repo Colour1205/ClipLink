@@ -118,8 +118,9 @@ final class SyncedDocumentExporter: NSObject, UIDocumentPickerDelegate {
         SyncedPresenter.present(picker)
     }
 
+    // No toast when it's saved: the picker closing says so (toasts are for
+    // what went wrong, as on HarmonyOS).
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-        AppModel.shared.showToast(String(localized: "Saved to Files."))
         Self.active = nil
     }
 
@@ -216,10 +217,8 @@ enum SyncedPhotoSaver {
             PHPhotoLibrary.shared().performChanges({
                 PHAssetCreationRequest.forAsset().addResource(with: .photo, data: data, options: nil)
             }) { saved, _ in
-                if saved {
-                    toast(String(localized: "Saved to Photos."))
-                    return
-                }
+                // Saved: no toast (toasts are for what went wrong).
+                if saved { return }
                 guard let image = UIImage(data: data) else {
                     toast(String(localized: "Couldn't save the image."))
                     return
@@ -227,7 +226,7 @@ enum SyncedPhotoSaver {
                 PHPhotoLibrary.shared().performChanges({
                     PHAssetChangeRequest.creationRequestForAsset(from: image)
                 }) { savedAgain, _ in
-                    toast(savedAgain ? String(localized: "Saved to Photos.") : String(localized: "Couldn't save the image."))
+                    if !savedAgain { toast(String(localized: "Couldn't save the image.")) }
                 }
             }
         }

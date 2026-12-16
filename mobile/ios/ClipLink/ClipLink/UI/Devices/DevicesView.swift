@@ -357,7 +357,6 @@ private struct DevicesValueRow: View {
             if copyable {
                 Button {
                     model.clipboard.copyText(value)
-                    model.showToast(String(localized: "Address copied."))
                 } label: {
                     Label("Copy address", systemImage: "doc.on.doc")
                 }

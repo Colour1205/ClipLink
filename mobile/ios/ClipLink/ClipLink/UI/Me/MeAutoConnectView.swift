@@ -44,6 +44,23 @@ struct MeAutoConnectView: View {
         .tint(settings.accentTheme.color)
         .navigationTitle("Auto connect")
         .navigationBarTitleDisplayMode(.inline)
+        // Apple's edit pattern: ✓ on the right sets the passcode typed; while
+        // an existing one is being changed, ✕ on the left (in place of back)
+        // leaves it as it was.
+        .navigationBarBackButtonHidden(changing)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                if changing {
+                    ToolbarCancelButton(action: cancelChange)
+                        .disabled(progress.value.passcodeBusy)
+                }
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                if !showsStatus {
+                    ToolbarDoneButton(enabled: canSubmit, busy: progress.value.passcodeBusy, action: submit)
+                }
+            }
+        }
         .animation(.default, value: showsStatus)
         .onChange(of: isOn) { on in
             if on { wantsOn = false }
@@ -138,31 +155,15 @@ struct MeAutoConnectView: View {
                     .onSubmit(submit)
                     .disabled(progress.value.passcodeBusy)
                     .accessibilityLabel("Passcode")
-
-                Button(action: submit) {
-                    HStack(spacing: 8) {
-                        Text("Set passcode")
-                        Spacer(minLength: 8)
-                        // Deriving the key can take a moment.
-                        if progress.value.passcodeBusy { DelayedReveal() }
-                    }
-                }
-                .disabled(!canSubmit)
-                .accessibilityHint(isEntered ? "" : "Enter a passcode first.")
-
-                if changing {
-                    Button {
-                        passcode = ""
-                        fieldFocused = false
-                        changing = false
-                    } label: {
-                        Label("Cancel", systemImage: "xmark")
-                    }
-                    .disabled(progress.value.passcodeBusy)
-                }
             }
             .meRow(transparency: settings.cardTransparency)
         }
+    }
+
+    private func cancelChange() {
+        passcode = ""
+        fieldFocused = false
+        changing = false
     }
 
     /// The engine turns Auto connect on with the first passcode stored; a
