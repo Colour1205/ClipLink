@@ -83,8 +83,23 @@ struct SyncedItemActions {
         model.delete(item)
     }
 
-    /// Drag-out payload: text, a URL, PNG bytes, or the file itself.
+    /// Marks a drag that started on a ClipLink card, visible to this app only:
+    /// the Synced list ignores it as a drop, so letting a card go over the
+    /// list doesn't send it again.
+    static let ownDragType = "io.uaena.ClipLink.card"
+
+    /// Drag-out payload: text, a URL, PNG bytes, or the file itself, marked
+    /// as ClipLink's own (see ownDragType).
     func dragProvider(for item: SyncedItem) -> NSItemProvider {
+        let provider = payloadProvider(for: item)
+        provider.registerDataRepresentation(forTypeIdentifier: Self.ownDragType, visibility: .ownProcess) { completion in
+            completion(Data(), nil)
+            return nil
+        }
+        return provider
+    }
+
+    private func payloadProvider(for item: SyncedItem) -> NSItemProvider {
         switch item.kind {
         case .text, .opaque:
             return NSItemProvider(object: item.entry.content as NSString)

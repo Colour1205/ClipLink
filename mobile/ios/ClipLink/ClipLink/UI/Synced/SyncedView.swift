@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 /// The Synced tab: clipboard history as a masonry grid or a list, with the
 /// Paste / Send dock floating above the tab bar.
@@ -9,6 +10,8 @@ struct SyncedView: View {
     @EnvironmentObject private var settings: AppSettings
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.tabReturn) private var tabReturn
+    /// Something from another app is being held over the list.
+    @State private var dropTargeted = false
 
     /// One programmatic link for every card: a NavigationLink inside a card
     /// would pop the detail screen whenever the masonry grid moves that card
@@ -98,6 +101,11 @@ struct SyncedView: View {
                 }
                 .padding(.top, 4)
             }
+            // Text, a link, a picture or a file dropped here from another
+            // app is sent like a paste. A ClipLink card let go over its own
+            // list is not (see SyncedItemActions.ownDragType).
+            .onDrop(of: [UTType.item], delegate: SyncedDropDelegate(targeted: $dropTargeted, haptics: settings.haptics))
+            .overlay(dropHighlight)
             .safeAreaInset(edge: .bottom, spacing: 0) { SyncedDock() }
             // Behind a card zooming into its screen the list stays, blurred
             // and a little darker, the dock with it (see SyncedZoom).
@@ -152,6 +160,20 @@ struct SyncedView: View {
             }
         }
         .navigationViewStyle(.stack)
+    }
+
+    /// The list's edge lights up while something can be dropped on it.
+    private var dropHighlight: some View {
+        RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
+            .strokeBorder(settings.accentTheme.color, lineWidth: 3)
+            .background(
+                RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
+                    .fill(settings.accentTheme.color.opacity(0.08))
+            )
+            .padding(6)
+            .opacity(dropTargeted ? 1 : 0)
+            .animation(.easeInOut(duration: 0.15), value: dropTargeted)
+            .allowsHitTesting(false)
     }
 
     @ViewBuilder
@@ -665,5 +687,39 @@ struct SyncedDock: View {
         }
         .accessibilityLabel("Send")
         .accessibilityHint("Sends a photo or file to your devices.")
+    }
+}
+
+/// Drops on the Synced list: anything from another app is sent like a paste.
+/// A ClipLink card (see SyncedItemActions.ownDragType) is turned away before
+/// it is let go, so the list neither lights up nor offers to take it.
+private struct SyncedDropDelegate: DropDelegate {
+    @Binding var targeted: Bool
+    let haptics: Bool
+
+    /// Not in Info.plist: only ever exchanged inside this app.
+    private static let ownType = UTType(exportedAs: SyncedItemActions.ownDragType)
+
+    func validateDrop(info: DropInfo) -> Bool {
+        !info.hasItemsConforming(to: [Self.ownType]) && info.hasItemsConforming(to: [.item])
+    }
+
+    func dropEntered(info: DropInfo) { targeted = validateDrop(info: info) }
+
+    func dropExited(info: DropInfo) { targeted = false }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: validateDrop(info: info) ? .copy : .forbidden)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        targeted = false
+        let providers = info.itemProviders(for: [.item])
+        guard validateDrop(info: info), !providers.isEmpty,
+              !providers.contains(where: { $0.hasItemConformingToTypeIdentifier(SyncedItemActions.ownDragType) })
+        else { return false }
+        Haptics.tap(haptics)
+        Task { await AppModel.shared.sendProviders(providers, fromPasteboard: false) }
+        return true
     }
 }

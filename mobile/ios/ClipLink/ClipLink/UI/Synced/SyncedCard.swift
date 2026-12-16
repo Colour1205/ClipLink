@@ -69,9 +69,13 @@ struct SyncedCard: View {
             .contentShape(shape)
         }
         .buttonStyle(SyncedCardButtonStyle())
+        // The drag before the menu: then the long press's menu turns into
+        // the drag as soon as the finger moves (with the menu on the outside,
+        // the drag never started).
+        .contentShape(.dragPreview, shape)
+        .onDrag { actions.dragProvider(for: item) }
         .contentShape(.contextMenuPreview, shape)
         .contextMenu { SyncedItemMenuItems(item: item, actions: actions, onDelete: onDelete) }
-        .onDrag { actions.dragProvider(for: item) }
         .modifier(SyncedZoomSource(id: item.id, namespace: zoom))
         .accessibilityLabel(SyncedItemActions.accessibilitySummary(item, transfers: transfers))
         .accessibilityHint("Shows details.")
