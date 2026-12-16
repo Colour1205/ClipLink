@@ -502,7 +502,9 @@ final class AppModel: ObservableObject {
             return
         }
         let serial = clipboard.writeSerial
-        guard let capture = await clipboard.capture(from: providers) else { return showToast(String(localized: "Nothing ClipLink can sync there.")) }
+        // Nothing on the clipboard ClipLink can use: nothing happens, no toast
+        // (as for the Paste button before iOS 16, and on HarmonyOS).
+        guard let capture = await clipboard.capture(from: providers) else { return }
         clipboard.markSeen()
         refreshClipboardHint()
         await classifyAndSend(capture, mode: .manual, writeSerial: serial)
