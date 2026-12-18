@@ -12,7 +12,7 @@ export default class EntryAbility extends UIAbility {
     try {
       this.context.getApplicationContext().setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET);
     } catch (err) {
-      hilog.error(DOMAIN, 'testTag', 'Failed to set colorMode. Cause: %{public}s', JSON.stringify(err));
+      hilog.error(DOMAIN, 'ClipLink', 'Failed to set colorMode. Cause: %{public}s', JSON.stringify(err));
     }
     // Index.ets resolves a few colour resources in code (to apply an alpha
     // to them), and needs to know when light/dark flips to re-resolve them.
@@ -21,7 +21,6 @@ export default class EntryAbility extends UIAbility {
     // resources, which follow the language by themselves) is built again
     // when this changes.
     AppStorage.setOrCreate<string>('language', this.context.config.language ?? '');
-    hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onCreate');
     sweepShareCopies(this.context);
     this.acceptShare(want, launchParam);
     this.acceptPairingLink(want);
@@ -64,7 +63,7 @@ export default class EntryAbility extends UIAbility {
       enqueueShares(items);
       this.context.eventHub.emit(SHARED_IN_EVENT);
     }).catch((err: Error) => {
-      hilog.error(DOMAIN, 'testTag', 'Failed to take a share. Cause: %{public}s', JSON.stringify(err));
+      hilog.error(DOMAIN, 'ClipLink', 'Failed to take a share. Cause: %{public}s', JSON.stringify(err));
     });
   }
 
@@ -76,12 +75,10 @@ export default class EntryAbility extends UIAbility {
   }
 
   onDestroy(): void {
-    hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onDestroy');
   }
 
   onWindowStageCreate(windowStage: window.WindowStage): void {
     // Main window is created, set main page for this ability
-    hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onWindowStageCreate');
 
     // Immersive/edge-to-edge layout: content draws behind the status bar
     // and navigation bar instead of the system reserving solid space for
@@ -91,30 +88,26 @@ export default class EntryAbility extends UIAbility {
     // accordingly, rather than relying on the system's default insetting.
     const mainWindow = windowStage.getMainWindowSync();
     mainWindow.setWindowLayoutFullScreen(true).catch((err: Error) => {
-      hilog.error(DOMAIN, 'testTag', 'Failed to set full-screen layout. Cause: %{public}s', JSON.stringify(err));
+      hilog.error(DOMAIN, 'ClipLink', 'Failed to set full-screen layout. Cause: %{public}s', JSON.stringify(err));
     });
 
     windowStage.loadContent('pages/Index', (err) => {
       if (err.code) {
-        hilog.error(DOMAIN, 'testTag', 'Failed to load the content. Cause: %{public}s', JSON.stringify(err));
+        hilog.error(DOMAIN, 'ClipLink', 'Failed to load the content. Cause: %{public}s', JSON.stringify(err));
         return;
       }
-      hilog.info(DOMAIN, 'testTag', 'Succeeded in loading the content.');
     });
   }
 
   onWindowStageDestroy(): void {
     // Main window is destroyed, release UI related resources
-    hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onWindowStageDestroy');
   }
 
   onForeground(): void {
     // Ability has brought to foreground
-    hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onForeground');
   }
 
   onBackground(): void {
     // Ability has back to background
-    hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onBackground');
   }
 }
