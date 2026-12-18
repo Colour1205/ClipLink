@@ -8166,15 +8166,21 @@ struct Index {
   @Builder
   addDeviceFab() {
     Column() {
-      Button() {
-        SymbolGlyph($r('sys.symbol.plus'))
-          .fontSize(26)
-          .fontColor([$r('sys.color.font_on_primary')])
+      // A round piece of the app's glass, with the light and squash under
+      // the finger, and the plus in the accent.
+      Stack() {
+        GlassSurface() {
+          Column() {
+            SymbolGlyph($r('sys.symbol.plus'))
+              .fontSize(26)
+              .fontColor([this.accent()])
+          }
+          .width(56)
+          .height(56)
+          .justifyContent(FlexAlign.Center)
+        }
       }
-      .type(ButtonType.Circle)
-      .width(56)
-      .height(56)
-      .backgroundColor(this.accent())
+      .accessibilityGroup(true)
       .accessibilityText($r('app.string.devices_add'))
       .onClick(() => { tapHaptic(); setTimeout(() => { this.openPairing(); }, 50); })
     }
