@@ -1,3 +1,4 @@
+import glassTouchTest from './GlassTouch.test';
 import localUnitTest from './LocalUnit.test';
 import lineFramerTest from './LineFramer.test';
 import fileNamesTest from './FileNames.test';
@@ -68,4 +69,5 @@ export default function testsuite() {
   discoverabilityTest();
   strangerVisibilityTest();
   dialAnswerTest();
+  glassTouchTest();
 }

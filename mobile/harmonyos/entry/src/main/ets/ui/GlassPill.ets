@@ -1,5 +1,5 @@
 import { hdsMaterial, HdsTabs, HdsTabsFloatingStyle } from '@kit.UIDesignKit';
-import { MATERIAL_KEY } from './Motion';
+import { COLOR_MODE_KEY, MATERIAL_KEY } from './Motion';
 
 // The floating style that turns an HdsTabs bar into a piece of liquid glass
 // (Huawei Themes' trick, as in AnyWallet): the system renders material on an
@@ -33,34 +33,46 @@ export const GLASS_SHADOW_ROOM: number = 28;
 // content on top. Give it the measured size of that content, never '100%'
 // (inside a sideways Scroll that stretched it across the row), and draw it
 // only when the material is on and the width is known.
+//
+// The material is picked when the bar is made and does not follow a light/dark
+// switch (a pill in a title bar slot stayed light in dark mode, updateConfiguration
+// or not), so the bar is made again for each colour mode.
 @Component
 export struct GlassPill {
   @StorageProp(MATERIAL_KEY) material: boolean = false;
+  @StorageProp(COLOR_MODE_KEY) colorMode: number = -1;
   @Prop pillWidth: number = 0;
   @Prop pillHeight: number = 40;
 
   build() {
     Stack() {
-      HdsTabs({ barPosition: BarPosition.End, index: 0 }) {
-        TabContent() {
-        }
-        .tabBar(SubTabBarStyle.of('')
-          .indicator({ color: Color.Transparent, height: 0 })
-          .padding(0))
-      }
-      .scrollable(false)
-      .barOverlap(true)
-      .barHeight(this.pillHeight)
-      .barFloatingStyle(glassTabsStyle(this.material, this.pillWidth, GLASS_SHADOW_ROOM))
-      .width(this.pillWidth + 2 * GLASS_SHADOW_ROOM)
-      .height(this.pillHeight + 2 * GLASS_SHADOW_ROOM)
-      .position({ x: -GLASS_SHADOW_ROOM, y: -GLASS_SHADOW_ROOM })
-      .hitTestBehavior(HitTestMode.None)
+      ForEach([this.colorMode], () => {
+        this.bar()
+      }, (mode: number) => `${mode}`)
     }
     .width(this.pillWidth)
     .height(this.pillHeight)
     .clip(false)
     .hitTestBehavior(HitTestMode.None)
     .accessibilityLevel('no')
+  }
+
+  @Builder
+  bar() {
+    HdsTabs({ barPosition: BarPosition.End, index: 0 }) {
+      TabContent() {
+      }
+      .tabBar(SubTabBarStyle.of('')
+        .indicator({ color: Color.Transparent, height: 0 })
+        .padding(0))
+    }
+    .scrollable(false)
+    .barOverlap(true)
+    .barHeight(this.pillHeight)
+    .barFloatingStyle(glassTabsStyle(this.material, this.pillWidth, GLASS_SHADOW_ROOM))
+    .width(this.pillWidth + 2 * GLASS_SHADOW_ROOM)
+    .height(this.pillHeight + 2 * GLASS_SHADOW_ROOM)
+    .position({ x: -GLASS_SHADOW_ROOM, y: -GLASS_SHADOW_ROOM })
+    .hitTestBehavior(HitTestMode.None)
   }
 }

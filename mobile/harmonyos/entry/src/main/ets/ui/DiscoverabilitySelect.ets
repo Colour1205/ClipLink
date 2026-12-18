@@ -2,6 +2,7 @@ import { Discoverability } from '../identity/Discoverability';
 import { common } from '@kit.AbilityKit';
 import { resText } from '../i18n/Strings';
 import { tapHaptic } from './Haptics';
+import { COLOR_MODE_KEY } from './Motion';
 
 class Choice {
   readonly mode: Discoverability;
@@ -33,11 +34,18 @@ function indexOf(mode: Discoverability): number {
 //
 // The parent owns the value: a pick calls onPick, and the parent passes the
 // new mode back in `mode`.
+//
+// The system picks the capsule's material when the Select is made and does not
+// change it on a light/dark switch (in the pairing title bar it stayed light in
+// dark mode), so the Select is made again for each colour mode. It is not
+// wrapped in a GlassSurface: with one around it, it opened its menu once and
+// then no more taps reached it.
 @Component
 export struct DiscoverabilitySelect {
   @Prop @Watch('showMode') mode: Discoverability = 'on';
   @Prop accent: ResourceColor = $r('sys.color.brand');
   @Prop tint: ResourceColor = $r('sys.color.comp_background_tertiary');
+  @StorageProp(COLOR_MODE_KEY) colorMode: number = -1;
   labelled: boolean = false;
   capsuleHeight: number = 0;
   // What the Select shows: the parent's value, or for a moment the pick it
@@ -69,6 +77,16 @@ export struct DiscoverabilitySelect {
   }
 
   build() {
+    Stack() {
+      ForEach([this.colorMode], () => {
+        this.select()
+      }, (mode: number) => `${mode}`)
+    }
+    .flexShrink(this.labelled ? 1 : 0)
+  }
+
+  @Builder
+  select() {
     Select(this.options())
       .selected(indexOf(this.shown))
       .value(this.shownText())

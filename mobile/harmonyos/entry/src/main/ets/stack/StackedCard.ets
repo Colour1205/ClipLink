@@ -27,6 +27,7 @@ import { curves } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { StackMotion, dragProgress, reachedCommit, shouldCollapse, shouldExpand } from './SyncedRows';
 import { resCount } from '../i18n/Strings';
+import { tapHaptic } from '../ui/Haptics';
 
 // How far each layer behind the front card peeks out below it.
 const PEEK_VP: number = StackMotion.PEEK_VP;
@@ -159,6 +160,7 @@ export struct StackedCard {
   // them to, and slide out to their places; the layers fade out under them.
   private expand(revertible: boolean): void {
     if (this.opened || this.shownBehind() < 1) return;
+    tapHaptic();
     this.opened = true;
     this.revertible = revertible;
     // `groupId` is empty once the stack has been opened, so keep it.

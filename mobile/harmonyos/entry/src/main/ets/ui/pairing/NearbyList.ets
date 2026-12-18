@@ -40,6 +40,7 @@ export struct NearbyList {
           Row().width('100%').height(Math.max(0, this.bottomClearance - LIST_GAP))
         }
       }
+      .scrollBar(BarState.Off)
       .width('100%')
       .height('100%')
       .padding({ left: 16, right: 16 })

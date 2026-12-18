@@ -84,7 +84,7 @@ import { DeviceFilterHost } from '../ui/DeviceFilterHost';
 import { DEVICE_CHIPS_SLOT_HEIGHT, DeviceChipsParams } from '../ui/DeviceChipsSlot';
 import { TitleBarSlot, withBottomSlot } from '../ui/TitleBarSlot';
 import { MATERIAL_KEY, REDUCE_MOTION_KEY } from '../ui/Motion';
-import { GlassPill } from '../ui/GlassPill';
+import { GlassSurface } from '../ui/GlassSurface';
 import { tapHaptic } from '../ui/Haptics';
 import { PictureZoom, SPRING_MS, ZoomView, lerpZoom, restingZoom, sameZoom, springAt } from '../ui/PictureZoom';
 import { ONB_CONSENT, ONB_PERMISSIONS, ONB_WELCOME, OnboardingSheet, onboardingSheetOptions } from '../ui/onboarding/OnboardingSheet';
@@ -436,6 +436,13 @@ const SPLIT_PANE_MIN_VP: number = 320;
 const CARD_PRESS_MOVE_SLOP_VP: number = 10;
 // A pressed card's size (clickEffect's MIDDLE level, which cards used before).
 const CARD_PRESS_SCALE: number = 0.95;
+// How long a finger rests on a card before it shows as pressed. Pressing at
+// once redrew the page at the start of every flick, on the thread that runs
+// the scroll, and a fast flick lost most of its travel waiting for it.
+const CARD_PRESS_DELAY_MS: number = 70;
+// Cards built ahead of the visible ones, so a fast fling does not have to
+// build them mid-flight.
+const SYNCED_CACHED_COUNT: number = 6;
 // The list behind an opening item preview at full strength (see
 // detailBackdrop): blurred by this radius and dimmed to this brightness. 24 vp
 // leaves the cards as soft shapes with no readable text, like the system's
@@ -639,6 +646,7 @@ struct SelectTextDialog {
       Scroll() {
         Text(this.content).fontSize(14).copyOption(CopyOptions.LocalDevice)
       }
+      .scrollBar(BarState.Off)
       .width('100%')
       .constraintSize({ maxHeight: 320 })
 
@@ -881,6 +889,9 @@ struct Index {
   @State menuShownKey: string = '';
   private touchStartX: number = 0;
   private touchStartY: number = 0;
+  // The card a resting finger is about to press (see CARD_PRESS_DELAY_MS).
+  private pressPendingKey: string = '';
+  private pressTimer: number = -1;
   // The Devices list pane's measured width: the add-device button sits at
   // its bottom-right corner in the split.
   @State devicesPaneWidthVp: number = 0;
@@ -993,9 +1004,6 @@ struct Index {
   private pictureZoom: PictureZoom = new PictureZoom();
   // Fingers on the preview now: the spring back waits for the last to lift.
   private pictureFingers: number = 0;
-  // The Paste pill's measured size, for the glass under it (see pasteDock).
-  @State pasteDockWidth: number = 0;
-  @State pasteDockHeight: number = 0;
   // The short wait between the last finger lifting and the spring back (see
   // pictureTouch), while it runs.
   private settleTimer: number = -1;
@@ -2813,8 +2821,8 @@ struct Index {
     this.getUIContext().showAlertDialog({
       title: this.str($r('app.string.dialog_block_title'), this.peerLabel(deviceId)),
       message: $r('app.string.dialog_block_message'),
-      primaryButton: { value: $r('app.string.common_cancel'), action: () => {} },
-      secondaryButton: { value: $r('app.string.devices_block'), fontColor: $r('sys.color.warning'), action: () => { void this.blockDevice(deviceId); } },
+      primaryButton: { value: $r('app.string.common_cancel'), action: () => { tapHaptic(); } },
+      secondaryButton: { value: $r('app.string.devices_block'), fontColor: $r('sys.color.warning'), action: () => { tapHaptic(); void this.blockDevice(deviceId); } },
     });
   }
 
@@ -3024,8 +3032,8 @@ struct Index {
       title: $r('app.string.dialog_clear_passcode_title'),
       // Title only: message is required by the type, empty shows no body.
       message: '',
-      primaryButton: { value: $r('app.string.common_cancel'), action: () => {} },
-      secondaryButton: { value: $r('app.string.common_clear'), fontColor: $r('sys.color.warning'), action: () => { void this.clearPassphrase(); } },
+      primaryButton: { value: $r('app.string.common_cancel'), action: () => { tapHaptic(); } },
+      secondaryButton: { value: $r('app.string.common_clear'), fontColor: $r('sys.color.warning'), action: () => { tapHaptic(); void this.clearPassphrase(); } },
     });
   }
 
@@ -3054,8 +3062,8 @@ struct Index {
     this.getUIContext().showAlertDialog({
       title: $r('app.string.dialog_clear_history_title'),
       message: $r('app.string.dialog_clear_history_message'),
-      primaryButton: { value: $r('app.string.common_cancel'), action: () => {} },
-      secondaryButton: { value: $r('app.string.common_clear_all'), fontColor: $r('sys.color.warning'), action: () => { void this.clearSyncedHistory(); } },
+      primaryButton: { value: $r('app.string.common_cancel'), action: () => { tapHaptic(); } },
+      secondaryButton: { value: $r('app.string.common_clear_all'), fontColor: $r('sys.color.warning'), action: () => { tapHaptic(); void this.clearSyncedHistory(); } },
     });
   }
 
@@ -3083,8 +3091,8 @@ struct Index {
     this.getUIContext().showAlertDialog({
       title: $r('app.string.dialog_delete_item_title'),
       message: $r('app.string.dialog_delete_item_message'),
-      primaryButton: { value: $r('app.string.common_cancel'), action: () => {} },
-      secondaryButton: { value: $r('app.string.action_delete'), fontColor: $r('sys.color.warning'), action: () => { void this.deleteItem(item); } },
+      primaryButton: { value: $r('app.string.common_cancel'), action: () => { tapHaptic(); } },
+      secondaryButton: { value: $r('app.string.action_delete'), fontColor: $r('sys.color.warning'), action: () => { tapHaptic(); void this.deleteItem(item); } },
     });
   }
 
@@ -4505,6 +4513,7 @@ struct Index {
   // The drag itself, for the finger still down (pointerId): a picture of the
   // card follows it, carrying what dragDataFor makes of the item.
   private startMenuDrag(item: SyncedItem, pointerId: number): void {
+    tapHaptic();
     let preview: imageKit.PixelMap | undefined = undefined;
     try {
       // Taken before the menu goes, while the card is as it looks.
@@ -5322,9 +5331,10 @@ struct Index {
   // A chip or a sidebar device row: Synced, narrowed to that device. The list
   // changes in one animateTo, as when new cards join it (see showSynced).
   private selectDeviceFilter(deviceId: string): void {
+    if (this.currentTabIndex === SYNCED_TAB && deviceId === this.syncedDeviceFilter) return;
+    tapHaptic();
     if (this.currentTabIndex !== SYNCED_TAB) this.currentTabIndex = SYNCED_TAB;
     if (deviceId === this.syncedDeviceFilter) return;
-    tapHaptic();
     if (this.reduceMotion) {
       this.getUIContext().animateTo({ duration: 120, curve: Curve.EaseInOut }, () => { this.syncedDeviceFilter = deviceId; });
     } else {
@@ -5438,7 +5448,7 @@ struct Index {
   private expandStack(groupId: string, stretch: number): void {
     const row: StackRow<SyncedItem> | undefined = this.syncedRows().find((r: StackRow<SyncedItem>) => r.groupId === groupId);
     if (row === undefined) return;
-    tapHaptic();
+    // The tick is StackedCard.expand's, the moment the pull commits.
     this.clearReveal();
     // What each member was (group and expected size), in case the finger that
     // opened the stack comes back before it is lifted (see collapseStack).
@@ -5882,11 +5892,16 @@ struct Index {
   // behind the menu: the press is noted here, and endsLongPress takes that
   // one click (a new touch clears it, see cardTouch).
   openMenuByLongPress(key: string): void {
+    // The tick goes with the long press itself. The menu's own
+    // hapticFeedbackMode only ticked once the menu had mounted, a frame or more
+    // after the press, so it is off and this one stands in for it.
+    tapHaptic();
     this.longPressKey = key;
     this.menuShownKey = key;
     // From here the menu has the finger: the card springs back to its size now
     // (staying solid, see cardFillFor), not when the menu closes.
     this.menuCardKey = key;
+    this.cancelPendingPress();
     this.setPressedCard('');
   }
 
@@ -5918,14 +5933,36 @@ struct Index {
       this.longPressKey = '';
       this.touchStartX = point.x;
       this.touchStartY = point.y;
-      this.setPressedCard(key);
+      this.pendPress(key);
     } else if (event.type === TouchType.Move) {
-      if (this.pressedCardKey === key &&
-        (Math.abs(point.x - this.touchStartX) > CARD_PRESS_MOVE_SLOP_VP || Math.abs(point.y - this.touchStartY) > CARD_PRESS_MOVE_SLOP_VP)) {
-        this.setPressedCard('');
+      if (Math.abs(point.x - this.touchStartX) > CARD_PRESS_MOVE_SLOP_VP || Math.abs(point.y - this.touchStartY) > CARD_PRESS_MOVE_SLOP_VP) {
+        this.cancelPendingPress();
+        if (this.pressedCardKey === key) this.setPressedCard('');
       }
-    } else if (this.pressedCardKey === key) {
-      this.setPressedCard('');
+    } else {
+      this.cancelPendingPress();
+      if (this.pressedCardKey === key) this.setPressedCard('');
+    }
+  }
+
+  // The card shows as pressed only once the finger has rested on it for
+  // CARD_PRESS_DELAY_MS; a flick moves on before that and never redraws.
+  private pendPress(key: string): void {
+    this.cancelPendingPress();
+    this.pressPendingKey = key;
+    this.pressTimer = setTimeout(() => {
+      this.pressTimer = -1;
+      if (this.pressPendingKey !== key) return;
+      this.pressPendingKey = '';
+      this.setPressedCard(key);
+    }, CARD_PRESS_DELAY_MS);
+  }
+
+  private cancelPendingPress(): void {
+    this.pressPendingKey = '';
+    if (this.pressTimer !== -1) {
+      clearTimeout(this.pressTimer);
+      this.pressTimer = -1;
     }
   }
 
@@ -6221,11 +6258,8 @@ struct Index {
     // that's the actual mechanism ContextMenuOptions exposes, confirmed
     // against common.d.ts; setting it on Menu() itself (the earlier
     // attempt) silently did nothing, which is why the menu had no material.
-    // hapticFeedbackMode gives a tactile tick the instant the menu opens -
-    // the framework's own built-in option (confirmed in common.d.ts), not
-    // a manual vibrator call. Needs ohos.permission.VIBRATE declared in
-    // module.json5 (a normal/system_grant permission, unlike
-    // READ_PASTEBOARD - safe to just declare, no ACL/AppGallery process).
+    // hapticFeedbackMode is off: the menu's own tick came a frame or more
+    // after the long press, so openMenuByLongPress ticks instead.
     // Held for MENU_LONG_PRESS_MS: the menu. Moved after that: the card is
     // dragged out into another app (see menuDrag) - started here, not by
     // draggable(): the system's drag needs the finger still for 500 ms.
@@ -6237,7 +6271,7 @@ struct Index {
         .onActionCancel(() => { this.menuDragPending = null; })))
     .bindContextMenu(this.menuShownKey === item.id, this.itemActionMenu(item), {
       systemMaterial: this.menuMaterial(),
-      hapticFeedbackMode: HapticFeedbackMode.ENABLED,
+      hapticFeedbackMode: HapticFeedbackMode.DISABLED,
       aboutToAppear: () => { this.menuCardKey = item.id; },
       onDidAppear: () => { this.menuOpened(item); },
       onDisappear: () => { this.menuShownKey = ''; this.menuClosed(); },
@@ -6321,7 +6355,7 @@ struct Index {
         .onActionCancel(() => { this.menuDragPending = null; })))
     .bindContextMenu(this.menuShownKey === item.id, this.itemActionMenu(item), {
       systemMaterial: this.menuMaterial(),
-      hapticFeedbackMode: HapticFeedbackMode.ENABLED,
+      hapticFeedbackMode: HapticFeedbackMode.DISABLED,
       aboutToAppear: () => { this.menuCardKey = item.id; },
       onDidAppear: () => { this.menuOpened(item); },
       onDisappear: () => { this.menuShownKey = ''; this.menuClosed(); },
@@ -6439,7 +6473,7 @@ struct Index {
         .onActionCancel(() => { this.menuDragPending = null; })))
     .bindContextMenu(this.menuShownKey === item.id, this.itemActionMenu(item), {
       systemMaterial: this.menuMaterial(),
-      hapticFeedbackMode: HapticFeedbackMode.ENABLED,
+      hapticFeedbackMode: HapticFeedbackMode.DISABLED,
       aboutToAppear: () => { this.menuCardKey = item.id; },
       onDidAppear: () => { this.menuOpened(item); },
       onDisappear: () => { this.menuShownKey = ''; this.menuClosed(); },
@@ -6706,6 +6740,7 @@ struct Index {
           .alignItems(HorizontalAlign.Start)
           .padding({ left: 20, right: 20, top: this.topInsetVp + this.TITLE_BAR_HEIGHT + 8, bottom: this.bottomInsetVp + this.tabPillClearance() })
         }
+        .scrollBar(BarState.Off)
         .width('100%')
         .height('100%')
         .align(Alignment.TopStart)
@@ -6927,6 +6962,7 @@ struct Index {
         .alignItems(HorizontalAlign.Start)
         .padding({ left: 20, right: 20, top: this.topInsetVp + this.TITLE_BAR_HEIGHT + 8, bottom: this.bottomInsetVp + this.tabPillClearance() })
       }
+      .scrollBar(BarState.Off)
       .width('100%')
       .height('100%')
       .align(Alignment.TopStart)
@@ -7474,13 +7510,11 @@ struct Index {
       }
       Row() {
       // Paste and the file picker in one pill of liquid glass: the dock Row's
-      // material does not render here (see above), so the glass is a GlassPill
-      // under them, sized to them. Solid where the device has no material, or
-      // a bare pair of buttons would let the cards behind show through.
-      Stack() {
-      if (this.immersiveSupported && this.pasteDockWidth > 0) {
-        GlassPill({ pillWidth: this.pasteDockWidth, pillHeight: this.pasteDockHeight })
-      }
+      // material does not render here (see above), so the glass is a
+      // GlassSurface under them, sized to them. Solid where the device has no
+      // material, or a bare pair of buttons would let the cards behind show
+      // through.
+      GlassSurface({ radius: 24, holdsDrag: true }) {
       Row({ space: 6 }) {
         // In the theme colour rather than the system blue. Its text is white
         // in light mode and black in dark mode, where the theme colours are
@@ -7507,14 +7541,7 @@ struct Index {
         .onClick(() => { tapHaptic(); void this.pickAndSyncFiles(); })
       }
       .padding(6)
-      .borderRadius(24)
       .alignItems(VerticalAlign.Center)
-      .backgroundColor(this.immersiveSupported ? Color.Transparent : $r('sys.color.comp_background_primary'))
-      .shadow(this.immersiveSupported ? undefined : ShadowStyle.OUTER_DEFAULT_SM)
-      .onAreaChange((_old: Area, area: Area) => {
-        this.pasteDockWidth = Number(area.width);
-        this.pasteDockHeight = Number(area.height);
-      })
       }
       }
       .padding(14)
@@ -7529,6 +7556,13 @@ struct Index {
     }
     .alignItems(HorizontalAlign.Center)
     .margin({ bottom: this.bottomInsetVp + this.tabPillClearance() + 10 })
+    // The dock's box is bigger than what it draws (the padding round the pill,
+    // the room for the hint), and it sits over the cards. A flick that started
+    // in that empty band never reached the list, so the list scrolled for
+    // some fast flicks and not others. Touches go on to the list under it,
+    // and the pill holds on to a drag that starts on it (holdsDrag), so only
+    // the empty band lets the list scroll.
+    .hitTestBehavior(HitTestMode.Transparent)
   }
 
   // Empty states - a mark on a soft accent disc and a short headline,
@@ -7600,6 +7634,7 @@ struct Index {
               .transition(this.rowTransition(row.front.id))
           }, (row: StackRow<SyncedItem>) => this.syncedItemKey(row.front))
         }
+        .scrollBar(BarState.Off)
         .width('100%')
         .height('100%')
         .padding({ left: SYNCED_LIST_GUTTER_VP, right: SYNCED_LIST_GUTTER_VP })
@@ -7628,6 +7663,7 @@ struct Index {
         .contentEndOffset(this.bottomInsetVp + this.syncedBottomClearance())
         // alwaysEnabled: a List only bounces by default once it's taller
         // than the screen, so a short list felt dead.
+        .cachedCount(SYNCED_CACHED_COUNT)
         .onScrollStart(() => { this.abandonItemClose(); })
         .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })        // Per Huawei's "如何实现沉浸式页面" FAQ: this is the component whose
         // own background/content should actually draw behind the status
@@ -7664,6 +7700,7 @@ struct Index {
               .transition(this.rowTransition(row.front.id))
           }, (row: StackRow<SyncedItem>) => this.syncedItemKey(row.front))
         }
+        .scrollBar(BarState.Off)
         .width('100%')
         .height('100%')
         // Two columns on a phone; wider than that, as many as fit at a
@@ -7713,6 +7750,7 @@ struct Index {
         // this the grid view felt visually inconsistent with the list
         // view's bounce feedback at the scroll ends. alwaysEnabled so a
         // grid shorter than the screen still bounces.
+        .cachedCount(SYNCED_CACHED_COUNT)
         .onScrollStart(() => { this.abandonItemClose(); })
         .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })        // See the List branch's identical comment above.
         .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
@@ -7858,7 +7896,7 @@ struct Index {
     .gesture(LongPressGesture({ duration: MENU_LONG_PRESS_MS }).onAction(() => { this.openMenuByLongPress(this.deviceCardKey(deviceId)); }))
     .bindContextMenu(this.menuShownKey === this.deviceCardKey(deviceId), this.deviceContextMenu(deviceId), {
       systemMaterial: this.menuMaterial(),
-      hapticFeedbackMode: HapticFeedbackMode.ENABLED,
+      hapticFeedbackMode: HapticFeedbackMode.DISABLED,
       aboutToAppear: () => { this.menuCardKey = this.deviceCardKey(deviceId); },
       onDisappear: () => { this.menuShownKey = ''; this.menuClosed(); },
       preview: MenuPreviewMode.IMAGE,
@@ -7990,6 +8028,7 @@ struct Index {
       .padding({ left: 16, right: 16, top: this.topInsetVp + this.TITLE_BAR_HEIGHT + 8, bottom: this.bottomInsetVp + this.tabPillClearance() })
       .alignItems(HorizontalAlign.Start)
     }
+    .scrollBar(BarState.Off)
     .width('100%')
     .height('100%')
     .align(Alignment.Top)
@@ -8095,6 +8134,7 @@ struct Index {
         Row().width('100%').height(this.bottomInsetVp + this.tabPillClearance() - 10)
       }
     }
+    .scrollBar(BarState.Off)
     // Single column, not the old 2-column WaterFlow: this list is
     // realistically 1-3 devices, and a masonry grid made each one a
     // cramped half-width tile for no benefit. A full-width row also has
@@ -8495,7 +8535,8 @@ struct Index {
         // Without this a screen reader announced every switch as just
         // "switch, on/off" with nothing to tell them apart.
         .accessibilityText(opts.title)
-        .onChange((isOn: boolean) => { tapHaptic(); opts.onChange(isOn); })
+        // Only a flip by the finger ticks: one put back by code has isOn already.
+        .onChange((isOn: boolean) => { if (isOn !== opts.isOn) tapHaptic(); opts.onChange(isOn); })
     }
     .width('100%')
     .constraintSize({ minHeight: SETTINGS_ROW_MIN_VP })
@@ -8615,6 +8656,7 @@ struct Index {
         .padding({ left: 16, right: 16, top: this.topInsetVp + this.TITLE_BAR_HEIGHT + 8, bottom: this.bottomInsetVp + this.tabPillClearance() + this.ME_END_GAP })
         .alignItems(HorizontalAlign.Start)
       }
+      .scrollBar(BarState.Off)
       .width('100%')
       .height('100%')
       .align(Alignment.Top)
@@ -8826,6 +8868,7 @@ struct Index {
       FlowItem() { this.meSectionNetwork() }.width('100%')
       FlowItem() { this.meSectionData() }.width('100%')
     }
+    .scrollBar(BarState.Off)
     .width(LayoutPolicy.matchParent)
     .height(LayoutPolicy.matchParent)
     .columnsTemplate(this.meColumnsTemplate())
@@ -8929,6 +8972,7 @@ struct Index {
       .padding({ left: 16, right: 16, top: this.pairingTopClearance(), bottom: this.pairingBottomClearance() })
       .constraintSize({ maxWidth: PAIRING_QR_MAX_WIDTH_VP })
     }
+    .scrollBar(BarState.Off)
     .width('100%')
     .height('100%')
     .align(Alignment.Top)
@@ -9011,6 +9055,7 @@ struct Index {
       .constraintSize({ maxWidth: SUB_SCREEN_MAX_WIDTH_VP })
       .alignItems(HorizontalAlign.Start)
     }
+    .scrollBar(BarState.Off)
     .width('100%')
     .height('100%')
     .align(Alignment.Top)
@@ -9057,6 +9102,7 @@ struct Index {
       .constraintSize({ maxWidth: SUB_SCREEN_MAX_WIDTH_VP })
       .alignItems(HorizontalAlign.Start)
     }
+    .scrollBar(BarState.Off)
     .width('100%')
     .height('100%')
     .align(Alignment.Top)
@@ -9112,6 +9158,7 @@ struct Index {
     .height('100%')
     .onChange((index: number) => {
       const left: number = this.lastShownTab;
+      if (left !== index) tapHaptic();
       this.lastShownTab = index;
       this.currentTabIndex = index;
       if (left !== index) this.returnTabToMain(left);
@@ -9120,7 +9167,9 @@ struct Index {
     // goes back to its main screen. (Tapping another tab only switches; the
     // tab left is returned by onChange above.)
     .onTabBarClick((index: number) => {
-      if (index === this.lastShownTab) this.returnTabToMain(index, true);
+      if (index !== this.lastShownTab) return;
+      tapHaptic();
+      this.returnTabToMain(index, true);
     })
     .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
   }

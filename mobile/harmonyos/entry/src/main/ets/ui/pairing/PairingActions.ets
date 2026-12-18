@@ -1,6 +1,7 @@
 import { iconLabel } from '../IconLabel';
-import { GlassPill } from '../GlassPill';
+import { GlassSurface } from '../GlassSurface';
 import { MATERIAL_KEY } from '../Motion';
+import { GlassSheetHeader, glassSheetOptions } from '../GlassSheet';
 
 const BUTTON_W: number = 96;
 const BUTTON_H: number = 60;
@@ -40,35 +41,26 @@ export struct PairingActions {
 
   build() {
     Stack() {
-      if (this.material) {
-        GlassPill({ pillWidth: PILL_W, pillHeight: PILL_H })
+      GlassSurface() {
+        Row() {
+          this.action($r('sys.symbol.line_viewfinder'), $r('app.string.pairing_scan_button'), () => {
+            this.onScan();
+          })
+          this.action($r('sys.symbol.keyboard'), $r('app.string.pairing_enter_address'), () => {
+            this.addressOpen = true;
+          })
+          this.action($r('sys.symbol.link'), $r('app.string.me_auto_connect'), () => {
+            this.onAutoConnect();
+          })
+        }
+        .padding(PILL_PAD)
+        .width(PILL_W)
+        .height(PILL_H)
       }
-      Row() {
-        this.action($r('sys.symbol.line_viewfinder'), $r('app.string.pairing_scan_button'), () => {
-          this.onScan();
-        })
-        this.action($r('sys.symbol.keyboard'), $r('app.string.pairing_enter_address'), () => {
-          this.addressOpen = true;
-        })
-        this.action($r('sys.symbol.link'), $r('app.string.me_auto_connect'), () => {
-          this.onAutoConnect();
-        })
-      }
-      .padding(PILL_PAD)
     }
-    .width(PILL_W)
-    .height(PILL_H)
-    .borderRadius(PILL_H / 2)
-    .backgroundColor(this.material ? Color.Transparent : $r('sys.color.comp_background_primary'))
-    // The glass brings its own shadow; the solid fallback gets a soft one.
-    .shadow(this.material ? { radius: 0 } : ShadowStyle.OUTER_DEFAULT_SM)
-    .bindSheet($$this.addressOpen, this.addressSheet(), {
-      height: SheetSize.FIT_CONTENT,
-      title: { title: $r('app.string.pairing_enter_address') },
-      onAppear: () => {
-        this.getUIContext().getFocusController().requestFocus(ADDRESS_INPUT_ID);
-      }
-    })
+    .bindSheet($$this.addressOpen, this.addressSheet(), glassSheetOptions(this.material, () => {
+      this.getUIContext().getFocusController().requestFocus(ADDRESS_INPUT_ID);
+    }))
   }
 
   @Builder
@@ -99,39 +91,52 @@ export struct PairingActions {
 
   @Builder
   addressSheet() {
-    Row({ space: 10 }) {
-      TextInput({ placeholder: $r('app.string.pairing_address_placeholder'), text: this.address })
-        .id(ADDRESS_INPUT_ID)
-        .type(InputType.Normal)
-        .fontSize(15)
+    Column() {
+      GlassSheetHeader({
+        title: $r('app.string.pairing_enter_address'),
+        onClose: () => {
+          this.haptic();
+          this.addressOpen = false;
+        }
+      })
+      Row({ space: 10 }) {
+        TextInput({ placeholder: $r('app.string.pairing_address_placeholder'), text: this.address })
+          .id(ADDRESS_INPUT_ID)
+          .type(InputType.Normal)
+          .fontSize(15)
+          .height(44)
+          .layoutWeight(1)
+          .borderRadius(22)
+          .backgroundColor($r('app.color.onb_card'))
+          .border({ width: 0.5, color: $r('app.color.onb_line') })
+          .fontColor($r('app.color.onb_ink'))
+          .placeholderColor($r('app.color.onb_ink2'))
+          .enterKeyType(EnterKeyType.Go)
+          .enabled(!this.busy)
+          .onChange((value: string) => {
+            this.onAddressChange(value);
+          })
+          .onSubmit(() => {
+            void this.connect();
+          })
+        Button() {
+          iconLabel({
+            icon: $r('sys.symbol.arrow_right'),
+            label: this.busy ? $r('app.string.pairing_connecting') : $r('app.string.pairing_by_address_button'),
+            color: $r('sys.color.font_on_primary'),
+          })
+        }
         .height(44)
-        .layoutWeight(1)
-        .borderRadius(22)
-        .backgroundColor($r('sys.color.comp_background_tertiary'))
-        .enterKeyType(EnterKeyType.Go)
+        .backgroundColor(this.accent)
         .enabled(!this.busy)
-        .onChange((value: string) => {
-          this.onAddressChange(value);
-        })
-        .onSubmit(() => {
+        .onClick(() => {
           void this.connect();
         })
-      Button() {
-        iconLabel({
-          icon: $r('sys.symbol.arrow_right'),
-          label: this.busy ? $r('app.string.pairing_connecting') : $r('app.string.pairing_by_address_button'),
-          color: $r('sys.color.font_on_primary'),
-        })
       }
-      .height(44)
-      .backgroundColor(this.accent)
-      .enabled(!this.busy)
-      .onClick(() => {
-        void this.connect();
-      })
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 4, bottom: 24 })
     }
     .width('100%')
-    .padding({ left: 16, right: 16, top: 4, bottom: 24 })
   }
 
   // The outcome is the page's toast; the sheet closes once the dial is done.
