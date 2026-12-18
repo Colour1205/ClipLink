@@ -41,22 +41,22 @@ enum DeviceStatus: Equatable {
 
     var text: String {
         switch self {
-        case .connected: return "Connected"
-        case .waiting: return "Paired · Waiting for it to accept"
-        case .pairedNearby: return "Paired · Nearby"
-        case .pairedOffline: return "Paired · Offline"
-        case .nearby: return "Nearby"
-        case .away: return "Not nearby"
-        case .blocked: return "Blocked"
+        case .connected: return String(localized: "Connected")
+        case .waiting: return String(localized: "Paired · Waiting for it to accept")
+        case .pairedNearby: return String(localized: "Paired · Nearby")
+        case .pairedOffline: return String(localized: "Paired · Offline")
+        case .nearby: return String(localized: "Nearby")
+        case .away: return String(localized: "Not nearby")
+        case .blocked: return String(localized: "Blocked")
         }
     }
 
     /// For VoiceOver: no "middle dot" or "em dash" read aloud.
     var spokenText: String {
         switch self {
-        case .waiting: return "Paired, waiting for it to accept"
-        case .pairedNearby: return "Paired, nearby"
-        case .pairedOffline: return "Paired, offline"
+        case .waiting: return String(localized: "Paired, waiting for it to accept")
+        case .pairedNearby: return String(localized: "Paired, nearby")
+        case .pairedOffline: return String(localized: "Paired, offline")
         default: return text
         }
     }
@@ -134,7 +134,7 @@ enum DevicesRelativeTime {
 
     static func string(for date: Date) -> String {
         let now = Date()
-        if now.timeIntervalSince(date) < 10 { return "just now" }
+        if now.timeIntervalSince(date) < 10 { return String(localized: "just now") }
         return formatter.localizedString(for: min(date, now), relativeTo: now)
     }
 
@@ -187,16 +187,10 @@ struct DevicesRenameSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button { dismiss() } label: {
-                        Image(systemName: "xmark")
-                    }
-                    .accessibilityLabel("Cancel")
+                    ToolbarCancelButton { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(action: save) {
-                        Image(systemName: "checkmark")
-                    }
-                    .accessibilityLabel("Save")
+                    ToolbarDoneButton(action: save)
                 }
             }
             .onAppear {
@@ -230,7 +224,6 @@ struct DeviceActions {
     func trust(_ row: DeviceRow) {
         Haptics.success(haptics)
         model.trust(row)
-        model.showToast("Trusted \(name(row)). Trust this \(ThisDeviceNoun.current) there too.")
     }
 
     func remove(_ row: DeviceRow) {
@@ -238,8 +231,9 @@ struct DeviceActions {
         model.untrust(row)
     }
 
-    // No toasts for these two: the card itself moves into (or out of) the
-    // dark-gray Blocked section.
+    // No toasts for any of these, as on HarmonyOS: the card itself moves (to
+    // Paired, out of the list, into or out of the dark-gray Blocked section).
+    // Toasts are kept for what went wrong.
     func block(_ row: DeviceRow) {
         Haptics.tap(haptics)
         model.block(row)
@@ -253,7 +247,6 @@ struct DeviceActions {
     func copyAddress(_ address: String) {
         Haptics.tap(haptics)
         model.clipboard.copyText(address)
-        model.showToast("Address copied.")
     }
 
     func renameTarget(_ row: DeviceRow) -> DevicesRenameTarget {
@@ -268,8 +261,8 @@ struct DeviceActions {
 // MARK: - Menu items
 
 /// The one set of actions a device offers, for the ⋯ menu and the long-press
-/// menu alike. Remove and Block ask for confirmation through `onRemove` /
-/// `onBlock`; the owner of the confirmation dialog handles those.
+/// menu alike. Remove happens at once; Block asks for confirmation through
+/// `onBlock`, which the owner of the confirmation dialog handles.
 struct DeviceMenuItems: View {
     let row: DeviceRow
     let actions: DeviceActions
@@ -309,7 +302,6 @@ struct DeviceMenuItems: View {
         if row.trusted {
             Divider()
             Button(role: .destructive) {
-                actions.tap()
                 onRemove()
             } label: {
                 Label("Remove", systemImage: "trash")
@@ -329,14 +321,11 @@ struct DeviceMenuItems: View {
 
 // MARK: - Confirmations
 
-/// A Remove or Block waiting for the user's answer.
+/// A Block waiting for the user's answer.
 struct DevicePending: Identifiable, Equatable {
-    enum Kind: Equatable { case remove, block }
-
-    let kind: Kind
     let row: DeviceRow
 
-    var id: String { "\(kind)-\(row.deviceId)" }
+    var id: String { row.deviceId }
 }
 
 private struct DeviceConfirmation: ViewModifier {
@@ -353,34 +342,20 @@ private struct DeviceConfirmation: ViewModifier {
             presenting: pending
         ) { item in
             Button("Cancel", role: .cancel) {}
-            switch item.kind {
-            case .remove:
-                Button("Remove", role: .destructive) { actions.remove(item.row) }
-            case .block:
-                Button("Block", role: .destructive) { actions.block(item.row) }
-            }
-        } message: { item in
-            switch item.kind {
-            case .remove:
-                Text("It stops syncing with this \(ThisDeviceNoun.current).")
-            case .block:
-                Text("It can't connect or ask to pair.")
-            }
+            Button("Block", role: .destructive) { actions.block(item.row) }
+        } message: { _ in
+            Text("It can't connect or ask to pair.")
         }
     }
 
     private var title: String {
-        guard let pending else { return "Are you sure?" }
-        let name = actions.name(pending.row)
-        switch pending.kind {
-        case .remove: return "Remove \(name)?"
-        case .block: return "Block \(name)?"
-        }
+        guard let pending else { return String(localized: "Are you sure?") }
+        return String(localized: "Block \(actions.name(pending.row))?")
     }
 }
 
 extension View {
-    /// The Remove / Block confirmations. One dialog per view; keep it off the
+    /// The Block confirmation. One dialog per view; keep it off the
     /// view that carries a `.sheet` (several presentations on one view is an
     /// iOS 15 bug).
     func deviceConfirmation(_ pending: Binding<DevicePending?>, actions: DeviceActions) -> some View {

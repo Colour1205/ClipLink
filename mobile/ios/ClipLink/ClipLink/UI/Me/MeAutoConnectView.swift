@@ -6,7 +6,10 @@ import SwiftUI
 /// no retyping. Below it the passcode can be set, changed or cleared at any
 /// time; the next beacon and handshake use the new state.
 struct MeAutoConnectView: View {
-    @EnvironmentObject private var model: AppModel
+    /// Not watched: only the stores below are (see MeState.swift).
+    private var model: AppModel { AppModel.shared }
+    @ObservedObject private var me = AppModel.shared.me
+    @ObservedObject private var progress = AppModel.shared.progress
     @EnvironmentObject private var settings: AppSettings
 
     @State private var passcode = ""
@@ -20,13 +23,13 @@ struct MeAutoConnectView: View {
     @State private var pendingOn: Bool?
     @FocusState private var fieldFocused: Bool
 
-    private var isSet: Bool { model.snapshot.hasPassphrase }
-    private var isOn: Bool { model.snapshot.autoConnect }
+    private var isSet: Bool { me.value.hasPassphrase }
+    private var isOn: Bool { me.value.autoConnect }
     private var showsStatus: Bool { isSet && !changing }
     /// The only rule, the same on every platform: not blank once trimmed
     /// (the engine derives the key from the trimmed passcode).
     private var isEntered: Bool { !passcode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    private var canSubmit: Bool { isEntered && !model.passcodeBusy }
+    private var canSubmit: Bool { isEntered && !progress.value.passcodeBusy }
 
     var body: some View {
         List {
@@ -41,6 +44,23 @@ struct MeAutoConnectView: View {
         .tint(settings.accentTheme.color)
         .navigationTitle("Auto connect")
         .navigationBarTitleDisplayMode(.inline)
+        // Apple's edit pattern: ✓ on the right sets the passcode typed; while
+        // an existing one is being changed, ✕ on the left (in place of back)
+        // leaves it as it was.
+        .navigationBarBackButtonHidden(changing)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                if changing {
+                    ToolbarCancelButton(action: cancelChange)
+                        .disabled(progress.value.passcodeBusy)
+                }
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                if !showsStatus {
+                    ToolbarDoneButton(enabled: canSubmit, busy: progress.value.passcodeBusy, action: submit)
+                }
+            }
+        }
         .animation(.default, value: showsStatus)
         .onChange(of: isOn) { on in
             if on { wantsOn = false }
@@ -61,7 +81,7 @@ struct MeAutoConnectView: View {
             Toggle(isOn: autoConnectBinding) {
                 MeRowLabel(title: "Auto connect", systemImage: "bolt.horizontal.circle.fill", tint: .green)
             }
-            .disabled(model.passcodeBusy)
+            .disabled(progress.value.passcodeBusy)
             .meRow(transparency: settings.cardTransparency)
         }
     }
@@ -103,14 +123,14 @@ struct MeAutoConnectView: View {
                 }
                 // Both wait out a set that's still deriving (the user left
                 // and came back): it would land after a clear and undo it.
-                .disabled(model.passcodeBusy)
+                .disabled(progress.value.passcodeBusy)
 
                 Button(role: .destructive) {
                     confirmingClear = true
                 } label: {
                     Label("Clear passcode", systemImage: "trash")
                 }
-                .disabled(model.passcodeBusy)
+                .disabled(progress.value.passcodeBusy)
                 .alert("Clear passcode?", isPresented: $confirmingClear) {
                     Button("Cancel", role: .cancel) {}
                     Button("Clear", role: .destructive) {
@@ -133,33 +153,17 @@ struct MeAutoConnectView: View {
                     .disableAutocorrection(true)
                     .submitLabel(.done)
                     .onSubmit(submit)
-                    .disabled(model.passcodeBusy)
+                    .disabled(progress.value.passcodeBusy)
                     .accessibilityLabel("Passcode")
-
-                Button(action: submit) {
-                    HStack(spacing: 8) {
-                        Label("Set passcode", systemImage: "checkmark")
-                        Spacer(minLength: 8)
-                        // Deriving the key can take a moment.
-                        if model.passcodeBusy { DelayedReveal() }
-                    }
-                }
-                .disabled(!canSubmit)
-                .accessibilityHint(isEntered ? "" : "Enter a passcode first.")
-
-                if changing {
-                    Button {
-                        passcode = ""
-                        fieldFocused = false
-                        changing = false
-                    } label: {
-                        Label("Cancel", systemImage: "xmark")
-                    }
-                    .disabled(model.passcodeBusy)
-                }
             }
             .meRow(transparency: settings.cardTransparency)
         }
+    }
+
+    private func cancelChange() {
+        passcode = ""
+        fieldFocused = false
+        changing = false
     }
 
     /// The engine turns Auto connect on with the first passcode stored; a

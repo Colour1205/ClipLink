@@ -69,9 +69,13 @@ struct SyncedCard: View {
             .contentShape(shape)
         }
         .buttonStyle(SyncedCardButtonStyle())
+        // The drag before the menu: then the long press's menu turns into
+        // the drag as soon as the finger moves (with the menu on the outside,
+        // the drag never started).
+        .contentShape(.dragPreview, shape)
+        .onDrag { actions.dragProvider(for: item) }
         .contentShape(.contextMenuPreview, shape)
         .contextMenu { SyncedItemMenuItems(item: item, actions: actions, onDelete: onDelete) }
-        .onDrag { actions.dragProvider(for: item) }
         .modifier(SyncedZoomSource(id: item.id, namespace: zoom))
         .accessibilityLabel(SyncedItemActions.accessibilitySummary(item, transfers: transfers))
         .accessibilityHint("Shows details.")
@@ -126,7 +130,7 @@ struct SyncedCard: View {
 
     private func textBody(lines: Int) -> some View {
         let preview = Self.displayText(item.entry.content, compact: compact)
-        return Text(preview.isEmpty ? "Empty text" : preview)
+        return Text(preview.isEmpty ? String(localized: "Empty text") : preview)
             .font(compact ? .subheadline : .body)
             .foregroundColor(preview.isEmpty ? .secondary : .primary)
             .lineLimit(lines)
@@ -135,7 +139,7 @@ struct SyncedCard: View {
     }
 
     private var linkChip: some View {
-        let host = SyncedItemActions.linkURL(item)?.host ?? "Link"
+        let host = SyncedItemActions.linkURL(item)?.host ?? String(localized: "Link")
         return HStack(spacing: 4) {
             Image(systemName: "link")
             Text(host).lineLimit(1)
@@ -148,7 +152,7 @@ struct SyncedCard: View {
     }
 
     private func fileBody(transfers: [String: TransferProgress]) -> some View {
-        let name = item.filePayload?.fileName ?? "File"
+        let name = item.filePayload?.fileName ?? String(localized: "File")
         let fraction = SyncedItemActions.transferFraction(item, transfers: transfers)
         return HStack(alignment: .center, spacing: 10) {
             SyncedFileTile(fileName: name, size: compact ? 36 : 44)

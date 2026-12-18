@@ -12,7 +12,7 @@ struct ConsentStep: View {
 
     private struct Point: Identifiable {
         let systemImage: String
-        let text: String
+        let text: LocalizedStringKey
         var id: String { systemImage }
     }
 

@@ -55,7 +55,7 @@ struct MeRowLabel: View {
 
     var body: some View {
         Label {
-            Text(title)
+            Text(NSLocalizedString(title, comment: ""))
                 .foregroundColor(isEnabled ? titleColor : .secondary)
                 .fixedSize(horizontal: false, vertical: true)
         } icon: {
@@ -78,7 +78,7 @@ struct MeValueRow: View {
         HStack(spacing: 12) {
             MeRowLabel(title: title, systemImage: systemImage, tint: tint)
             Spacer(minLength: 8)
-            Text(value)
+            Text(NSLocalizedString(value, comment: ""))
                 .foregroundColor(valueColor)
                 .multilineTextAlignment(.trailing)
         }
@@ -114,7 +114,7 @@ struct MeSettingsNoticeRow: View {
                 .foregroundColor(tint)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text(message)
+                Text(NSLocalizedString(message, comment: ""))
                     .font(.subheadline)
                     .foregroundColor(.primary)
                     .fixedSize(horizontal: false, vertical: true)

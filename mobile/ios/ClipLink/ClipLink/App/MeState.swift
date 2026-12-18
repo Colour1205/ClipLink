@@ -16,6 +16,9 @@ struct MeSnapshot: Equatable {
     var autoConnect = false
     var hasItems = false
     var hardwareBacked = false
+    /// Me › Device Name: the user's setting and the OS default.
+    var deviceNameOverride = ""
+    var systemDeviceName = ""
 }
 
 /// Republishes only when one of those fields actually changes.
@@ -34,6 +37,8 @@ final class MeStore: ObservableObject {
         next.hasPassphrase = snapshot.hasPassphrase
         next.autoConnect = snapshot.autoConnect
         next.hasItems = !snapshot.items.isEmpty
+        next.deviceNameOverride = snapshot.deviceNameOverride
+        next.systemDeviceName = snapshot.systemDeviceName
         apply(next)
     }
 
@@ -44,6 +49,65 @@ final class MeStore: ObservableObject {
     }
 
     private func apply(_ next: MeSnapshot) {
+        if next != value { value = next }
+    }
+}
+
+/// What the pairing sheet shows of the engine: this device's code and
+/// addresses, and whether Local Network access is off.
+struct PairingState: Equatable {
+    var payload = ""
+    var localNetworkDenied = false
+    var lanAddress: String?
+    var tailscaleIP = ""
+}
+
+@MainActor
+final class PairingStore: ObservableObject {
+    @Published private(set) var value = PairingState()
+
+    func update(from snapshot: EngineSnapshot) {
+        let next = PairingState(payload: snapshot.pairingPayload, localNetworkDenied: snapshot.network.localNetwork == .denied,
+                                lanAddress: snapshot.network.lanAddress, tailscaleIP: snapshot.tailscaleIP)
+        if next != value { value = next }
+    }
+}
+
+/// The app model's own progress flags (not the engine's): a pairing dial and
+/// its outcome, and a passcode being set. The pairing sheet and Me › Passcode
+/// watch this.
+struct ProgressState: Equatable {
+    var pairStatus: String?
+    var pairInProgress = false
+    var passcodeBusy = false
+}
+
+@MainActor
+final class ProgressStore: ObservableObject {
+    @Published private(set) var value = ProgressState()
+
+    func update(_ change: (inout ProgressState) -> Void) {
+        var next = value
+        change(&next)
+        if next != value { value = next }
+    }
+}
+
+/// What the app's root view shows: the startup error, or the tabs and the
+/// pairing sheet. The root watches this instead of the whole app model, so a
+/// snapshot no longer re-runs the tab view, its tab items and the sheet.
+struct RootState: Equatable {
+    var startupError: String?
+    var pairingPresented = false
+}
+
+@MainActor
+final class RootStore: ObservableObject {
+    @Published private(set) var value = RootState()
+
+    func update(_ change: (inout RootState) -> Void) {
+        var next = value
+        change(&next)
         if next != value { value = next }
     }
 }

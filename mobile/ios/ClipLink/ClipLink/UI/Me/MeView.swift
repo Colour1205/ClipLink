@@ -19,6 +19,12 @@ struct MeView: View {
     /// snaps the switch back off) can still point the way to Settings.
     @State private var notifyRequested = false
     @State private var confirmingClear = false
+    /// The page pushed from here, if any: set to nil to come back (a return
+    /// to this tab's first screen, see TabReturn).
+    @State private var page: MePage?
+    @Environment(\.tabReturn) private var tabReturn
+
+    enum MePage: Hashable { case deviceName, autoConnect, remoteIP }
 
     var body: some View {
         NavigationView {
@@ -37,6 +43,11 @@ struct MeView: View {
             .navigationBarTitleDisplayMode(.large)
         }
         .navigationViewStyle(.stack)
+        // Left for another tab, or its tab tapped again: back to Me.
+        .onChange(of: tabReturn) { tabReturn in
+            guard page != nil else { return }
+            tabReturn.perform { page = nil }
+        }
         .onAppear(perform: refreshSystemStatus)
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             refreshSystemStatus()
@@ -64,10 +75,15 @@ struct MeView: View {
         Section {
             Group {
                 HStack(spacing: 14) {
-                    MeIconTile(systemImage: "iphone", color: accentFill, baseSize: 50)
+                    MeIconTile(systemImage: UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone",
+                               color: accentFill, baseSize: 50)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("This iPhone")
+                        // The name other devices see, the same as Device name below.
+                        Text(me.value.deviceName.isEmpty
+                             ? String(localized: "This \(ThisDeviceNoun.current)")
+                             : me.value.deviceName)
                             .font(.title3.weight(.semibold))
+                            .lineLimit(2)
                         if !me.value.localAddresses.isEmpty {
                             Text(me.value.localAddresses.joined(separator: "  •  "))
                                 .font(.footnote.monospacedDigit())
@@ -80,11 +96,11 @@ struct MeView: View {
                 .padding(.vertical, 6)
                 .accessibilityElement(children: .combine)
 
-                NavigationLink(destination: MeDeviceNameView()) {
+                NavigationLink(tag: MePage.deviceName, selection: $page, destination: { MeDeviceNameView() }) {
                     HStack(spacing: 12) {
                         MeRowLabel(title: "Device name", systemImage: "textformat", tint: .orange)
                         Spacer(minLength: 8)
-                        Text(me.value.deviceName.isEmpty ? "Not set" : me.value.deviceName)
+                        Text(me.value.deviceName.isEmpty ? String(localized: "Not set") : me.value.deviceName)
                             .foregroundColor(.secondary)
                             .lineLimit(1)
                     }
@@ -296,7 +312,7 @@ struct MeView: View {
     private var networkSection: some View {
         Section {
             Group {
-                NavigationLink(destination: MeAutoConnectView()) {
+                NavigationLink(tag: MePage.autoConnect, selection: $page, destination: { MeAutoConnectView() }) {
                     HStack(spacing: 12) {
                         MeRowLabel(title: "Auto connect", systemImage: "bolt.horizontal.circle.fill", tint: .green)
                         Spacer(minLength: 8)
@@ -305,53 +321,17 @@ struct MeView: View {
                     }
                     .accessibilityElement(children: .combine)
                 }
-                MeValueRow(
-                    title: "Local network",
-                    systemImage: "network",
-                    tint: .blue,
-                    value: localNetworkValue,
-                    valueColor: network.localNetwork == .denied ? .orange : .secondary
-                )
-                if network.localNetwork == .denied {
-                    MeSettingsNoticeRow(message: "Allow Local Network in Settings.")
-                }
-                MeValueRow(title: "Discovery", systemImage: "dot.radiowaves.left.and.right", tint: .green, value: discoveryValue)
-                MeValueRow(
-                    title: "Listening",
-                    systemImage: "antenna.radiowaves.left.and.right",
-                    tint: .orange,
-                    value: network.listening ? "Port \(Wire.port)" : "Not listening"
-                )
-                MeValueRow(title: "Wi-Fi address", systemImage: "wifi", tint: .blue, value: network.lanAddress ?? "Not on Wi-Fi")
-                NavigationLink(destination: MeTailscaleView()) {
+                NavigationLink(tag: MePage.remoteIP, selection: $page, destination: { MeTailscaleView() }) {
                     HStack(spacing: 12) {
-                        MeRowLabel(title: "Tailscale IP", systemImage: "globe", tint: .indigo)
+                        MeRowLabel(title: "Remote IP", systemImage: "globe", tint: .indigo)
                         Spacer(minLength: 8)
-                        Text(me.value.tailscaleIP.isEmpty ? "Not set" : me.value.tailscaleIP)
+                        Text(me.value.tailscaleIP.isEmpty ? String(localized: "Not set") : me.value.tailscaleIP)
                             .font(.body.monospacedDigit())
                             .foregroundColor(.secondary)
                             .lineLimit(1)
                     }
                     .accessibilityElement(children: .combine)
                 }
-                // Progress shows in the row itself - no toast - and only once
-                // the sweep has run for a moment.
-                Button {
-                    model.refreshNetwork()
-                    Haptics.tap(settings.haptics)
-                } label: {
-                    HStack {
-                        MeRowLabel(
-                            title: "Find devices",
-                            systemImage: "magnifyingglass",
-                            tint: accentFill,
-                            titleColor: .accentColor
-                        )
-                        Spacer(minLength: 8)
-                        if me.value.sweeping { DelayedReveal() }
-                    }
-                }
-                .disabled(me.value.sweeping)
             }
             .meRow(transparency: transparency)
         } header: {
@@ -366,22 +346,6 @@ struct MeView: View {
         if let error = network.lastError {
             Text(error)
                 .foregroundColor(.orange)
-        }
-    }
-
-    private var localNetworkValue: String {
-        switch network.localNetwork {
-        case .allowed: return "Allowed"
-        case .denied: return "Off"
-        case .unknown: return "Checking…"
-        }
-    }
-
-    private var discoveryValue: String {
-        switch network.broadcast {
-        case .available: return "Broadcast"
-        case .unavailable: return "Direct"
-        case .unknown: return "Starting…"
         }
     }
 

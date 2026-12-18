@@ -5,7 +5,9 @@ import UIKit
 /// info another device copied), Paste beside it, and Connect. On iOS 15,
 /// which has no sheet heights, it is a plain sheet.
 struct PairingAddressSheet: View {
-    @EnvironmentObject private var model: AppModel
+    /// Not watched: only the stores below are (see MeState.swift).
+    private var model: AppModel { AppModel.shared }
+    @ObservedObject private var progress = AppModel.shared.progress
     @EnvironmentObject private var settings: AppSettings
     @Environment(\.dismiss) private var dismiss
 
@@ -26,7 +28,7 @@ struct PairingAddressSheet: View {
                         .submitLabel(.go)
                         .onSubmit(connect)
                         .focused($focused)
-                        .disabled(model.pairInProgress)
+                        .disabled(progress.value.pairInProgress)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 10)
                         .background(
@@ -35,19 +37,19 @@ struct PairingAddressSheet: View {
                         )
                         .accessibilityLabel("Address or pairing info")
                     pasteButton
-                        .disabled(model.pairInProgress)
+                        .disabled(progress.value.pairInProgress)
                 }
                 Button(action: connect) {
                     HStack(spacing: 8) {
-                        Label(model.pairInProgress ? "Connecting…" : "Connect", systemImage: "link")
-                        if model.pairInProgress { DelayedReveal() }
+                        Label(progress.value.pairInProgress ? "Connecting…" : "Connect", systemImage: "link")
+                        if progress.value.pairInProgress { DelayedReveal() }
                     }
                     .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
-                .disabled(trimmed.isEmpty || model.pairInProgress)
-                if let status = model.pairStatus, !model.pairInProgress {
+                .disabled(trimmed.isEmpty || progress.value.pairInProgress)
+                if let status = progress.value.pairStatus, !progress.value.pairInProgress {
                     Text(status)
                         .font(.subheadline)
                         .foregroundColor(.secondary)
@@ -58,7 +60,7 @@ struct PairingAddressSheet: View {
                 }
                 Spacer(minLength: 0)
             }
-            .animation(.easeInOut(duration: 0.2), value: model.pairStatus)
+            .animation(.easeInOut(duration: 0.2), value: progress.value.pairStatus)
             .padding(Theme.pagePadding)
             .navigationTitle("Enter address")
             .navigationBarTitleDisplayMode(.inline)
@@ -93,10 +95,9 @@ struct PairingAddressSheet: View {
             .buttonBorderShape(.roundedRectangle)
         } else {
             Button {
+                // Nothing on the clipboard: nothing happens (no toast).
                 if let text = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
                     address = text
-                } else {
-                    model.showToast("Nothing to paste.")
                 }
             } label: {
                 Label("Paste", systemImage: "doc.on.clipboard")
@@ -110,7 +111,7 @@ struct PairingAddressSheet: View {
 
     private func connect() {
         let text = trimmed
-        guard !text.isEmpty, !model.pairInProgress else { return }
+        guard !text.isEmpty, !progress.value.pairInProgress else { return }
         focused = false
         Haptics.tap(settings.haptics)
         model.pair(with: text)

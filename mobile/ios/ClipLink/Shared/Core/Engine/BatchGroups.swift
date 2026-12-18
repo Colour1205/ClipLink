@@ -348,12 +348,13 @@ public enum StackMotion {
     /// How much narrower each layer is, on each side, per step back.
     public static let layerInset: Double = 12
     /// Until the finger has moved this far down the stack only stretches; here
-    /// the cards pop out, the finger still down.
-    public static let commitDrag: Double = 220
+    /// the cards pop out, the finger still down. (HarmonyOS waits for 220; on
+    /// an iPhone that was more than a natural swipe on the handle.)
+    public static let commitDrag: Double = 120
     /// Once popped, with the finger still down, the cards go back into the
     /// stack if it comes back above this. Lower than the commit point, so a
     /// finger resting near it does not make them flicker open and shut.
-    public static let releaseDrag: Double = 150
+    public static let releaseDrag: Double = 80
     /// The most the stretch can reach (1 is fully open): the finger gets there
     /// only in the limit, so the further it pulls the harder it gets.
     public static let rubberReach: Double = 0.8
@@ -361,7 +362,7 @@ public enum StackMotion {
     public static let rubberSoftness: Double = 120
     /// A swipe down at least this fast (points per second) opens it whatever
     /// the distance; one up as fast keeps it shut.
-    public static let flingVelocity: Double = 700
+    public static let flingVelocity: Double = 450
     /// After a finger lets go with the cards out, the handle and the count stay
     /// this long (seconds), so the layers can finish fading.
     public static let holdAfterRelease: Double = 0.32

@@ -45,7 +45,7 @@ extension View {
 }
 
 struct OnboardingTitle: View {
-    let text: String
+    let text: LocalizedStringKey
 
     var body: some View {
         Text(text)
@@ -60,8 +60,8 @@ struct OnboardingTitle: View {
 struct OnboardingRowLead: View {
     @EnvironmentObject private var settings: AppSettings
     let systemImage: String
-    let title: String
-    var subtitle: String? = nil
+    let title: LocalizedStringKey
+    var subtitle: LocalizedStringKey? = nil
 
     var body: some View {
         HStack(spacing: 14) {
@@ -97,7 +97,7 @@ struct OnboardingDivider: View {
 /// when `trailing` (Next's arrow points on to the next step).
 struct OnboardingFillButton: View {
     @EnvironmentObject private var settings: AppSettings
-    let title: String
+    let title: LocalizedStringKey
     let systemImage: String
     var trailing = false
     let action: () -> Void
@@ -132,7 +132,7 @@ struct OnboardingFillButton: View {
 /// The quiet grey button (Disagree).
 struct OnboardingTintButton: View {
     @EnvironmentObject private var settings: AppSettings
-    let title: String
+    let title: LocalizedStringKey
     let systemImage: String
     let action: () -> Void
 

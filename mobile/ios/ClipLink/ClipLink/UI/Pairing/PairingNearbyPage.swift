@@ -83,8 +83,13 @@ private struct PairingNearbyRow: View {
             .accessibilityElement(children: .combine)
             Spacer(minLength: 8)
             Button(action: onPair) {
-                Label("Pair", systemImage: "link")
-                    .font(.subheadline.weight(.semibold))
+                // Not a Label: in a List row its icon takes the accent tint,
+                // the button's own colour, and vanishes.
+                HStack(spacing: 6) {
+                    Image(systemName: "link")
+                    Text("Pair")
+                }
+                .font(.subheadline.weight(.semibold))
             }
             .buttonStyle(.borderedProminent)
             .buttonBorderShape(.capsule)

@@ -22,13 +22,21 @@ final class AppModel: ObservableObject {
     let clipboard = ClipboardService()
     private(set) var engine: SyncEngine?
 
-    /// Assigned only when it changed. The Synced tab, its cards, the dock and
-    /// the toast window watch the small stores below instead (see MeState.swift).
-    @Published private(set) var snapshot = EngineSnapshot() {
+    /// Assigned only when it changed. Not published: no view watches the whole
+    /// model any more - each watches the small store below with the part it
+    /// shows (see MeState.swift).
+    private(set) var snapshot = EngineSnapshot() {
         didSet { updateStores() }
     }
+    /// What the app's root view watches.
+    let root = RootStore()
     /// What the Me tab watches instead of `snapshot` (see MeState.swift).
     let me = MeStore()
+    /// The pairing sheet.
+    let pairing = PairingStore()
+    /// pairStatus, pairInProgress and passcodeBusy, for the pairing sheet and
+    /// Me › Passcode.
+    let progress = ProgressStore()
     /// What the Synced tab watches, and the transfers its file cards show.
     let synced = SyncedStore()
     let transfers = TransfersStore()
@@ -42,7 +50,9 @@ final class AppModel: ObservableObject {
     }
     /// The pasteboard changed since we last looked ("New item" hint).
     var hasNewClipboardItem: Bool { hint.visible }
-    @Published private(set) var startupError: String?
+    @Published private(set) var startupError: String? {
+        didSet { root.update { $0.startupError = startupError } }
+    }
     @Published private(set) var identityIsHardwareBacked = false {
         didSet { me.setHardwareBacked(identityIsHardwareBacked) }
     }
@@ -53,6 +63,7 @@ final class AppModel: ObservableObject {
     /// True while the pairing sheet is on screen.
     @Published var pairingPresented = false {
         didSet {
+            root.update { $0.pairingPresented = pairingPresented }
             guard pairingPresented != oldValue else { return }
             // Somebody expects a request now: nothing stays held back, and it
             // is the moment to ask whether they may be told about one while
@@ -77,9 +88,15 @@ final class AppModel: ObservableObject {
             }
         }
     }
-    @Published private(set) var pairStatus: String?
-    @Published private(set) var pairInProgress = false
-    @Published private(set) var passcodeBusy = false
+    @Published private(set) var pairStatus: String? {
+        didSet { progress.update { $0.pairStatus = pairStatus } }
+    }
+    @Published private(set) var pairInProgress = false {
+        didSet { progress.update { $0.pairInProgress = pairInProgress } }
+    }
+    @Published private(set) var passcodeBusy = false {
+        didSet { progress.update { $0.passcodeBusy = passcodeBusy } }
+    }
 
     /// The scene is in the foreground (between becameActive and
     /// enteredBackground).
@@ -218,6 +235,7 @@ final class AppModel: ObservableObject {
     /// Each store republishes only when its own part changed.
     private func updateStores() {
         me.update(from: snapshot)
+        pairing.update(from: snapshot)
         synced.update(from: snapshot)
         transfers.update(snapshot.transfers)
         devices.update(from: snapshot)
@@ -356,8 +374,9 @@ final class AppModel: ObservableObject {
             return
         }
         Notifier.requestAuthorization { [weak self] granted in
+            // Refused: no toast. The switch goes back off and Me points the
+            // way to Settings.
             self?.settings.notifyBackgroundItems = granted
-            if !granted { self?.showToast("Allow notifications in Settings.") }
             then?(granted)
         }
     }
@@ -381,6 +400,35 @@ final class AppModel: ObservableObject {
 
     func refreshClipboardHint() {
         hint.set(settings.noticeNewCopies && clipboard.hasUnseenChange)
+    }
+
+    /// When the engine's updates last looked at the pasteboard, and whether a
+    /// look is already set for the end of the current second.
+    private var lastHintPoll: UInt64 = 0
+    private var hintPollScheduled = false
+    private static let hintPollInterval: UInt64 = 1_000_000_000
+
+    /// `refreshClipboardHint` for the engine's updates, which are also how a
+    /// copy in another app is noticed (split view, Universal Clipboard). They
+    /// come several times a second while busy, and each read the pasteboard
+    /// on the main thread: now at most once a second, and an update inside
+    /// that second still gets its look at the end of it, so none is missed.
+    private func pollClipboardHint() {
+        guard !hintPollScheduled else { return }
+        let now = DispatchTime.now().uptimeNanoseconds
+        if now &- lastHintPoll >= Self.hintPollInterval {
+            lastHintPoll = now
+            refreshClipboardHint()
+            return
+        }
+        hintPollScheduled = true
+        let due = DispatchTime(uptimeNanoseconds: lastHintPoll + Self.hintPollInterval)
+        DispatchQueue.main.asyncAfter(deadline: due) { [weak self] in
+            guard let self else { return }
+            self.hintPollScheduled = false
+            self.lastHintPoll = DispatchTime.now().uptimeNanoseconds
+            self.refreshClipboardHint()
+        }
     }
 
     func dismissClipboardHint() {
@@ -421,15 +469,15 @@ final class AppModel: ObservableObject {
         if await holdsOwnSyncedWrite(mode) {
             clipboard.markSeen()
             refreshClipboardHint()
-            return alreadySynced(quiet: quiet)
+            // Already synced: it's at the top of Synced, so nothing to do or say.
+            return
         }
         let serial = clipboard.writeSerial
         let capture = await clipboard.capture()
         refreshClipboardHint()
-        guard let capture else {
-            if !quiet { showToast(clipboard.lastCaptureDeclined ? "Paste wasn't allowed." : "Nothing on the clipboard to sync.") }
-            return
-        }
+        // An empty clipboard, or a paste not allowed: nothing happens, no
+        // toast (HarmonyOS keeps toasts for what went wrong).
+        guard let capture else { return }
         let source = clipboard.lastCaptureSourceHash.map { Set(["f:" + $0]) } ?? []
         await classifyAndSend(capture, mode: mode, writeSerial: serial, alternates: source)
     }
@@ -440,7 +488,7 @@ final class AppModel: ObservableObject {
     func sendProviders(_ providers: [NSItemProvider], fromPasteboard: Bool) async {
         guard engine != nil else { return }
         guard fromPasteboard else {
-            guard let capture = await clipboard.capture(from: providers) else { return showToast("Nothing ClipLink can sync there.") }
+            guard let capture = await clipboard.capture(from: providers) else { return showToast(String(localized: "Nothing ClipLink can sync there.")) }
             return share(capture)
         }
         beginCapture()
@@ -450,10 +498,13 @@ final class AppModel: ObservableObject {
         if await holdsOwnSyncedWrite(.manual) {
             clipboard.markSeen()
             refreshClipboardHint()
-            return alreadySynced(quiet: false)
+            // Already synced: it's at the top of Synced, so nothing to do or say.
+            return
         }
         let serial = clipboard.writeSerial
-        guard let capture = await clipboard.capture(from: providers) else { return showToast("Nothing ClipLink can sync there.") }
+        // Nothing on the clipboard ClipLink can use: nothing happens, no toast
+        // (as for the Paste button before iOS 16, and on HarmonyOS).
+        guard let capture = await clipboard.capture(from: providers) else { return }
         clipboard.markSeen()
         refreshClipboardHint()
         await classifyAndSend(capture, mode: .manual, writeSerial: serial)
@@ -488,7 +539,6 @@ final class AppModel: ObservableObject {
     /// just arrived from a peer. Re-copying an older item goes out: that is how
     /// it gets back onto the other devices.
     private func classifyAndSend(_ capture: Capture, mode: CaptureMode, writeSerial: Int, alternates: Set<String> = []) async {
-        let quiet = mode == .auto
         // Hashing (and fingerprinting) reads the whole thing: off the main actor.
         let (read, fingerprint) = await Self.prints(of: capture)
         let known = await historyPrints()
@@ -507,7 +557,8 @@ final class AppModel: ObservableObject {
         clipboard.noteLastWrite(print.all)
         guard verdict == .new else {
             ItemLoader.discard(capture)
-            return alreadySynced(quiet: quiet)
+            // Already synced: it's at the top of Synced, so nothing to do or say.
+            return
         }
         transmit(capture, filter: nil, fingerprint: fingerprint)
     }
@@ -559,18 +610,12 @@ final class AppModel: ObservableObject {
             Task {
                 let url = ItemLoader.tempURL(named: "Image.png")
                 let written = await Task.detached(priority: .userInitiated) { (try? png.write(to: url)) != nil }.value
-                guard written else { return showToast("Couldn't store that image.") }
+                guard written else { return showToast(String(localized: "Couldn't store that image.")) }
                 engine.sendFile(at: url, name: "Image.png", moveIntoStore: true, filter: filter) { [weak self] in self?.report($0) }
             }
         case .file(let url, let name):
             engine.sendFile(at: url, name: name, moveIntoStore: true, filter: filter) { [weak self] in self?.report($0) }
         }
-    }
-
-    /// A manual paste of what is already synced says why nothing happened;
-    /// the automatic capture stays silent.
-    private func alreadySynced(quiet: Bool) {
-        if !quiet { showToast("Already synced.") }
     }
 
     /// A file from the document picker. Copied right here: the picker's own
@@ -583,7 +628,7 @@ final class AppModel: ObservableObject {
         do {
             try FileManager.default.copyItem(at: url, to: temp)
         } catch {
-            showToast("Couldn't read that file.")
+            showToast(String(localized: "Couldn't read that file."))
             return
         }
         sendCopiedFile(temp, name: name)
@@ -598,7 +643,7 @@ final class AppModel: ObservableObject {
         let name = url.lastPathComponent
         Task {
             let temp = await Task.detached(priority: .userInitiated) { Self.coordinatedCopy(of: url) }.value
-            guard let temp else { return showToast("Couldn't read that file.") }
+            guard let temp else { return showToast(String(localized: "Couldn't read that file.")) }
             share(.file(temp, name: name))
         }
     }
@@ -643,7 +688,7 @@ final class AppModel: ObservableObject {
     func sendImageData(_ data: Data) {
         Task {
             let png = await Task.detached(priority: .userInitiated) { ItemLoader.pngData(fromImageData: data) }.value
-            guard let png else { return showToast("Couldn't read that image.") }
+            guard let png else { return showToast(String(localized: "Couldn't read that image.")) }
             share(.image(png: png))
         }
     }
@@ -819,30 +864,29 @@ final class AppModel: ObservableObject {
     func copy(_ item: SyncedItem) {
         let url = item.filePayload.flatMap { engine?.blobURL(forHash: $0.fileHash) }
         if item.kind == .file, url == nil {
-            showToast("That file hasn't finished transferring yet.")
+            showToast(String(localized: "That file hasn't finished transferring yet."))
             return
         }
         if item.kind == .file, let url, (ClipboardService.fileSize(at: url) ?? 0) > ClipboardService.maxPasteboardFileBytes {
-            showToast("Too big to copy. Use Share or Save.")
+            showToast(String(localized: "Too big to copy. Use Share or Save."))
             return
         }
         if item.kind == .image {
             applyPicture(content: item.entry.content, inlineURL: item.inlineURL) { [weak self] copied in
                 guard let self else { return }
-                guard copied else { return self.showToast("Couldn't copy that item.") }
+                guard copied else { return self.showToast(String(localized: "Couldn't copy that item.")) }
                 self.noteUserClipboardChange()
                 self.refreshClipboardHint()
-                self.showToast("Copied.")
             }
             return
         }
         clipboardRequests += 1
         if clipboard.apply(item.entry, fileURL: url) {
+            // Copied: no toast (only a failure says anything).
             noteUserClipboardChange()
             refreshClipboardHint()
-            showToast("Copied.")
         } else {
-            showToast("Couldn't copy that item.")
+            showToast(String(localized: "Couldn't copy that item."))
         }
     }
 
@@ -964,7 +1008,7 @@ final class AppModel: ObservableObject {
     func pair(with raw: String) {
         guard let engine, !pairInProgress else { return }
         pairInProgress = true
-        pairStatus = "Connecting…"
+        pairStatus = String(localized: "Connecting…")
         engine.pair(with: raw) { [weak self] outcome in
             guard let self, self.pairingPresented else { return }
             self.pairInProgress = false
@@ -993,7 +1037,6 @@ final class AppModel: ObservableObject {
     /// still saves the device; it connects as soon as it can be reached.
     func acceptRequest(_ request: PairingRequest) {
         Haptics.success(settings.haptics)
-        let live = snapshot.pairingRequests.contains { $0.id == request.id }
         offlineRequest = nil
         answered.insert(request.id)
         Notifier.removePairingNotification(deviceId: request.deviceId)
@@ -1001,9 +1044,6 @@ final class AppModel: ObservableObject {
         if fixture({ DebugFixtures.trust(request.deviceId, in: &$0); DebugFixtures.answer(request.deviceId, in: &$0) }) { return refreshPrompt() }
         #endif
         engine?.trustDevice(request.deviceId, address: request.address)
-        if !live {
-            showToast("Trusted \(request.name ?? name(for: request.deviceId)).")
-        }
         refreshPrompt()
     }
 
@@ -1087,7 +1127,6 @@ final class AppModel: ObservableObject {
     func copyPairingInfo() {
         clipboard.copyText(snapshot.pairingPayload)
         noteUserClipboardChange()
-        showToast("Pairing info copied.")
     }
 
     // MARK: - Passcode & network
@@ -1095,7 +1134,7 @@ final class AppModel: ObservableObject {
     func setPassphrase(_ passphrase: String, completion: @escaping (Bool) -> Void) {
         guard let engine else { return }
         guard !passphrase.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            showToast("Enter a passcode first.")
+            showToast(String(localized: "Enter a passcode first."))
             completion(false)
             return
         }
@@ -1104,7 +1143,7 @@ final class AppModel: ObservableObject {
             self?.passcodeBusy = false
             // Only a failure needs saying: on success the screen itself
             // changes to "Passcode is set".
-            if !ok { self?.showToast("Couldn't set the passcode.") }
+            if !ok { self?.showToast(String(localized: "Couldn't set the passcode.")) }
             completion(ok)
         }
     }
@@ -1125,17 +1164,18 @@ final class AppModel: ObservableObject {
         engine?.setDeviceName(trimmed)
     }
 
-    func saveTailscaleIP(_ ip: String) {
+    /// Me › Remote IP. False (with a toast) when it isn't an IPv4 address,
+    /// so the page stays open with what was typed.
+    @discardableResult
+    func saveTailscaleIP(_ ip: String) -> Bool {
         let trimmed = ip.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty, NetworkInterfaces.parse(trimmed) == nil {
-            showToast("Enter an IPv4 address like 100.101.102.103.")
-            return
+            showToast(String(localized: "Enter an IPv4 address like 100.101.102.103."))
+            return false
         }
         engine?.setTailscaleIP(trimmed)
+        return true
     }
-
-    /// iOS can see the Tailscale VPN interface, unlike the other platforms.
-    var detectedTailscaleIP: String? { NetworkInterfaces.tailscale() }
 
     // MARK: - Toasts
 
@@ -1153,7 +1193,7 @@ extension AppModel: SyncEngineDelegate {
             // Unchanged (a beacon from a device whose row says nothing new):
             // nothing that watches the model is redrawn.
             if self.snapshot != snapshot { self.snapshot = snapshot }
-            self.refreshClipboardHint()
+            self.pollClipboardHint()
             self.requestsChanged(snapshot.pairingRequests)
         }
     }

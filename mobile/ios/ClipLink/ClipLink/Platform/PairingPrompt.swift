@@ -34,11 +34,11 @@ final class PairingPromptPresenter {
         let (title, message) = Self.text(for: request, name: nameFor(request.deviceId))
         let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
         // Ignore is the bold default: the safe answer is the easy one.
-        let ignore = UIAlertAction(title: "Ignore", style: .cancel) { [weak self] _ in
+        let ignore = UIAlertAction(title: String(localized: "Ignore"), style: .cancel) { [weak self] _ in
             self?.finish(request)
             self?.onIgnore?(request)
         }
-        let trust = UIAlertAction(title: "Trust", style: .default) { [weak self] _ in
+        let trust = UIAlertAction(title: String(localized: "Trust"), style: .default) { [weak self] _ in
             self?.finish(request)
             self?.onTrust?(request)
         }
@@ -66,13 +66,13 @@ final class PairingPromptPresenter {
     /// with it - a copied name can't pass for a device you know. The
     /// fingerprint is the one in Me on that device.
     static func text(for request: PairingRequest, name: String) -> (title: String, message: String) {
-        ("Pair with \(name)?", PairingRequestCopy.body(deviceId: request.deviceId))
+        (String(localized: "Pair with \(name)?"), PairingRequestCopy.body(deviceId: request.deviceId))
     }
 }
 
 /// The pairing request's body, the same in the alert and the notification.
 enum PairingRequestCopy {
     static func body(deviceId: String) -> String {
-        "Only trust it if you're pairing it now.\nFingerprint: \(DeviceLabel.fingerprint(deviceId))"
+        String(localized: "Only trust it if you're pairing it now.\nFingerprint: \(DeviceLabel.fingerprint(deviceId))")
     }
 }

@@ -10,6 +10,7 @@ struct DevicesView: View {
     @ObservedObject private var store = AppModel.shared.devices
     @EnvironmentObject private var settings: AppSettings
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.tabReturn) private var tabReturn
 
     @State private var renaming: DevicesRenameTarget?
     /// One programmatic link for every card (as on the Synced tab): a link
@@ -158,6 +159,12 @@ struct DevicesView: View {
                 EmptyView()
             }
         )
+        // Left for another tab, or its tab tapped again: back to the list.
+        .onChange(of: tabReturn) { tabReturn in
+            queuedID = nil
+            guard detailActive else { return }
+            tabReturn.perform { detailActive = false }
+        }
         .onChange(of: detailActive) { active in
             guard !active, let next = queuedID else { return }
             queuedID = nil
@@ -301,9 +308,9 @@ private struct DevicesStatusRow: View {
 
     private var summary: String {
         switch connected {
-        case 0: return "No devices connected"
-        case 1: return "1 device connected"
-        default: return "\(connected) devices connected"
+        case 0: return String(localized: "No devices connected")
+        case 1: return String(localized: "1 device connected")
+        default: return String(localized: "\(connected) devices connected")
         }
     }
 }
@@ -318,14 +325,14 @@ private struct DevicesNetworkSection: View {
     var body: some View {
         Section(header: Text("Network")) {
             DevicesValueRow(
-                title: "This \(ThisDeviceNoun.current)",
+                title: String(localized: "This \(ThisDeviceNoun.current)"),
                 systemImage: UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone",
                 value: network.lanAddress ?? "Not on Wi-Fi",
                 copyable: network.lanAddress != nil
             )
             .meRow(transparency: transparency)
             if !tailscaleIP.isEmpty {
-                DevicesValueRow(title: "Tailscale IP", systemImage: "network", value: tailscaleIP)
+                DevicesValueRow(title: "Remote IP", systemImage: "network", value: tailscaleIP)
                     .meRow(transparency: transparency)
             }
         }
@@ -344,9 +351,9 @@ private struct DevicesValueRow: View {
 
     var body: some View {
         HStack {
-            Label(title, systemImage: systemImage)
+            Label(NSLocalizedString(title, comment: ""), systemImage: systemImage)
             Spacer(minLength: 12)
-            Text(value)
+            Text(NSLocalizedString(value, comment: ""))
                 .font(.body.monospacedDigit())
                 .foregroundColor(.secondary)
                 .lineLimit(1)
@@ -357,7 +364,6 @@ private struct DevicesValueRow: View {
             if copyable {
                 Button {
                     model.clipboard.copyText(value)
-                    model.showToast("Address copied.")
                 } label: {
                     Label("Copy address", systemImage: "doc.on.doc")
                 }

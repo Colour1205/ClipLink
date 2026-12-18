@@ -1,41 +1,27 @@
 import SwiftUI
 
-/// Me › Tailscale IP. Edits a local draft and publishes it only on Save, so
-/// half-typed text never reaches the pairing code or beacons (the HarmonyOS
-/// quirk this avoids).
+/// Me › Remote IP (an address paired devices reach this one at off the
+/// LAN, such as a Tailscale IP). Edits a local draft and publishes it only
+/// on the ✓ in the top right, which also goes back, so half-typed text never
+/// reaches the pairing code or beacons (the HarmonyOS quirk this avoids).
+/// The back button leaves it as it was.
 struct MeTailscaleView: View {
-    @EnvironmentObject private var model: AppModel
+    /// Not watched: only the Me fields are (see MeStore).
+    private var model: AppModel { AppModel.shared }
+    @ObservedObject private var me = AppModel.shared.me
     @EnvironmentObject private var settings: AppSettings
+    @Environment(\.dismiss) private var dismiss
 
     @State private var draft = ""
     @State private var loaded = false
-    @State private var detected: String?
     @FocusState private var fieldFocused: Bool
 
-    private var saved: String { model.snapshot.tailscaleIP }
+    private var saved: String { me.value.tailscaleIP }
     private var trimmedDraft: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var canSave: Bool { !trimmedDraft.isEmpty && trimmedDraft != saved }
 
     var body: some View {
         List {
-            if let detected, detected != saved {
-                Section {
-                    Button {
-                        draft = detected
-                        Haptics.tap(settings.haptics)
-                    } label: {
-                        HStack(spacing: 12) {
-                            MeRowLabel(title: "Use detected", systemImage: "wand.and.stars", tint: .indigo, titleColor: .accentColor)
-                            Spacer(minLength: 8)
-                            Text(detected)
-                                .font(.body.monospacedDigit())
-                                .foregroundColor(.secondary)
-                        }
-                    }
-                    .accessibilityLabel("Use detected address \(detected)")
-                    .meRow(transparency: settings.cardTransparency)
-                }
-            }
-
             Section {
                 Group {
                     TextField("100.x.y.z", text: $draft)
@@ -46,12 +32,7 @@ struct MeTailscaleView: View {
                         .submitLabel(.done)
                         .focused($fieldFocused)
                         .onSubmit(save)
-                        .accessibilityLabel("Tailscale IP")
-
-                    Button(action: save) {
-                        Label("Save", systemImage: "checkmark")
-                    }
-                    .disabled(trimmedDraft.isEmpty || trimmedDraft == saved)
+                        .accessibilityLabel("Remote IP")
 
                     if !saved.isEmpty {
                         Button(role: .destructive) {
@@ -68,10 +49,14 @@ struct MeTailscaleView: View {
         }
         .mePage(glow: settings.bottomGlow, accent: settings.accentTheme.color)
         .tint(settings.accentTheme.color)
-        .navigationTitle("Tailscale IP")
+        .navigationTitle("Remote IP")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                ToolbarDoneButton(enabled: canSave, action: save)
+            }
+        }
         .onAppear {
-            detected = model.detectedTailscaleIP
             guard !loaded else { return }
             loaded = true
             draft = saved
@@ -79,8 +64,9 @@ struct MeTailscaleView: View {
     }
 
     private func save() {
-        guard !trimmedDraft.isEmpty, trimmedDraft != saved else { return }
+        guard canSave else { return }
+        guard model.saveTailscaleIP(trimmedDraft) else { return }
         fieldFocused = false
-        model.saveTailscaleIP(trimmedDraft)
+        dismiss()
     }
 }

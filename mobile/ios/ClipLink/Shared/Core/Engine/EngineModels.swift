@@ -115,8 +115,8 @@ public struct SyncedItem: Identifiable, Equatable {
 
     public var preview: String {
         switch kind {
-        case .image: return "Image"
-        case .file: return filePayload?.fileName ?? "File"
+        case .image: return String(localized: "Image")
+        case .file: return filePayload?.fileName ?? String(localized: "File")
         default: return entry.content
         }
     }
@@ -315,27 +315,28 @@ public enum PairOutcome: Equatable {
 
     public var message: String {
         switch self {
-        case .ownCode: return "That's this device's own code."
-        case .empty: return "Enter an address or pairing info."
+        case .ownCode: return String(localized: "That's this device's own code.")
+        case .empty: return String(localized: "Enter an address or pairing info.")
         case .noAddress(let key, let name):
-            return "\(name ?? DeviceLabel.short(key)) has no address. Trust it in Devices › Nearby."
+            return String(localized: "\(name ?? DeviceLabel.short(key)) has no address. Trust it in Devices › Nearby.")
         case .searching(let key, let name):
-            return "Looking for \(name ?? DeviceLabel.short(key)) on this network…"
-        case .connected(let a): return "Already paired with \(a)."
-        case .passcode(let a): return "Paired with \(a) using your passcode."
-        case .prompt(let a): return "Reached \(a). Accept on both devices."
-        case .awaitingOther(let a): return "Reached \(a). Accept it on that device."
-        case .busy: return "Answer the waiting pairing request first."
+            return String(localized: "Looking for \(name ?? DeviceLabel.short(key)) on this network…")
+        case .connected(let a): return String(localized: "Already paired with \(a).")
+        case .passcode(let a): return String(localized: "Paired with \(a) using your passcode.")
+        case .prompt(let a): return String(localized: "Reached \(a). Accept on both devices.")
+        case .awaitingOther(let a): return String(localized: "Reached \(a). Accept it on that device.")
+        case .busy: return String(localized: "Answer the waiting pairing request first.")
         case .refused(let a):
-            return "\(a) didn't accept. Answer any request there, then try again."
+            return String(localized: "\(a) didn't accept. Answer any request there, then try again.")
         case .silent(let a):
-            return "\(a) didn't respond. Restart ClipLink there."
+            return String(localized: "\(a) didn't respond. Restart ClipLink there.")
         case .unreachable(let a):
-            return "Couldn't connect to \(a). Is ClipLink running there?"
+            return String(localized: "Couldn't connect to \(a). Is ClipLink running there?")
         case .localNetworkDenied:
-            return "Allow Local Network in Settings."
+            return String(localized: "Allow Local Network in Settings.")
         case .blocked(let name):
-            return "\(name ?? "That device") is blocked. Unblock it in Devices."
+            return name.map { String(localized: "\($0) is blocked. Unblock it in Devices.") }
+                ?? String(localized: "That device is blocked. Unblock it in Devices.")
         }
     }
 }

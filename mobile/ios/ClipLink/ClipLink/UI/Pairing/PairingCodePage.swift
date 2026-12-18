@@ -5,13 +5,16 @@ import UIKit
 /// code, its fingerprint (what the other device's prompt shows), its
 /// addresses, and Copy / Share for the pairing info.
 struct PairingCodePage: View {
-    @EnvironmentObject private var model: AppModel
+    /// Not watched: only the stores below are (see MeState.swift).
+    private var model: AppModel { AppModel.shared }
+    @ObservedObject private var pairing = AppModel.shared.pairing
+    @ObservedObject private var me = AppModel.shared.me
     @EnvironmentObject private var settings: AppSettings
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    private var payload: String { model.snapshot.pairingPayload }
+    private var payload: String { pairing.value.payload }
     private var deviceName: String {
-        model.snapshot.deviceName.isEmpty ? "This \(ThisDeviceNoun.current)" : model.snapshot.deviceName
+        me.value.deviceName.isEmpty ? "This \(ThisDeviceNoun.current)" : me.value.deviceName
     }
 
     var body: some View {
@@ -43,7 +46,7 @@ struct PairingCodePage: View {
 
     @ViewBuilder
     private var fingerprint: some View {
-        let ownId = model.snapshot.ownDeviceId
+        let ownId = me.value.ownDeviceId
         if !ownId.isEmpty {
             Label {
                 Text(DeviceLabel.fingerprint(ownId))
@@ -62,8 +65,8 @@ struct PairingCodePage: View {
     @ViewBuilder
     private var ownAddresses: some View {
         let rows: [(title: String, value: String)] = [
-            ("Wi-Fi", model.snapshot.network.lanAddress ?? ""),
-            ("Tailscale", model.snapshot.tailscaleIP),
+            ("Wi-Fi", pairing.value.lanAddress ?? ""),
+            (String(localized: "Remote"), pairing.value.tailscaleIP),
         ].filter { !$0.value.isEmpty }
         if !rows.isEmpty {
             VStack(spacing: 6) {

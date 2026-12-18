@@ -45,7 +45,7 @@ struct PermissionsStep: View {
         }
     }
 
-    private func row(systemImage: String, title: String, subtitle: String, allowed: Bool, allow: @escaping () -> Void) -> some View {
+    private func row(systemImage: String, title: LocalizedStringKey, subtitle: LocalizedStringKey, allowed: Bool, allow: @escaping () -> Void) -> some View {
         HStack(spacing: 14) {
             OnboardingRowLead(systemImage: systemImage, title: title, subtitle: subtitle)
             AllowPill(allowed: allowed, allow: allow)

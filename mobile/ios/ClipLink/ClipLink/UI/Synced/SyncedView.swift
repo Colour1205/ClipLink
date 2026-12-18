@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 /// The Synced tab: clipboard history as a masonry grid or a list, with the
 /// Paste / Send dock floating above the tab bar.
@@ -8,6 +9,9 @@ struct SyncedView: View {
     @ObservedObject private var store = AppModel.shared.synced
     @EnvironmentObject private var settings: AppSettings
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.tabReturn) private var tabReturn
+    /// Something from another app is being held over the list.
+    @State private var dropTargeted = false
 
     /// One programmatic link for every card: a NavigationLink inside a card
     /// would pop the detail screen whenever the masonry grid moves that card
@@ -60,11 +64,11 @@ struct SyncedView: View {
         let blocks = filterID == DeviceSources.all ? store.value.blocks : DeviceSources.blocks(store.value.blocks, keeping: items)
         return StackPlanner.rows(items: items, groups: blocks, expanded: expandedGroups)
     }
-    /// Changes when items come in or go, or another device is picked (not
-    /// when a stack opens, which animates itself): the cards then move to
-    /// their new places.
+    /// Changes when items come in or go (not when a stack opens, which
+    /// animates itself): the cards then move to their new places. Another
+    /// device picked is not in it: that builds the list anew (see content).
     private var arrivalKey: [String] {
-        [filterID] + store.value.items.map(\.id) + store.value.blocks.map(\.id)
+        store.value.items.map(\.id) + store.value.blocks.map(\.id)
     }
     private var actions: SyncedItemActions { SyncedItemActions(model: model, haptics: settings.haptics) }
     /// The list goes soft behind the detail screen while it is open, from the
@@ -74,21 +78,34 @@ struct SyncedView: View {
     var body: some View {
         NavigationView {
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    if !store.value.deviceChoices.isEmpty {
-                        SyncedDeviceChips(choices: store.value.deviceChoices, selection: $deviceFilter)
+                // The device chips are the list's pinned header: they stick
+                // under the title while it scrolls up, and move with it when
+                // it is pulled down past the top.
+                LazyVStack(alignment: .leading, spacing: 14, pinnedViews: [.sectionHeaders]) {
+                    Section {
+                        VStack(alignment: .leading, spacing: 14) {
+                            ConnectionPill(connectedCount: store.value.connectedCount, network: store.value.network)
+                                .animation(.easeInOut(duration: 0.2), value: store.value.connectedCount)
+                            content
+                        }
+                        .padding(.horizontal, Theme.pagePadding)
+                        .padding(.bottom, 20)
+                        .animation(SyncedStackStyle.arrival(reduceMotion: reduceMotion), value: arrivalKey)
+                        .coordinateSpace(name: SyncedCardFrames.space)
+                        .onPreferenceChange(SyncedCardFrames.self) { revealLaidOut($0) }
+                    } header: {
+                        if !store.value.deviceChoices.isEmpty {
+                            SyncedDeviceChips(choices: store.value.deviceChoices, selection: $deviceFilter)
+                        }
                     }
-                    ConnectionPill(connectedCount: store.value.connectedCount, network: store.value.network)
-                        .animation(.easeInOut(duration: 0.2), value: store.value.connectedCount)
-                    content
                 }
-                .padding(.horizontal, Theme.pagePadding)
                 .padding(.top, 4)
-                .padding(.bottom, 20)
-                .animation(SyncedStackStyle.arrival(reduceMotion: reduceMotion), value: arrivalKey)
-                .coordinateSpace(name: SyncedCardFrames.space)
-                .onPreferenceChange(SyncedCardFrames.self) { revealLaidOut($0) }
             }
+            // Text, a link, a picture or a file dropped here from another
+            // app is sent like a paste. A ClipLink card let go over its own
+            // list is not (see SyncedItemActions.ownDragType).
+            .onDrop(of: [UTType.item], delegate: SyncedDropDelegate(targeted: $dropTargeted, haptics: settings.haptics))
+            .overlay(dropHighlight)
             .safeAreaInset(edge: .bottom, spacing: 0) { SyncedDock() }
             // Behind a card zooming into its screen the list stays, blurred
             // and a little darker, the dock with it (see SyncedZoom).
@@ -113,6 +130,12 @@ struct SyncedView: View {
                 }
             )
             .onChange(of: deviceFilter) { _ in dropReveal() }
+            // Left for another tab, or its tab tapped again: back to the list.
+            .onChange(of: tabReturn) { tabReturn in
+                queuedID = nil
+                guard detailActive else { return }
+                tabReturn.perform { detailActive = false }
+            }
             .onChange(of: detailActive) { active in
                 guard !active, let next = queuedID else { return }
                 queuedID = nil
@@ -139,6 +162,20 @@ struct SyncedView: View {
         .navigationViewStyle(.stack)
     }
 
+    /// The list's edge lights up while something can be dropped on it.
+    private var dropHighlight: some View {
+        RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
+            .strokeBorder(settings.accentTheme.color, lineWidth: 3)
+            .background(
+                RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
+                    .fill(settings.accentTheme.color.opacity(0.08))
+            )
+            .padding(6)
+            .opacity(dropTargeted ? 1 : 0)
+            .animation(.easeInOut(duration: 0.15), value: dropTargeted)
+            .allowsHitTesting(false)
+    }
+
     @ViewBuilder
     private var content: some View {
         let _ = arrivals.note(store.value)
@@ -148,10 +185,13 @@ struct SyncedView: View {
             .transition(.opacity)
         } else {
             let rows = self.rows
+            // A new list for each device picked, crossfading with the last.
+            // Moving the cards inside the same lazy stacks left the old ones
+            // on screen on iOS 16 until the list was scrolled.
             if settings.syncedLayout == .grid {
-                grid(rows).transition(.opacity)
+                grid(rows).id(filterID).transition(.opacity)
             } else {
-                list(rows).transition(.opacity)
+                list(rows).id(filterID).transition(.opacity)
             }
         }
     }
@@ -605,11 +645,10 @@ struct SyncedDock: View {
     @ViewBuilder
     private var pasteButton: some View {
         if #available(iOS 16.0, *) {
-            SyncedPasteControl(accent: settings.accentTheme.uiColor) { providers in
+            SyncedPasteButton(accent: settings.accentTheme.uiColor) { providers in
                 Haptics.tap(settings.haptics)
                 Task { await model.sendProviders(providers, fromPasteboard: true) }
             }
-            .fixedSize()
             .id(settings.accentTheme)
         } else {
             Button {
@@ -648,5 +687,42 @@ struct SyncedDock: View {
         }
         .accessibilityLabel("Send")
         .accessibilityHint("Sends a photo or file to your devices.")
+    }
+}
+
+/// Drops on the Synced list: anything from another app is sent like a paste.
+/// A ClipLink card (see SyncedItemActions.ownDragType) is turned away before
+/// it is let go, so the list neither lights up nor offers to take it.
+private struct SyncedDropDelegate: DropDelegate {
+    @Binding var targeted: Bool
+    let haptics: Bool
+
+    /// Not in Info.plist: only ever exchanged inside this app.
+    private static let ownType = UTType(exportedAs: SyncedItemActions.ownDragType)
+
+    func validateDrop(info: DropInfo) -> Bool {
+        !info.hasItemsConforming(to: [Self.ownType]) && info.hasItemsConforming(to: [.item])
+    }
+
+    func dropEntered(info: DropInfo) { targeted = validateDrop(info: info) }
+
+    func dropExited(info: DropInfo) { targeted = false }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: validateDrop(info: info) ? .copy : .forbidden)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        targeted = false
+        let providers = info.itemProviders(for: [.item])
+        guard validateDrop(info: info), !providers.isEmpty,
+              !providers.contains(where: { $0.hasItemConformingToTypeIdentifier(SyncedItemActions.ownDragType) })
+        else { return false }
+        // Read now, inside the drop: a read started in the Task below would
+        // find the drop over and come back empty (see DropPrefetch).
+        let loaded = DropPrefetch.providers(providers)
+        Haptics.tap(haptics)
+        Task { await AppModel.shared.sendProviders(loaded, fromPasteboard: false) }
+        return true
     }
 }

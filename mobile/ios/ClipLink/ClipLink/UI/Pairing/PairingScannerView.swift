@@ -59,7 +59,7 @@ struct PairingScannerView: View {
                 message(
                     systemImage: "camera.fill",
                     title: "Camera access is restricted",
-                    detail: "Pair by address instead.",
+                    detail: String(localized: "Pair by address instead."),
                     showSettings: false
                 )
             case .unavailable:
@@ -105,10 +105,10 @@ struct PairingScannerView: View {
                 .font(.largeTitle)
                 .foregroundColor(.secondary)
                 .accessibilityHidden(true)
-            Text(title)
+            Text(NSLocalizedString(title, comment: ""))
                 .font(.title3.weight(.semibold))
                 .foregroundColor(.white)
-            Text(detail)
+            Text(NSLocalizedString(detail, comment: ""))
                 .font(.subheadline)
                 .foregroundColor(.secondary)
                 .multilineTextAlignment(.center)
@@ -409,13 +409,13 @@ final class PairingScannerSession: NSObject, AVCaptureMetadataOutputObjectsDeleg
         case .videoDeviceNotAvailableInBackground:
             return nil // Nothing on screen meanwhile; it resumes on return.
         case .videoDeviceNotAvailableWithMultipleForegroundApps:
-            return "Make ClipLink full screen to scan."
+            return String(localized: "Make ClipLink full screen to scan.")
         case .videoDeviceInUseByAnotherClient:
-            return "Another app is using the camera."
+            return String(localized: "Another app is using the camera.")
         case .videoDeviceNotAvailableDueToSystemPressure:
-            return "The device is cooling down."
+            return String(localized: "The device is cooling down.")
         default:
-            return "The camera is busy."
+            return String(localized: "The camera is busy.")
         }
     }
 

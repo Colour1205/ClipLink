@@ -6,7 +6,11 @@ import UIKit
 /// bottom to scan the other device's code, pair by address, or open Auto
 /// connect.
 struct PairingView: View {
-    @EnvironmentObject private var model: AppModel
+    /// Not watched: only this device's code and addresses (PairingStore) and
+    /// the dial's progress (ProgressStore) are.
+    private var model: AppModel { AppModel.shared }
+    @ObservedObject private var pairing = AppModel.shared.pairing
+    @ObservedObject private var progress = AppModel.shared.progress
     @EnvironmentObject private var settings: AppSettings
 
     @State private var page: PairingPage = .nearby
@@ -32,8 +36,8 @@ struct PairingView: View {
                 .background(
                     NavigationLink(destination: MeAutoConnectView(), isActive: $autoConnectOpen) { EmptyView() }
                 )
-                .onChange(of: model.pairStatus) { status in
-                    guard let status, !model.pairInProgress else { return }
+                .onChange(of: progress.value.pairStatus) { status in
+                    guard let status, !progress.value.pairInProgress else { return }
                     UIAccessibility.post(notification: .announcement, argument: status)
                 }
         }
@@ -69,18 +73,18 @@ struct PairingView: View {
     private var bottomBar: some View {
         VStack(spacing: 10) {
             // Not while the address sheet is up: it shows the same line.
-            if let status = model.pairStatus, !enteringAddress {
-                PairingStatusBanner(status: status, inProgress: model.pairInProgress)
+            if let status = progress.value.pairStatus, !enteringAddress {
+                PairingStatusBanner(status: status, inProgress: progress.value.pairInProgress)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             PairingActionBar(
-                busy: model.pairInProgress,
+                busy: progress.value.pairInProgress,
                 onScan: scan,
                 onAddress: { enteringAddress = true },
                 onAutoConnect: { autoConnectOpen = true }
             )
         }
-        .animation(.easeInOut(duration: 0.2), value: model.pairStatus)
+        .animation(.easeInOut(duration: 0.2), value: progress.value.pairStatus)
         .padding(.horizontal, Theme.pagePadding)
         .padding(.top, 6)
         .padding(.bottom, 10)

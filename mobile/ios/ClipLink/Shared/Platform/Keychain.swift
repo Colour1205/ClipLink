@@ -219,9 +219,9 @@ final class KeychainIdentity: IdentitySigner {
 
         var description: String {
             switch self {
-            case .keychainUnavailable(let s): return "Unlock your device to start ClipLink. (\(s))"
-            case .corrupt: return "This device's identity key couldn't be read."
-            case .couldNotSave: return "Couldn't save this device's identity key."
+            case .keychainUnavailable(let s): return String(localized: "Unlock your device to start ClipLink. (\(String(s)))")
+            case .corrupt: return String(localized: "This device's identity key couldn't be read.")
+            case .couldNotSave: return String(localized: "Couldn't save this device's identity key.")
             }
         }
     }
