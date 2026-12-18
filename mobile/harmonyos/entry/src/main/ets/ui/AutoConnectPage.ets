@@ -56,6 +56,7 @@ export struct AutoConnectPage {
       .constraintSize({ maxWidth: MAX_WIDTH_VP })
       .alignItems(HorizontalAlign.Start)
     }
+    .scrollBar(BarState.Off)
     .width('100%')
     .height('100%')
     .align(Alignment.Top)

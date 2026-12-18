@@ -15,3 +15,9 @@ export function spring(reduceMotion: boolean, curve: ICurve = SPRING_QUICK): Ani
 // the system's reduce-animations setting.
 export const MATERIAL_KEY: string = 'cl.material';
 export const REDUCE_MOTION_KEY: string = 'cl.reduceMotion';
+// The system colour mode, which EntryAbility keeps up to date.
+export const COLOR_MODE_KEY: string = 'colorMode';
+
+// A pressed glass pill springing back: bouncier than SPRING_QUICK, so the
+// squash settles with a small wobble.
+export const SPRING_RELEASE: ICurve = curves.springMotion(0.38, 0.55);

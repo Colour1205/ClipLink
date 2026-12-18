@@ -1,4 +1,4 @@
-import { GlassPill } from './GlassPill';
+import { GlassSurface } from './GlassSurface';
 import { MATERIAL_KEY, REDUCE_MOTION_KEY, spring } from './Motion';
 import { DeviceChoices, onlineDotColor } from './DeviceChoices';
 import { DeviceChoice, DeviceKind, choiceKey } from '../synced/DeviceChoiceModel';
@@ -27,7 +27,7 @@ struct DeviceChip {
   @Prop kind: DeviceKind = DeviceKind.ALL;
   @Prop selected: boolean = false;
   @Prop online: boolean = false;
-  // The pill's measured width (the glass under it needs it in vp).
+  // The pill's measured width (the selected fill needs it in vp).
   @State pillWidth: number = 0;
   onTap: () => void = () => {
   };
@@ -38,51 +38,50 @@ struct DeviceChip {
 
   build() {
     Stack() {
-      if (this.material && this.pillWidth > 0) {
-        GlassPill({ pillWidth: this.pillWidth, pillHeight: CHIP_HEIGHT })
-      }
-      // The selected fill, sized to the measured width, never '100%' (inside
-      // the sideways Scroll that stretched it across the row).
-      Column()
-        .width(this.pillWidth)
-        .height(CHIP_HEIGHT)
-        .borderRadius(CHIP_HEIGHT / 2)
-        .backgroundColor($r('app.color.pill_selected_fill'))
-        .opacity(this.selected ? 1 : 0)
-        .animation(spring(this.reduceMotion))
-      Row({ space: CHIP_ICON_GAP }) {
-        DeviceGlyph({ kind: this.kind, selected: this.selected, glyphSize: CHIP_ICON_SIZE, colour: this.textColour() })
-        Text(this.label)
-          .fontSize(CHIP_FONT_SIZE)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.textColour())
-          .maxLines(1)
-          .animation(spring(this.reduceMotion))
-        if (this.kind === DeviceKind.PEER) {
-          Row()
-            .width(CHIP_DOT)
-            .height(CHIP_DOT)
-            .borderRadius(CHIP_DOT / 2)
-            .backgroundColor(onlineDotColor(this.online))
+      GlassSurface({ solidShadow: false }) {
+        Stack() {
+          // The selected fill, sized to the measured width, never '100%' (inside
+          // the sideways Scroll that stretched it across the row).
+          Column()
+            .width(this.pillWidth)
+            .height(CHIP_HEIGHT)
+            .borderRadius(CHIP_HEIGHT / 2)
+            .backgroundColor($r('app.color.pill_selected_fill'))
+            .opacity(this.selected ? 1 : 0)
+            .animation(spring(this.reduceMotion))
+          Row({ space: CHIP_ICON_GAP }) {
+            DeviceGlyph({ kind: this.kind, selected: this.selected, glyphSize: CHIP_ICON_SIZE, colour: this.textColour() })
+            Text(this.label)
+              .fontSize(CHIP_FONT_SIZE)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.textColour())
+              .maxLines(1)
+              .animation(spring(this.reduceMotion))
+            if (this.kind === DeviceKind.PEER) {
+              Row()
+                .width(CHIP_DOT)
+                .height(CHIP_DOT)
+                .borderRadius(CHIP_DOT / 2)
+                .backgroundColor(onlineDotColor(this.online))
+            }
+          }
+          .height(CHIP_HEIGHT)
+          .padding({ left: CHIP_SIDE_PADDING, right: CHIP_SIDE_PADDING })
         }
+        .height(CHIP_HEIGHT)
+        .border({
+          width: this.material || this.selected ? 0 : 0.5,
+          color: $r('app.color.glass_stroke'),
+          radius: CHIP_HEIGHT / 2
+        })
+        .onAreaChange((oldArea: Area, newArea: Area) => {
+          const w: number = Math.round(Number(newArea.width));
+          if (w !== this.pillWidth) {
+            this.pillWidth = w;
+          }
+        })
       }
-      .height(CHIP_HEIGHT)
-      .padding({ left: CHIP_SIDE_PADDING, right: CHIP_SIDE_PADDING })
     }
-    .height(CHIP_HEIGHT)
-    .borderRadius(CHIP_HEIGHT / 2)
-    .backgroundColor(this.material ? Color.Transparent : $r('sys.color.comp_background_primary'))
-    .border({
-      width: this.material || this.selected ? 0 : 0.5,
-      color: $r('app.color.glass_stroke'),
-      radius: CHIP_HEIGHT / 2
-    })
-    .onAreaChange((oldArea: Area, newArea: Area) => {
-      const w: number = Math.round(Number(newArea.width));
-      if (w !== this.pillWidth) {
-        this.pillWidth = w;
-      }
-    })
     .accessibilityGroup(true)
     .accessibilitySelected(this.selected)
     .onClick(() => {
